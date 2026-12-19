@@ -13,7 +13,11 @@ use pc_client::{
     ClientError, Drained, EventStream, HttpClient, Inbox, Item, LinkStatus, ResumePoint, Secret,
     StreamConfig, Waker, Workers,
 };
-use pc_protocol::rest::{PromptResult, RuntimeHealth, SessionDetailResponse, SessionListResponse};
+use pc_protocol::enums::ThinkingLevel;
+use pc_protocol::model::{ModelRef, Provider};
+use pc_protocol::rest::{
+    PromptResult, ProviderListResponse, RuntimeHealth, SessionDetailResponse, SessionListResponse,
+};
 use pc_protocol::server::UiSettings;
 use pc_sync::{Changes, Hydration, LoadError, SendOutcome, SendRefused, SendRequest, Store};
 
@@ -38,6 +42,7 @@ pub enum Reply {
         operation_id: String,
         result: Box<Result<PromptResult, SendError>>,
     },
+    Providers(Box<Result<ProviderListResponse, ClientError>>),
 }
 
 pub struct Live {
@@ -49,6 +54,8 @@ pub struct Live {
     pub store: Store,
     pub link: LinkStatus,
     pub projects: Vec<Project>,
+    /// `GET /api/pi/providers`; `None` until it loads (a failure is not an empty catalog).
+    pub providers: Option<Vec<Provider>>,
     server_label: String,
 }
 
@@ -80,10 +87,12 @@ impl Live {
             store: Store::new(),
             link: LinkStatus::Connecting,
             projects: Vec::new(),
+            providers: None,
             server_label: "This server".into(),
         };
         live.fetch(|h| Reply::Runtime(h.runtime()));
         live.fetch(|h| Reply::Settings(h.ui_settings()));
+        live.fetch(|h| Reply::Providers(Box::new(h.providers())));
         live
     }
 
@@ -163,8 +172,16 @@ impl Live {
     }
 
     /// Send a prompt to `session_id`: the user row appears now (optimistic), the POST runs on a
-    /// worker and its outcome reconciles the row (`Store::begin_send`).
-    pub fn send(&mut self, session_id: &str, text: &str) -> Result<(), SendRefused> {
+    /// worker and its outcome reconciles the row (`Store::begin_send`). `commit`: the
+    /// composer's model and thinking choices that differ from the session's
+    /// (`selection::commits`), set in order before the prompt; if either fails the prompt is
+    /// not sent and the send reads as rejected.
+    pub fn send(
+        &mut self,
+        session_id: &str,
+        text: &str,
+        commit: (Option<ModelRef>, Option<ThinkingLevel>),
+    ) -> Result<(), SendRefused> {
         let operation_id = uuid::Uuid::new_v4().to_string();
         let (input, _changes) = self.store.begin_send(SendRequest {
             session_id: session_id.to_string(),
@@ -177,9 +194,26 @@ impl Live {
             .catalog()
             .get(session_id)
             .map(|e| e.directory.clone());
-        self.fetch(move |h| Reply::Send {
-            result: Box::new(h.send_prompt(&input, directory.as_deref())),
-            operation_id,
+        let session = session_id.to_string();
+        self.fetch(move |h| {
+            let committed = commit
+                .0
+                .as_ref()
+                .map_or(Ok(()), |m| h.set_model(&session, m))
+                .and_then(|()| {
+                    commit
+                        .1
+                        .as_ref()
+                        .map_or(Ok(()), |t| h.set_thinking(&session, t))
+                });
+            let result = match committed {
+                Ok(()) => h.send_prompt(&input, directory.as_deref()),
+                Err(e) => Err(SendError::Rejected(Box::new(e))),
+            };
+            Reply::Send {
+                result: Box::new(result),
+                operation_id,
+            }
         });
         Ok(())
     }
@@ -260,6 +294,20 @@ impl Live {
                     ..Changes::default()
                 }
             }
+            Reply::Providers(result) => match *result {
+                Ok(list) => {
+                    self.providers = Some(list.providers);
+                    Changes {
+                        catalog_changed: true,
+                        ..Changes::default()
+                    }
+                }
+                Err(e) => {
+                    // Keep whatever loaded before; the picker shows its loading state.
+                    log::warn!("providers: {e}");
+                    Changes::default()
+                }
+            },
             Reply::Settings(Err(e)) => {
                 log::warn!("ui settings: {e}");
                 Changes::default()

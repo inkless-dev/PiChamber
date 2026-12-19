@@ -53,6 +53,8 @@ pub fn render(
     focused: bool,
     editor_state: &Entity<TextareaState>,
     can_send: bool,
+    // The model and thinking triggers (`model_controls::triggers`); `None` without a session.
+    triggers: Option<gpui_kit::AnyElement>,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
     let ui = Ui::get(cx);
@@ -99,28 +101,31 @@ pub fn render(
                 .bordered(false)
                 .with_size(Size::Size(px(16.))),
         );
-    let model = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .h(px(28.))
-        .child(
-            Icon::new("pencil-ai")
-                .size(14.)
-                .color(p.c("muted-foreground")),
-        )
-        .child(
-            div()
-                .typo(Typo::Meta)
-                .text_color(p.c("foreground"))
-                .child("Select model"),
-        )
-        .child(
-            Icon::new("arrow-down-s")
-                .size(14.)
-                .color(p.c("muted-foreground")),
-        );
+    let model = triggers.unwrap_or_else(|| {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(6.))
+            .h(px(28.))
+            .child(
+                Icon::new("pencil-ai")
+                    .size(14.)
+                    .color(p.c("muted-foreground")),
+            )
+            .child(
+                div()
+                    .typo(Typo::Meta)
+                    .text_color(p.c("foreground"))
+                    .child("Select model"),
+            )
+            .child(
+                Icon::new("arrow-down-s")
+                    .size(14.)
+                    .color(p.c("muted-foreground")),
+            )
+            .into_any_element()
+    });
     let controls = div()
         .flex()
         .flex_none()

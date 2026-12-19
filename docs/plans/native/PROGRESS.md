@@ -42,7 +42,7 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 | N1.5 app shell | done | frameless chrome, sidebar, header, rail, static composer; 0.2–1.9% luminance diff per region |
 | N1.6 sidebar | partial | live data from ui-settings projects and session lists; no virtualization, favicons pending (subagent) |
 | N1.7 timeline | partial | rows, tools, thinking, errors within ~0.5–2% of React; virtual list (GPUI `list`, one item per Markdown block, diff-spliced, tail follow) done; jump-to-latest, load-earlier prepend compensation, scrollbar, incremental parse to do |
-| N1.8 composer | partial | gpui-component textarea (auto-grow 1–5 lines, React's colours and insets), Enter sends through the outbox with an optimistic row, Shift+Enter newline; TODO: model/thinking pickers, extension toggles row, attachments, slash/@ autocomplete, drafts, steer/follow-up while busy |
+| N1.8 composer | partial | gpui-component textarea (auto-grow 1–5 lines, React's colours and insets), Enter sends through the outbox with an optimistic row, Shift+Enter newline; model picker (configured providers, search, collapse, arrow keys/Enter, check and per-row thinking) and thinking slider, both composer-local and committed before the prompt (`/model`, then `/thinking`) as `session-ui-message-routing.ts` does; TODO: favourites/recent and the star, Add new provider, plugin and extension toggles row, attachments, slash/@ autocomplete, drafts, steer/follow-up while busy |
 | N1.9 replay/bench | partial | `tools/replay-server` done; bench harness to do |
 | N1.10 parity pass | ongoing | |
 | N2.10 pc-terminal core | done (core) | protocol, alacritty grid snapshots; no view yet |
@@ -78,6 +78,9 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 
 - **Local mode (default).** With no `--server`, the app supervises `pichamber serve` (`pc-app/src/local_server.rs`). Server lookup: `PICHAMBER_NODE`+`PICHAMBER_CLI`, bundled `resources/`, a source checkout, then an npm-installed `pichamber` (located only; the runtime is always a real executable, never a `.cmd` shim). The data directory is `PICHAMBER_DATA_DIR` or `~/.config/pichamber`, the same one Electron uses. The server dies with the app even on SIGKILL: `PR_SET_PDEATHSIG` on Linux (verified), a kill-on-close job object on Windows (compiled in CI only; console-flash and process-tree check still owed on a Windows machine).
 - **Deviations from repo rules, chosen by the plan.** The desktop-shell skill forbids a sidecar server; that rule is for Electron, which hosts Node in-process, and a Rust client cannot, so the plan's bundled `pichamber serve` child stands. `pc-client` gained direct `libc` (Linux) and `windows-sys` (Windows) dependencies for the lifetime tie; both were already in the lockfile.
+
+- **Popovers.** `pc-ui::popover` draws `oc-glass-popover oc-glass-floating` without backdrop blur: `surface-elevated` at the glass opacity over `background`, opaque, with all six shadow layers (blur radii halved: CSS blur is 2σ, GPUI's is σ). The composer's own shadow still uses the CSS value and needs the same halving check.
+- **Replay server.** Its provider list now matches the recording server (label, context window, thinking levels); `/model` and `/thinking` publish `session.model`/`session.thinking` like the real server, and calls are logged to stderr for ordering checks.
 
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.

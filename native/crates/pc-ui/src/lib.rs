@@ -11,6 +11,7 @@ mod icons_gen;
 pub mod icon;
 pub mod motion;
 pub mod palette;
+pub mod popover;
 pub mod project_icon;
 pub mod rich_text;
 pub mod tokens;

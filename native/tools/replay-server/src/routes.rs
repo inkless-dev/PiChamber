@@ -104,9 +104,10 @@ pub fn handle(shared: &Arc<Shared>, request: Request, stream: &mut TcpStream) ->
                 ("POST", ["follow-up"]) => send(shared, index, "followUp", &request, stream),
                 ("POST", ["send-receipt"]) => send_receipt(shared, index, &request, stream),
                 ("POST", ["abort"]) => abort(shared, index, stream),
-                ("POST", ["model" | "thinking"]) | ("PATCH", []) => {
-                    write_response(stream, 204, "", b"")
+                ("POST", [which @ ("model" | "thinking")]) => {
+                    set_selection(shared, index, which, &request, stream)
                 }
+                ("PATCH", []) => write_response(stream, 204, "", b""),
                 _ => write_error(stream, 404, "NOT_FOUND"),
             }
         }
@@ -148,9 +149,17 @@ fn providers(shared: &Shared) -> Value {
     json!({
         "providers": [{
             "id": model["providerId"],
-            "label": "Fixtures",
+            // As the recording server's fixture extension registers them.
+            "label": "fixtures",
             "authenticated": true,
-            "models": [{ "id": model["modelId"], "providerId": model["providerId"], "label": "Fixture model" }],
+            "models": [{
+                "id": model["modelId"],
+                "providerId": model["providerId"],
+                "label": "Fixture Model",
+                "contextWindow": 200000,
+                "supportsThinking": true,
+                "thinkingLevels": ["off", "minimal", "low", "medium", "high"],
+            }],
         }],
         "default": model,
     })
@@ -363,6 +372,7 @@ fn send(
     if body["streamEpoch"] != shared.epoch.as_str() {
         return write_error(stream, 409, "STALE_STREAM_EPOCH");
     }
+    eprintln!("{kind} {}", body["text"]);
     let mut state = shared.lock();
     let receipt_key = operation_id
         .as_str()
@@ -446,6 +456,43 @@ fn send_receipt(
 
 /// Stop the in-flight replay; it publishes the interrupt frames itself.
 /// Answers 204 once they are out (or after a bounded wait).
+/// `POST .../model` and `.../thinking`: 204, then the `session.model` / `session.thinking`
+/// event a real server publishes, so a client sees the change land. Each call is logged
+/// (`set model ...`), which tests use to check ordering against the prompt.
+fn set_selection(
+    shared: &Shared,
+    index: usize,
+    which: &str,
+    request: &Request,
+    stream: &mut TcpStream,
+) -> io::Result<()> {
+    let Some(value) = request
+        .json()
+        .map(|b| b[which].clone())
+        .filter(|v| !v.is_null())
+    else {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    };
+    write_response(stream, 204, "", b"")?;
+    eprintln!("set {which} {value}");
+    let scenario = &shared.scenarios[index];
+    let mut state = shared.lock();
+    state.publish(&scenario.session_id, |sequence| {
+        json!({
+            "protocolVersion": 1,
+            "kind": "event",
+            "name": format!("session.{which}"),
+            "sequence": sequence,
+            "sessionId": scenario.session_id,
+            "directory": scenario.directory,
+            "streamEpoch": shared.epoch,
+            "payload": { which: value },
+        })
+        .to_string()
+    });
+    Ok(())
+}
+
 fn abort(shared: &Shared, index: usize, stream: &mut TcpStream) -> io::Result<()> {
     let done = {
         let mut state = shared.lock();

@@ -16,14 +16,17 @@ use crate::icons::{Icons, Wake};
 use crate::live::Live;
 
 use crate::model::{ShellModel, now_ms};
+use crate::selection;
 use crate::{chrome, composer, header, rail, sidebar, timeline};
+use pc_protocol::enums::ThinkingLevel;
+use pc_protocol::model::ModelRef;
 
 pub struct Shell {
     model: ShellModel,
     /// A transcript loaded with `--detail` (no server).
     transcript: Option<Transcript>,
     /// The server connection, when there is one.
-    live: Option<Live>,
+    pub(crate) live: Option<Live>,
     timeline: timeline::TimelineState,
     icons: Icons,
     /// Wakes the window from worker and transport threads.
@@ -37,7 +40,7 @@ pub struct Shell {
     /// Wakes the reveal at the next word boundary (dropping it cancels).
     reveal_timer: Option<gpui_kit::Task<()>>,
     /// The composer's editor.
-    composer: Entity<TextareaState>,
+    pub(crate) composer: Entity<TextareaState>,
     /// The supervised local server (local mode).
     local: Option<crate::local_server::Local>,
     /// A session to open once the local server is up.
@@ -45,6 +48,8 @@ pub struct Shell {
     _quit: Option<gpui_kit::Subscription>,
     /// Initial scroll offset (`--scroll`), applied once the transcript has been laid out.
     pending_scroll: Option<f32>,
+    /// The composer's model and thinking controls.
+    pub(crate) controls: crate::model_controls::Controls,
 }
 
 impl Shell {
@@ -70,6 +75,17 @@ impl Shell {
         .detach();
         // The web UI autofocuses the composer when a session opens.
         composer.update(cx, |state, cx| state.focus(window, cx));
+        let controls = crate::model_controls::Controls::new(window, cx);
+        cx.subscribe_in(
+            &controls.search,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.pick_highlighted(window, cx),
+                InputEvent::Change => this.search_changed(cx),
+                _ => {}
+            },
+        )
+        .detach();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
         // Transport and asset threads ping this channel; the UI thread then redraws, and the
         // redraw drains whatever arrived.
@@ -105,7 +121,56 @@ impl Shell {
             pending_session: None,
             _quit: None,
             pending_scroll: None,
+            controls,
         }
+    }
+
+    pub fn selected_session(&self) -> Option<String> {
+        self.live.as_ref()?.store.selected().map(str::to_string)
+    }
+
+    /// The open session's committed model and thinking level.
+    fn committed(&self, id: &str) -> (Option<ModelRef>, Option<ThinkingLevel>) {
+        let t = self.live.as_ref().and_then(|l| l.store.transcript(id));
+        (
+            t.and_then(|t| t.model().cloned()),
+            t.and_then(|t| t.thinking().cloned()),
+        )
+    }
+
+    /// What the composer's controls show for the open session.
+    pub fn controls_view(&mut self, cx: &gpui_kit::App) -> Option<crate::model_controls::View> {
+        let id = self.selected_session()?;
+        let (model, thinking) = self.committed(&id);
+        let live = self.live.as_ref()?;
+        let providers = live.providers.as_deref().unwrap_or(&[]);
+        let e = self
+            .controls
+            .choices
+            .effective(&id, model.as_ref(), thinking.as_ref(), providers);
+        let label = match &e.model {
+            Some(m) if live.providers.is_some() => selection::display_name(providers, m),
+            // Until the catalog loads: the footer's id-derived name.
+            Some(m) => timeline::model_label(&m.model_id),
+            None => "Select model".into(),
+        };
+        let levels = e
+            .model
+            .as_ref()
+            .map(|m| selection::levels(providers, m))
+            .unwrap_or_default();
+        let dark = Ui::get(cx).palette.dark;
+        let logo = e
+            .model
+            .as_ref()
+            .and_then(|m| self.icons.logo(&m.provider_id, dark));
+        Some(crate::model_controls::View {
+            model: e.model,
+            label,
+            logo,
+            thinking: e.thinking,
+            levels,
+        })
     }
 
     /// Connect to a server; the store then drives the sidebar and the transcript.
@@ -173,6 +238,16 @@ impl Shell {
         };
         let drained = live.drain(true);
         crate::frame_log::drain(None, drained.remaining);
+        if drained.transcript
+            && let Some(id) = live.store.selected().map(str::to_string)
+        {
+            let t = live.store.transcript(&id);
+            self.controls.choices.reconcile(
+                &id,
+                t.and_then(|t| t.model()),
+                t.and_then(|t| t.thinking()),
+            );
+        }
         if drained.catalog || drained.transcript {
             self.model = live.shell_model(&self.model);
         }
@@ -300,13 +375,20 @@ impl Shell {
         if text.is_empty() {
             return;
         }
+        let Some(session) = self.selected_session() else {
+            return;
+        };
+        let (model, thinking) = self.committed(&session);
         let Some(live) = self.live.as_mut() else {
             return;
         };
-        let Some(session) = live.store.selected().map(str::to_string) else {
-            return;
-        };
-        match live.send(&session, &text) {
+        let providers = live.providers.as_deref().unwrap_or(&[]);
+        let effective =
+            self.controls
+                .choices
+                .effective(&session, model.as_ref(), thinking.as_ref(), providers);
+        let commit = selection::commits(&effective, model.as_ref(), thinking.as_ref());
+        match live.send(&session, &text, commit) {
             Ok(()) => {
                 self.composer
                     .update(cx, |state, cx| state.set_value("", window, cx));
@@ -439,9 +521,9 @@ impl Render for Shell {
         );
         let sans = ui.fonts.sans.clone();
         let viewport_width = f32::from(window.viewport_size().width);
-        // The web UI autofocuses the composer when a session opens; the editor (N1.8) will own
-        // a real focus handle.
-        let focused = true;
+        // `focus-within:ring-1`: the editor has focus.
+        let focused = gpui_kit::Focusable::focus_handle(self.composer.read(cx), cx)
+            .contains_focused(window, cx);
         // Borrow the transcript next to (not through) `self.timeline`.
         let transcript = match &self.live {
             Some(live) => live
@@ -467,6 +549,32 @@ impl Render for Shell {
         }
 
         let jump = self.jump_button(window, cx);
+        let view = self.controls_view(cx);
+        let triggers = view
+            .as_ref()
+            .map(|v| crate::model_controls::triggers(v, &self.controls, cx).into_any_element());
+        let overlay = match (&view, self.controls.open) {
+            (Some(v), open) if open != crate::model_controls::Open::None => {
+                let dark = Ui::get(cx).palette.dark;
+                let providers = self
+                    .live
+                    .as_ref()
+                    .and_then(|l| l.providers.clone())
+                    .unwrap_or_default();
+                let logos: std::collections::HashMap<String, std::sync::Arc<gpui_kit::Image>> =
+                    selection::configured(&providers)
+                        .filter_map(|p| Some((p.id.clone(), self.icons.logo(&p.id, dark)?)))
+                        .collect();
+                crate::model_controls::overlay(
+                    &self.controls,
+                    v,
+                    &providers,
+                    &|id| logos.get(id).cloned(),
+                    cx,
+                )
+            }
+            _ => None,
+        };
         let chat = div()
             .flex()
             .flex_col()
@@ -497,6 +605,7 @@ impl Render for Shell {
                 focused,
                 &self.composer,
                 self.can_send(cx),
+                triggers,
                 cx,
             ));
         let body = div()
@@ -525,6 +634,12 @@ impl Render for Shell {
 
         let mut root = div()
             .track_focus(&self.focus)
+            .relative()
+            .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, window, cx| {
+                if e.keystroke.key == "escape" {
+                    this.close_controls(window, cx);
+                }
+            }))
             .flex()
             .size_full()
             .bg(bg)
@@ -533,7 +648,7 @@ impl Render for Shell {
         if self.sidebar_open {
             root = root.child(sidebar::render(&self.model, now, cx));
         }
-        let root = root.child(main);
+        let root = root.child(main).children(overlay);
         chrome::frame(root.into_any_element(), window, cx)
     }
 }

@@ -942,7 +942,7 @@ fn clock_time(ms: f64) -> String {
 }
 
 /// `fixture-model` -> `Fixture Model`, until the providers catalog supplies display names.
-fn model_label(model_id: &str) -> String {
+pub fn model_label(model_id: &str) -> String {
     model_id
         .split(['-', '_'])
         .filter(|w| !w.is_empty())
