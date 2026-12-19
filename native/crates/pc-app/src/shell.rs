@@ -249,13 +249,14 @@ impl Shell {
     pub fn run_control(
         &mut self,
         control: &pc_protocol::extension::ComposerControl,
+        choice: Option<crate::composer_toggles::ControlValue>,
         cx: &mut Context<Self>,
     ) {
         let Some(session) = self.selected_session() else {
             return;
         };
         if let Some(live) = self.live.as_mut() {
-            live.run_control(&session, control);
+            live.run_control(&session, control, choice);
         }
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -265,6 +266,50 @@ impl Shell {
         })
         .detach();
         cx.notify();
+    }
+
+    /// Open (or close) an extension control's list.
+    pub fn toggle_control_list(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::model_controls::Open;
+        if self.controls.open == Open::Control && self.controls.open_control.as_deref() == Some(id)
+        {
+            self.close_controls(window, cx);
+            return;
+        }
+        self.controls.open = Open::Control;
+        self.controls.open_control = Some(id.to_string());
+        cx.notify();
+    }
+
+    /// A value picked from a control's list.
+    pub fn pick_control(
+        &mut self,
+        control: &pc_protocol::extension::ComposerControl,
+        value: crate::composer_toggles::ControlValue,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_controls(window, cx);
+        self.run_control(control, Some(value), cx);
+    }
+
+    /// The open control list's element, if a control list is open.
+    fn control_list(&mut self, cx: &Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let id = self.controls.open_control.clone()?;
+        let session = self.selected_session()?;
+        let live = self.live.as_mut()?;
+        let control = live
+            .store
+            .transcript(&session)?
+            .extensions()
+            .controls
+            .iter()
+            .find(|c| c.id == id)?
+            .clone();
+        let shown = live
+            .toggles
+            .shown(&session, &control, std::time::Instant::now());
+        Some(crate::composer_toggles::list(&control, &shown, cx))
     }
 
     /// Drain one frame's slice of the inbox before drawing.
@@ -596,8 +641,15 @@ impl Render for Shell {
                 .transcript(&session)
                 .map(|t| t.extensions().controls.clone())
                 .unwrap_or_default();
-            crate::composer_toggles::render(&session, &directory, &mut live.toggles, &controls, cx)
-                .map(|e| e.into_any_element())
+            crate::composer_toggles::render(
+                &session,
+                &directory,
+                &mut live.toggles,
+                &controls,
+                &self.controls,
+                cx,
+            )
+            .map(|e| e.into_any_element())
         });
         let triggers = view.as_ref().map(|v| {
             div()
@@ -609,8 +661,22 @@ impl Render for Shell {
                 .children(pills)
                 .into_any_element()
         });
+        let control_list = if self.controls.open == crate::model_controls::Open::Control {
+            self.control_list(cx)
+        } else {
+            None
+        };
         let overlay = match (&view, self.controls.open) {
-            (Some(v), open) if open != crate::model_controls::Open::None => {
+            (_, crate::model_controls::Open::None) => None,
+            (_, crate::model_controls::Open::Control) => crate::model_controls::overlay(
+                &self.controls,
+                None,
+                &[],
+                &|_| None,
+                control_list,
+                cx,
+            ),
+            (Some(v), _) => {
                 let dark = Ui::get(cx).palette.dark;
                 let providers = self
                     .live
@@ -623,9 +689,10 @@ impl Render for Shell {
                         .collect();
                 crate::model_controls::overlay(
                     &self.controls,
-                    v,
+                    Some(v),
                     &providers,
                     &|id| logos.get(id).cloned(),
+                    None,
                     cx,
                 )
             }

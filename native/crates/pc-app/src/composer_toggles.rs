@@ -274,23 +274,32 @@ impl State {
     }
 
     /// The click to send, or `None` (busy, or the value is already set).
+    /// `choice`: a value picked from the control's list (a cycle option or a menu item's id);
+    /// `None` asks for the next value.
     pub fn begin_click(
         &mut self,
         session: &str,
         c: &ComposerControl,
+        choice: Option<ControlValue>,
         now: Instant,
     ) -> Option<Option<Value>> {
         if self.busy(session, &c.id) {
             return None;
         }
         let shown = self.shown(session, c, now);
-        let next = next_value(c, &shown);
+        let next = choice.unwrap_or_else(|| next_value(c, &shown));
         if has_value(c) && next == control_value(c) {
             return None;
         }
+        // A menu item has no value to show while it runs.
+        let shows = if has_value(c) {
+            next.clone()
+        } else {
+            ControlValue::None
+        };
         self.clicks.insert(
             (session.to_string(), c.id.clone()),
-            (next.clone(), now + CONTROL_PENDING),
+            (shows, now + CONTROL_PENDING),
         );
         Some(next.json())
     }
@@ -398,6 +407,7 @@ pub fn render(
     directory: &str,
     state: &mut State,
     controls: &[ComposerControl],
+    ui: &crate::model_controls::Controls,
     cx: &Context<Shell>,
 ) -> Option<impl IntoElement + use<>> {
     let p = &Ui::get(cx).palette;
@@ -441,12 +451,23 @@ pub fn render(
             list,
             p,
         );
-        // TODO(N1.8): menus and cycles past 3 options open their list (`ExtensionControlList`).
-        let el = if list {
-            el
-        } else {
-            el.on_click(cx.listener(move |this, _, _, cx| this.run_control(&control, cx)))
-        };
+        let el =
+            if list {
+                let anchor = std::rc::Rc::clone(
+                    ui.control_anchors
+                        .borrow_mut()
+                        .entry(c.id.clone())
+                        .or_default(),
+                );
+                let id = c.id.clone();
+                el.relative()
+                    .child(crate::model_controls::anchor_probe(&anchor))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle_control_list(&id, window, cx)
+                    }))
+            } else {
+                el.on_click(cx.listener(move |this, _, _, cx| this.run_control(&control, None, cx)))
+            };
         pills.push(el.into_any_element());
     }
     Some(
@@ -466,6 +487,121 @@ pub fn render(
                     .children(pills),
             ),
     )
+}
+
+/// A pill's list (`ExtensionControlList`): a menu's items with separators and descriptions,
+/// or a long cycle's options with the shown one checked. `min-w-44 max-w-72`, `p-1`.
+pub fn list(
+    control: &ComposerControl,
+    shown: &ControlValue,
+    cx: &Context<Shell>,
+) -> gpui_kit::AnyElement {
+    use pc_protocol::extension::ComposerControlMenuEntry;
+    let p = &Ui::get(cx).palette;
+    let hover = p.c("interactive-hover");
+    let item = |key: String, enabled: bool| {
+        div()
+            .id(gpui_kit::SharedString::from(key))
+            .flex()
+            .flex_col()
+            .items_start()
+            .rounded(px(8.))
+            .px_2()
+            .py_1()
+            .typo(Typo::UiLabel)
+            .text_color(p.c("foreground"))
+            .when(enabled, |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+            .when(!enabled, |d| d.opacity(0.5))
+    };
+    let mut rows: Vec<gpui_kit::AnyElement> = Vec::new();
+    match &control.kind {
+        ComposerControlKind::Menu { items } => {
+            for (i, entry) in items.iter().enumerate() {
+                match entry {
+                    ComposerControlMenuEntry::Separator(_) => rows.push(
+                        div()
+                            .mx(px(-4.))
+                            .my(px(2.))
+                            .h(px(1.))
+                            .bg(p.c("border"))
+                            .into_any_element(),
+                    ),
+                    ComposerControlMenuEntry::Item(it) => {
+                        let enabled = it.disabled != Some(true);
+                        let (c, value) = (control.clone(), it.id.clone());
+                        rows.push(
+                            item(format!("menu-{}-{i}", control.id), enabled)
+                                .child(it.label.clone())
+                                .when_some(it.description.clone(), |d, desc| {
+                                    d.child(
+                                        div()
+                                            .typo(Typo::Meta)
+                                            .text_color(p.c("muted-foreground"))
+                                            .child(desc),
+                                    )
+                                })
+                                .when(enabled, |d| {
+                                    d.on_click(cx.listener(move |this, _, window, cx| {
+                                        this.pick_control(
+                                            &c,
+                                            ControlValue::Text(value.clone()),
+                                            window,
+                                            cx,
+                                        )
+                                    }))
+                                })
+                                .into_any_element(),
+                        );
+                    }
+                }
+            }
+        }
+        ComposerControlKind::Cycle { options, .. } => {
+            let selection = p.c("interactive-selection");
+            let selection_fg = p.c("interactive-selection-foreground");
+            for o in options {
+                let checked = *shown == ControlValue::Text(o.value.clone());
+                let (c, value) = (control.clone(), o.value.clone());
+                rows.push(
+                    item(format!("opt-{}-{}", control.id, o.value), true)
+                        .relative()
+                        .pr(px(32.))
+                        .when(checked, |d| d.bg(selection).text_color(selection_fg))
+                        .child(o.label.clone())
+                        .when(checked, |d| {
+                            d.child(
+                                div()
+                                    .absolute()
+                                    .right(px(8.))
+                                    .top_0()
+                                    .bottom_0()
+                                    .flex()
+                                    .items_center()
+                                    .child(Icon::new("check").size(12.).color(p.c("primary"))),
+                            )
+                        })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.pick_control(&c, ControlValue::Text(value.clone()), window, cx)
+                        }))
+                        .into_any_element(),
+                );
+            }
+        }
+        _ => {}
+    }
+    pc_ui::popover::surface(p, None)
+        .id("control-list")
+        .min_w(px(176.))
+        .max_w(px(288.))
+        .p_1()
+        .flex()
+        .flex_col()
+        .occlude()
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation()
+        })
+        .children(rows)
+        .into_any_element()
 }
 
 #[cfg(test)]
@@ -580,11 +716,11 @@ mod tests {
         let mut c = cycle();
         let now = Instant::now();
         assert_eq!(
-            s.begin_click("s", &c, now),
+            s.begin_click("s", &c, None, now),
             Some(Some(Value::String("a".into())))
         );
         assert_eq!(s.shown("s", &c, now), ControlValue::Text("a".into()));
-        assert!(s.begin_click("s", &c, now).is_none(), "busy");
+        assert!(s.begin_click("s", &c, None, now).is_none(), "busy");
         s.end_click("s", "mode", Ok(true), true);
         assert!(s.busy("s", "mode"), "waits for the event");
         c.kind = ComposerControlKind::Cycle {
@@ -603,7 +739,7 @@ mod tests {
         let mut s = State::default();
         let c = cycle();
         let now = Instant::now();
-        s.begin_click("s", &c, now);
+        s.begin_click("s", &c, None, now);
         assert_eq!(
             s.shown("s", &c, now + CONTROL_PENDING),
             ControlValue::Text("c".into())

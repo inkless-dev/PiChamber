@@ -39,6 +39,8 @@ pub enum Open {
     None,
     Model,
     Thinking,
+    /// An extension control's list (`Controls::open_control`).
+    Control,
 }
 
 /// `w-[min(380px,calc(100vw-2rem))]`.
@@ -66,6 +68,11 @@ pub struct Controls {
     /// when the trigger's label changes width (`WidthReservedText reserve={open}`).
     placed: Cell<Option<gpui_kit::Point<Pixels>>>,
     dragging: bool,
+    /// The extension control whose list is open.
+    pub open_control: Option<String>,
+    /// Where each list-opening control pill was last painted.
+    pub control_anchors:
+        std::cell::RefCell<std::collections::HashMap<String, Rc<Cell<Bounds<Pixels>>>>>,
 }
 
 impl Controls {
@@ -82,6 +89,8 @@ impl Controls {
             track: Rc::default(),
             placed: Cell::new(None),
             dragging: false,
+            open_control: None,
+            control_anchors: Default::default(),
         }
     }
 
@@ -100,7 +109,7 @@ pub struct View {
     pub levels: Vec<ThinkingLevel>,
 }
 
-fn anchor_probe(cell: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
+pub fn anchor_probe(cell: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
     let cell = Rc::clone(cell);
     canvas(move |bounds, _, _| cell.set(bounds), |_, _, _, _| {})
         .absolute()
@@ -194,15 +203,28 @@ pub fn triggers(view: &View, controls: &Controls, cx: &Context<Shell>) -> impl I
 /// The open popover and the layer under it that closes it, or nothing.
 pub fn overlay(
     controls: &Controls,
-    view: &View,
+    view: Option<&View>,
     providers: &[Provider],
     logos: &dyn Fn(&str) -> Option<Arc<Image>>,
+    control_list: Option<AnyElement>,
     cx: &Context<Shell>,
 ) -> Option<AnyElement> {
     let p = &Ui::get(cx).palette;
     let (surface, position, corner) = match controls.open {
         Open::None => return None,
+        Open::Control => {
+            let list = control_list?;
+            let id = controls.open_control.as_ref()?;
+            let b = controls.control_anchors.borrow().get(id)?.get();
+            // `side="top" align="start"`, `sideOffset` 4.
+            (
+                list,
+                point(b.left(), b.top() - px(4.)),
+                gpui_kit::Anchor::BottomLeft,
+            )
+        }
         Open::Model => {
+            let view = view?;
             let b = controls.model_anchor.get();
             (
                 picker(controls, view, providers, logos, p, cx).into_any_element(),
@@ -211,6 +233,7 @@ pub fn overlay(
             )
         }
         Open::Thinking => {
+            let view = view?;
             let b = controls.thinking_anchor.get();
             let at = controls
                 .placed
@@ -717,6 +740,7 @@ impl Shell {
             return;
         }
         self.controls.open = Open::None;
+        self.controls.open_control = None;
         self.controls.dragging = false;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();

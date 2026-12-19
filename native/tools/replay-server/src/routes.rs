@@ -563,7 +563,8 @@ fn run_control(shared: &Shared, request: &Request, stream: &mut TcpStream) -> io
     };
     eprintln!("control {id} {}", body["value"]);
     write_json(stream, 200, &json!({ "ran": true }))?;
-    if !body["value"].is_null() {
+    // A menu item runs a command; the menu itself has no value.
+    if !body["value"].is_null() && control["kind"] != "menu" {
         control["value"] = body["value"].clone();
     }
     let mut state = shared.lock();

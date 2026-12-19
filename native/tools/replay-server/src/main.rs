@@ -1,5 +1,6 @@
 //! `replay-server --port 4900 [--host 127.0.0.1] [--speed 1.0]
-//! [--scenario-dir path] [--heartbeat-ms 15000] [--stream-epoch hex]`
+//! [--scenario-dir path] [--heartbeat-ms 15000] [--stream-epoch hex]
+//! [--extra-controls file.json]`
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -8,7 +9,7 @@ use std::time::Duration;
 use replay_server::{Config, Server};
 
 const USAGE: &str = "usage: replay-server [--port 4900] [--host 127.0.0.1] [--speed 1.0] \
-[--scenario-dir DIR] [--heartbeat-ms 15000] [--stream-epoch HEX]";
+[--scenario-dir DIR] [--heartbeat-ms 15000] [--stream-epoch HEX] [--extra-controls FILE]";
 
 fn parse(args: &[String]) -> Result<Config, String> {
     let mut config = Config::default();
@@ -29,6 +30,11 @@ fn parse(args: &[String]) -> Result<Config, String> {
                     Duration::from_millis(value.parse().map_err(|_| bad("heartbeat"))?)
             }
             "--stream-epoch" => config.stream_epoch = Some(value.clone()),
+            "--extra-controls" => {
+                let text = std::fs::read_to_string(value).map_err(|e| format!("{value}: {e}"))?;
+                config.extra_controls =
+                    serde_json::from_str(&text).map_err(|e| format!("{value}: {e}"))?
+            }
             other => return Err(format!("unknown flag {other}")),
         }
     }

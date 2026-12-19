@@ -304,10 +304,11 @@ impl Live {
         &mut self,
         session: &str,
         control: &pc_protocol::extension::ComposerControl,
+        choice: Option<crate::composer_toggles::ControlValue>,
     ) {
-        let Some(value) = self
-            .toggles
-            .begin_click(session, control, std::time::Instant::now())
+        let Some(value) =
+            self.toggles
+                .begin_click(session, control, choice, std::time::Instant::now())
         else {
             return;
         };

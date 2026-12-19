@@ -34,6 +34,9 @@ pub struct Config {
     pub heartbeat: Duration,
     /// Fixed stream epoch; a fresh one per process when `None`.
     pub stream_epoch: Option<String>,
+    /// Extension controls appended to every session's own, for testing control kinds the
+    /// recordings lack (menus, long cycles).
+    pub extra_controls: Vec<serde_json::Value>,
 }
 
 impl Config {
@@ -52,6 +55,7 @@ impl Default for Config {
             scenario_dir: Self::default_scenario_dir(),
             heartbeat: Duration::from_secs(15),
             stream_epoch: None,
+            extra_controls: Vec::new(),
         }
     }
 }
@@ -72,8 +76,13 @@ impl Server {
                 "speed must be > 0",
             ));
         }
-        let scenarios = fixtures::load_dir(&config.scenario_dir)
+        let mut scenarios = fixtures::load_dir(&config.scenario_dir)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        for scenario in &mut scenarios {
+            if let Some(controls) = scenario.create["extensionControls"].as_array_mut() {
+                controls.extend(config.extra_controls.iter().cloned());
+            }
+        }
         let listener = TcpListener::bind((config.host.as_str(), config.port))?;
         let addr = listener.local_addr()?;
         let shared = Arc::new(Shared {
