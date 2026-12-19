@@ -3,6 +3,9 @@
 //! Flags (development and parity captures):
 //! - `--theme <id>`: a built-in theme id (default `pichamber-dark`).
 //! - `--size <W>x<H>`: initial window size in logical px (default 1280x800).
+//! - `--server <url>`: connect to a running PiChamber server (e.g. `http://127.0.0.1:3902`,
+//!   or `tools/replay-server`). Without it the shell shows demo data.
+//! - `--session <id>`: open this session once connected.
 //! - `--scroll <px>`: initial transcript scroll offset.
 //! - `--detail <file>`: show a session from a saved detail response (or a recorded fixture's
 //!   `*.rest.json`, whose `detail` key is used).
@@ -10,6 +13,7 @@
 mod chrome;
 mod composer;
 mod header;
+mod live;
 mod md_view;
 mod model;
 mod rail;
@@ -27,6 +31,8 @@ struct Args {
     size: (f32, f32),
     detail: Option<String>,
     scroll: Option<f32>,
+    server: Option<String>,
+    session: Option<String>,
 }
 
 fn parse_args() -> Args {
@@ -35,12 +41,16 @@ fn parse_args() -> Args {
         size: (1280.0, 800.0),
         detail: None,
         scroll: None,
+        server: None,
+        session: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--theme" => args.theme = it.next(),
             "--detail" => args.detail = it.next(),
+            "--server" => args.server = it.next(),
+            "--session" => args.session = it.next(),
             "--scroll" => args.scroll = it.next().and_then(|s| s.parse().ok()),
             "--size" => {
                 if let Some((w, h)) = it.next().as_deref().and_then(|s| s.split_once('x'))
@@ -90,6 +100,7 @@ fn main() {
         // Not `gpui_kit::open_window`: its Root draws a rounded, shadowed Linux frame with a 20 px
         // margin. Electron's frameless window has none; `chrome::frame` draws ours.
         let scroll = args.scroll;
+        let (server, session) = (args.server.clone(), args.session.clone());
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -106,6 +117,12 @@ fn main() {
             move |_, cx| {
                 cx.new(|cx| {
                     let mut shell = shell::Shell::new(model::ShellModel::demo(), transcript, cx);
+                    if let Some(base) = server.as_deref() {
+                        shell.connect(base, cx);
+                        if let Some(id) = session.clone() {
+                            shell.select_session(id, cx);
+                        }
+                    }
                     if let Some(y) = scroll {
                         shell.scroll_to(y);
                     }

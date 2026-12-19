@@ -1,6 +1,7 @@
 //! The app shell: sidebar, header, chat area with composer, and the panel rail
 //! (`MainLayout.tsx` desktop arrangement).
 
+use futures::StreamExt;
 use gpui_kit::{
     Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle,
     StatefulInteractiveElement, Styled, Window, div, point, px,
@@ -8,13 +9,17 @@ use gpui_kit::{
 use pc_sync::Transcript;
 use pc_ui::Ui;
 
+use crate::live::Live;
+
 use crate::model::{ShellModel, now_ms};
 use crate::{chrome, composer, header, rail, sidebar, timeline};
 
 pub struct Shell {
     model: ShellModel,
-    /// The open session's transcript (static until the live store is wired in).
+    /// A transcript loaded with `--detail` (no server).
     transcript: Option<Transcript>,
+    /// The server connection, when there is one.
+    live: Option<Live>,
     sidebar_open: bool,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -27,10 +32,48 @@ impl Shell {
         Self {
             model,
             transcript,
+            live: None,
             sidebar_open: true,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             pending_scroll: None,
+        }
+    }
+
+    /// Connect to a server; the store then drives the sidebar and the transcript.
+    pub fn connect(&mut self, base: &str, cx: &mut Context<Self>) {
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        // The inbox wakes us from transport threads; the UI thread then redraws and drains.
+        cx.spawn(async move |this, cx| {
+            while rx.next().await.is_some() {
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        let live = Live::connect(
+            base,
+            None,
+            Box::new(move || {
+                let _ = tx.unbounded_send(());
+            }),
+        );
+        self.model = live.shell_model(&self.model);
+        self.live = Some(live);
+    }
+
+    /// Drain one frame's slice of the inbox before drawing.
+    fn pump(&mut self, window: &mut Window) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let drained = live.drain(true);
+        if drained.catalog || drained.transcript {
+            self.model = live.shell_model(&self.model);
+        }
+        if drained.remaining > 0 {
+            window.request_animation_frame();
         }
     }
 
@@ -44,6 +87,9 @@ impl Shell {
     }
 
     pub fn select_session(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(live) = self.live.as_mut() {
+            live.open_session(Some(&id));
+        }
         self.model.selected_session = Some(id);
         cx.notify();
     }
@@ -51,6 +97,16 @@ impl Shell {
     pub fn select_project(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         self.model.selected_project = id;
         cx.notify();
+    }
+
+    fn current_transcript(&self) -> Option<&Transcript> {
+        match &self.live {
+            Some(live) => live
+                .store
+                .selected()
+                .and_then(|id| live.store.transcript(id)),
+            None => self.transcript.as_ref(),
+        }
     }
 
     pub fn new_session(&mut self, cx: &mut Context<Self>) {
@@ -61,6 +117,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.pump(window);
         let now = now_ms();
         let ui = Ui::get(cx);
         let (bg, fg, border) = (
@@ -98,7 +155,7 @@ impl Render for Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(self.transcript.as_ref().map(|t| {
+                    .children(self.current_transcript().map(|t| {
                         let rows: Vec<_> = t.visible_messages().collect();
                         timeline::render(&rows, cx)
                     })),

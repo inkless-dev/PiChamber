@@ -1,0 +1,341 @@
+//! The live connection: `pc-client` transport feeding the `pc-sync` store.
+//!
+//! Threads never touch UI state. HTTP calls run on `Workers` and land in the inbox as `Reply`s;
+//! the SSE supervisor pushes events into the same inbox. The inbox waker pings the UI thread,
+//! which drains a bounded slice per frame (`DRAIN_VISIBLE`) in `Shell::render` and asks for
+//! another frame while items remain, so a burst never blocks a frame.
+
+use std::collections::BTreeSet;
+use std::sync::{Arc, Mutex};
+
+use pc_client::{
+    ClientError, Drained, EventStream, HttpClient, Inbox, Item, LinkStatus, ResumePoint, Secret,
+    StreamConfig, Waker, Workers,
+};
+use pc_protocol::rest::{RuntimeHealth, SessionDetailResponse, SessionListResponse};
+use pc_protocol::server::UiSettings;
+use pc_sync::{Changes, Hydration, LoadError, Store};
+
+use crate::model::{Project, SessionRow, ShellModel};
+
+/// Results of HTTP calls, delivered through the inbox.
+#[derive(Debug)]
+pub enum Reply {
+    Runtime(Result<RuntimeHealth, ClientError>),
+    /// UI settings carry the sidebar's projects (`projects: [{id, path, label}]`).
+    Settings(Result<UiSettings, ClientError>),
+    Sessions {
+        directory: String,
+        result: Result<SessionListResponse, ClientError>,
+    },
+    Detail {
+        id: String,
+        // Boxed: a detail is large and the other replies are small.
+        result: Box<Result<SessionDetailResponse, ClientError>>,
+    },
+}
+
+pub struct Live {
+    http: HttpClient,
+    inbox: Arc<Inbox<Reply>>,
+    workers: Workers,
+    stream: Option<EventStream>,
+    resume: Arc<Mutex<ResumePoint>>,
+    pub store: Store,
+    pub link: LinkStatus,
+    pub projects: Vec<Project>,
+    server_label: String,
+}
+
+/// What a drain did, for the view.
+#[derive(Debug, Default)]
+pub struct Drain {
+    /// Sidebar data changed.
+    pub catalog: bool,
+    /// The selected transcript changed.
+    pub transcript: bool,
+    /// Items are still queued: draw another frame and drain again.
+    pub remaining: usize,
+}
+
+impl Live {
+    /// Connect to `base` (e.g. `http://127.0.0.1:3902`). `waker` runs on any thread when the
+    /// inbox goes from empty to non-empty.
+    pub fn connect(base: &str, token: Option<Secret>, waker: Waker) -> Self {
+        let http = HttpClient::new(base, token);
+        let inbox: Arc<Inbox<Reply>> = Arc::new(Inbox::new());
+        inbox.set_waker(waker);
+        let workers = Workers::new(4);
+        let live = Self {
+            http,
+            inbox,
+            workers,
+            stream: None,
+            resume: Arc::new(Mutex::new(ResumePoint::default())),
+            store: Store::new(),
+            link: LinkStatus::Connecting,
+            projects: Vec::new(),
+            server_label: "This server".into(),
+        };
+        live.fetch(|h| Reply::Runtime(h.runtime()));
+        live.fetch(|h| Reply::Settings(h.ui_settings()));
+        live
+    }
+
+    fn fetch(&self, call: impl FnOnce(&HttpClient) -> Reply + Send + 'static) {
+        let http = self.http.clone();
+        self.workers
+            .run_into(&self.inbox, move || call(&http), |reply| reply);
+    }
+
+    fn fetch_detail(&mut self, id: &str) {
+        if !self.store.begin_hydrate(id) {
+            return;
+        }
+        let directory = self.store.catalog().get(id).map(|e| e.directory.clone());
+        let id = id.to_string();
+        self.fetch(move |h| Reply::Detail {
+            result: Box::new(h.session(&id, directory.as_deref())),
+            id,
+        });
+    }
+
+    fn fetch_list(&mut self, directory: &str) {
+        self.store.begin_list(directory);
+        let directory = directory.to_string();
+        self.fetch(move |h| Reply::Sessions {
+            result: h.list_sessions(Some(&directory)),
+            directory,
+        });
+    }
+
+    fn relist_all(&mut self) {
+        let dirs: Vec<String> = self.projects.iter().map(|p| p.directory.clone()).collect();
+        for d in dirs {
+            self.fetch_list(&d);
+        }
+    }
+
+    fn start_stream(&mut self) {
+        if self.stream.is_some() {
+            return;
+        }
+        let resume = Arc::clone(&self.resume);
+        self.stream = Some(EventStream::start(
+            self.http.clone(),
+            Arc::clone(&self.inbox),
+            Arc::new(move || {
+                resume
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            }),
+            StreamConfig::default(),
+        ));
+    }
+
+    /// Select a session; hydrate it unless it is resident (switching to a resident session
+    /// paints in the next frame).
+    pub fn open_session(&mut self, id: Option<&str>) {
+        self.store.select(id);
+        if let Some(id) = id
+            && matches!(
+                self.store.hydration(id),
+                Hydration::NotLoaded | Hydration::Failed { .. }
+            )
+        {
+            self.fetch_detail(id);
+        }
+    }
+
+    /// Apply up to one frame's worth of queued items.
+    pub fn drain(&mut self, visible: bool) -> Drain {
+        let (max, budget) = if visible {
+            pc_client::DRAIN_VISIBLE
+        } else {
+            pc_client::DRAIN_OFFSCREEN
+        };
+        let Drained { items, remaining } = self.inbox.drain(max, budget);
+        let mut out = Drain {
+            remaining,
+            ..Drain::default()
+        };
+        let selected = self.store.selected().map(str::to_string);
+        for item in items {
+            let changes = match item {
+                Item::Event { event, .. } => self.store.apply_event(&event),
+                Item::Reply(reply) => self.on_reply(reply),
+                Item::Opened { reconnect, .. } => {
+                    self.link = LinkStatus::Connected;
+                    if reconnect {
+                        // Lists may have moved while we were away.
+                        self.relist_all();
+                    }
+                    out.catalog = true;
+                    Changes::default()
+                }
+                Item::Link { status, .. } => {
+                    self.link = status;
+                    out.catalog = true;
+                    Changes::default()
+                }
+                Item::Resync { reason, .. } => {
+                    log::info!("stream resync: {reason:?}");
+                    if let Some(id) = selected.as_deref() {
+                        self.fetch_detail(id);
+                    }
+                    Changes::default()
+                }
+            };
+            self.follow_up(&changes, &mut out, selected.as_deref());
+        }
+        let cursor = self.store.cursor_for_reconnect();
+        *self
+            .resume
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = ResumePoint {
+            from_sequence: cursor.from_sequence,
+            stream_epoch: cursor.stream_epoch,
+            cursor: cursor.project_cursor,
+        };
+        out
+    }
+
+    fn on_reply(&mut self, reply: Reply) -> Changes {
+        match reply {
+            Reply::Runtime(Ok(health)) => {
+                if let Some(epoch) = health.stream_epoch.as_deref() {
+                    self.store.establish_epoch(epoch);
+                }
+                self.start_stream();
+                Changes::default()
+            }
+            Reply::Runtime(Err(e)) => {
+                log::warn!("runtime: {e}");
+                // Stream anyway: the supervisor retries and reports the link state.
+                self.start_stream();
+                Changes::default()
+            }
+            Reply::Settings(Ok(settings)) => {
+                self.projects = projects_from_settings(&settings);
+                self.relist_all();
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::Settings(Err(e)) => {
+                log::warn!("ui settings: {e}");
+                Changes::default()
+            }
+            Reply::Sessions { directory, result } => match result {
+                Ok(list) => self.store.apply_list(&directory, &list),
+                Err(e) => self.store.on_list_failed(&directory, &e.to_string()),
+            },
+            Reply::Detail { id, result } => match *result {
+                Ok(detail) => self.store.apply_detail(&detail).unwrap_or_else(|rejected| {
+                    log::warn!("detail {id} rejected: {rejected:?}");
+                    Changes::default()
+                }),
+                Err(e) => self.store.on_detail_failed(
+                    &id,
+                    LoadError {
+                        code: e.code().cloned(),
+                        message: e.to_string(),
+                    },
+                ),
+            },
+        }
+    }
+
+    fn follow_up(&mut self, changes: &Changes, out: &mut Drain, selected: Option<&str>) {
+        out.catalog |= changes.catalog_changed;
+        out.transcript |= changes
+            .sessions
+            .iter()
+            .any(|s| Some(s.session_id.as_str()) == selected);
+        for id in self.store.next_rehydrations() {
+            self.fetch_detail(&id);
+        }
+        let relist: BTreeSet<String> = changes.relist_directories.iter().cloned().collect();
+        for d in relist {
+            self.fetch_list(&d);
+        }
+    }
+
+    /// Sidebar model from the catalog: projects in server order, sessions newest first.
+    pub fn shell_model(&self, previous: &ShellModel) -> ShellModel {
+        let projects = self.projects.clone();
+        let sessions = self
+            .store
+            .catalog()
+            .entries()
+            .filter(|e| !e.archived && e.parent_id.is_none())
+            .map(|e| SessionRow {
+                id: e.id.clone(),
+                title: e
+                    .title
+                    .clone()
+                    .filter(|t| !t.trim().is_empty())
+                    .unwrap_or_else(|| "New session".into()),
+                project_id: self
+                    .projects
+                    .iter()
+                    .find(|p| p.directory == e.directory)
+                    .map_or_else(|| e.directory.clone(), |p| p.id.clone()),
+                updated_ms: e.updated_at,
+                sandboxed: false,
+                branch: None,
+            })
+            .collect();
+        ShellModel {
+            projects,
+            sessions,
+            selected_session: self.store.selected().map(str::to_string),
+            selected_project: previous.selected_project.clone(),
+            server_label: self.server_label.clone(),
+        }
+    }
+}
+
+/// `projects` from UI settings: `{id, path, label}`; the label falls back to the folder name.
+fn projects_from_settings(settings: &UiSettings) -> Vec<Project> {
+    let Some(list) = settings.0.get("projects").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|p| {
+            let path = p.get("path")?.as_str()?.to_string();
+            let id = p
+                .get("id")
+                .and_then(|v| v.as_str())
+                .map_or_else(|| path.clone(), str::to_string);
+            let label = p
+                .get("label")
+                .and_then(|v| v.as_str())
+                .filter(|l| !l.trim().is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    path.trim_end_matches('/')
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(&path)
+                        .to_string()
+                });
+            Some(Project {
+                id,
+                label,
+                directory: path,
+            })
+        })
+        .collect()
+}
+
+impl Drop for Live {
+    fn drop(&mut self) {
+        if let Some(stream) = self.stream.take() {
+            stream.stop();
+        }
+        // Workers finish their current request; nothing waits on them.
+    }
+}
