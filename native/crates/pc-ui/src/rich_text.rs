@@ -328,6 +328,19 @@ impl Element for RichText {
     ) {
         let measured = self.measured.borrow();
         let lh = self.line_height;
+        // One baseline for the whole line, from the strut (the largest run's font): Chrome
+        // aligns inline boxes on the parent's baseline with half-leading from the fixed
+        // line-height, so 13 px code inside 14 px prose sits on the prose baseline.
+        let Some(strut) = self
+            .runs
+            .iter()
+            .max_by(|a, b| a.size.total_cmp(&b.size))
+            .cloned()
+        else {
+            return;
+        };
+        let (strut_ascent, strut_descent) = metrics(&strut, window);
+        let baseline = (lh - strut_ascent - strut_descent) / 2.0 + strut_ascent;
         for (li, line) in measured.lines.iter().enumerate() {
             let top = bounds.origin.y + px(li as f32 * lh);
             // Trailing whitespace at a soft line end is not drawn.
@@ -344,13 +357,15 @@ impl Element for RichText {
                 if range.is_empty() || last_visible.is_none_or(|lv| fi > lv) {
                     continue;
                 }
-                let origin = point(bounds.origin.x + px(frag.x), top);
+                let (ascent, descent) = metrics(run, window);
+                // Where `ShapedLine::paint` would put this run's baseline, moved onto the line's.
+                let own_baseline = (lh - ascent - descent) / 2.0 + ascent;
+                let origin = point(
+                    bounds.origin.x + px(frag.x),
+                    top + px(baseline - own_baseline),
+                );
                 if let Some(bg) = run.background {
-                    let ts = window.text_system();
-                    let font_id = ts.resolve_font(&run.font);
-                    let content = f32::from(
-                        ts.ascent(font_id, px(run.size)) + ts.descent(font_id, px(run.size)),
-                    );
+                    // The inline box's content area: the run font's ascent and descent.
                     let width = if Some(fi) == last_visible {
                         frag.width - trailing_width(&self.text, frag, &range, run, window)
                     } else {
@@ -358,8 +373,8 @@ impl Element for RichText {
                     };
                     window.paint_quad(fill(
                         Bounds::new(
-                            point(origin.x, top + px((lh - content) / 2.0)),
-                            size(px(width), px(content)),
+                            point(origin.x, top + px(baseline - ascent)),
+                            size(px(width), px(ascent + descent)),
                         ),
                         bg,
                     ));
@@ -382,6 +397,16 @@ impl Element for RichText {
             }
         }
     }
+}
+
+/// Ascent and descent (both positive) of a run's font at its size.
+fn metrics(run: &RichRun, window: &Window) -> (f32, f32) {
+    let ts = window.text_system();
+    let id = ts.resolve_font(&run.font);
+    (
+        f32::from(ts.ascent(id, px(run.size))).abs(),
+        f32::from(ts.descent(id, px(run.size))).abs(),
+    )
 }
 
 fn trailing_width(

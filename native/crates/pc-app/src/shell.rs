@@ -2,8 +2,8 @@
 //! (`MainLayout.tsx` desktop arrangement).
 
 use gpui_kit::{
-    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
-    StatefulInteractiveElement, Styled, Window, div,
+    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle,
+    StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 use pc_sync::Transcript;
 use pc_ui::Ui;
@@ -17,6 +17,9 @@ pub struct Shell {
     transcript: Option<Transcript>,
     sidebar_open: bool,
     focus: FocusHandle,
+    scroll: ScrollHandle,
+    /// Initial scroll offset (`--scroll`), applied once the transcript has been laid out.
+    pending_scroll: Option<f32>,
 }
 
 impl Shell {
@@ -26,7 +29,13 @@ impl Shell {
             transcript,
             sidebar_open: true,
             focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            pending_scroll: None,
         }
+    }
+
+    pub fn scroll_to(&mut self, y: f32) {
+        self.pending_scroll = Some(y);
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -64,6 +73,14 @@ impl Render for Shell {
         // The web UI autofocuses the composer when a session opens; the editor (N1.8) will own
         // a real focus handle.
         let focused = true;
+        if let Some(y) = self.pending_scroll
+            && f32::from(self.scroll.max_offset().y) > 0.0
+        {
+            self.scroll.set_offset(point(px(0.), px(-y)));
+            self.pending_scroll = None;
+        } else if self.pending_scroll.is_some() {
+            cx.notify();
+        }
 
         let chat = div()
             .flex()
@@ -80,6 +97,7 @@ impl Render for Shell {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .children(self.transcript.as_ref().map(|t| {
                         let rows: Vec<_> = t.visible_messages().collect();
                         timeline::render(&rows, cx)

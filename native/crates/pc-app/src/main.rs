@@ -3,6 +3,7 @@
 //! Flags (development and parity captures):
 //! - `--theme <id>`: a built-in theme id (default `pichamber-dark`).
 //! - `--size <W>x<H>`: initial window size in logical px (default 1280x800).
+//! - `--scroll <px>`: initial transcript scroll offset.
 //! - `--detail <file>`: show a session from a saved detail response (or a recorded fixture's
 //!   `*.rest.json`, whose `detail` key is used).
 
@@ -25,6 +26,7 @@ struct Args {
     theme: Option<String>,
     size: (f32, f32),
     detail: Option<String>,
+    scroll: Option<f32>,
 }
 
 fn parse_args() -> Args {
@@ -32,12 +34,14 @@ fn parse_args() -> Args {
         theme: None,
         size: (1280.0, 800.0),
         detail: None,
+        scroll: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--theme" => args.theme = it.next(),
             "--detail" => args.detail = it.next(),
+            "--scroll" => args.scroll = it.next().and_then(|s| s.parse().ok()),
             "--size" => {
                 if let Some((w, h)) = it.next().as_deref().and_then(|s| s.split_once('x'))
                     && let (Ok(w), Ok(h)) = (w.parse(), h.parse())
@@ -85,6 +89,7 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(args.size.0), px(args.size.1)), cx);
         // Not `gpui_kit::open_window`: its Root draws a rounded, shadowed Linux frame with a 20 px
         // margin. Electron's frameless window has none; `chrome::frame` draws ours.
+        let scroll = args.scroll;
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -98,7 +103,15 @@ fn main() {
                 app_id: Some("pichamber".into()),
                 ..Default::default()
             },
-            |_, cx| cx.new(|cx| shell::Shell::new(model::ShellModel::demo(), transcript, cx)),
+            move |_, cx| {
+                cx.new(|cx| {
+                    let mut shell = shell::Shell::new(model::ShellModel::demo(), transcript, cx);
+                    if let Some(y) = scroll {
+                        shell.scroll_to(y);
+                    }
+                    shell
+                })
+            },
         )
         .detach_and_log_err(cx);
     });

@@ -124,6 +124,17 @@ const RULES: &[(&[&str], Option<Token>, FontStyle)] = &[
         Some(Token::Property),
         PLAIN,
     ),
+    // Shell, mapped to what Shiki's shellscript grammar scopes: the command is
+    // `entity.name.command` (function colour), words after it `string.unquoted.argument`, and
+    // flags `constant.other.option`. Scoped to `.shell` so other languages' argument lists keep
+    // their own colours.
+    (&["variable.function"], Some(Token::Function), PLAIN),
+    (
+        &["meta.function-call.arguments.shell"],
+        Some(Token::String),
+        PLAIN,
+    ),
+    (&["variable.parameter.option"], Some(Token::Number), PLAIN),
     (
         &["entity.name.tag", "punctuation.definition.tag"],
         Some(Token::Keyword),
@@ -323,6 +334,18 @@ mod tests {
         assert!(lines[0][0].style.italic);
         assert!(highlight("x", Some("no-such-lang")).is_none());
         assert!(highlight("x", None).is_none());
+    }
+
+    #[test]
+    fn shell_commands_arguments_and_options() {
+        let line = &highlight("bun test billing --watch\n", Some("bash")).expect("bash")[0];
+        let at = |text: &str| {
+            let i = "bun test billing --watch".find(text).expect("text");
+            line.iter().find(|s| s.range.contains(&i)).map(|s| s.token)
+        };
+        assert_eq!(at("bun"), Some(Token::Function));
+        assert_eq!(at("billing"), Some(Token::String));
+        assert_eq!(at("watch"), Some(Token::Number));
     }
 
     #[test]

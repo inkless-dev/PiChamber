@@ -6,13 +6,45 @@
 //!
 //! `pixdiff --pair <reference.png> <native.png> <out.png> x,y,w,h [scale]` writes the same crop
 //! of both images stacked (reference on top), scaled up with nearest-neighbour for inspection.
+//!
+//! `--native-dy <n>` (anywhere) compares reference row `y` with native row `y - n`: a native
+//! capture scrolled by `n` against a taller reference.
 
 use image::{Rgba, RgbaImage};
 
 const THRESHOLD: u8 = 24;
 
+static NATIVE_DY: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+
+/// The native image moved down by `--native-dy`, into the reference's coordinates.
+fn open_native(path: &str) -> RgbaImage {
+    let img = image::open(path).expect("native").to_rgba8();
+    let dy = NATIVE_DY.load(std::sync::atomic::Ordering::Relaxed);
+    if dy == 0 {
+        return img;
+    }
+    let h = (i64::from(img.height()) + dy).max(1) as u32;
+    let mut out = RgbaImage::new(img.width(), h);
+    for (x, y, p) in img.enumerate_pixels() {
+        let ty = i64::from(y) + dy;
+        if ty >= 0 && ty < i64::from(h) {
+            out.put_pixel(x, ty as u32, *p);
+        }
+    }
+    out
+}
+
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let dy: i64 = match args.iter().position(|a| a == "--native-dy") {
+        Some(i) => {
+            let v = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(0);
+            args.drain(i..(i + 2).min(args.len()));
+            v
+        }
+        None => 0,
+    };
+    NATIVE_DY.store(dy, std::sync::atomic::Ordering::Relaxed);
     if args.first().map(String::as_str) == Some("--pair") {
         return pair(&args[1..]);
     }
@@ -21,7 +53,7 @@ fn main() {
         std::process::exit(2);
     }
     let a = image::open(&args[0]).expect("reference").to_rgba8();
-    let b = image::open(&args[1]).expect("native").to_rgba8();
+    let b = open_native(&args[1]);
     let (w, h) = (a.width().min(b.width()), a.height().min(b.height()));
     let mut regions: Vec<(String, u32, u32, u32, u32)> = args[3..]
         .iter()
@@ -80,7 +112,7 @@ fn delta(a: &Rgba<u8>, b: &Rgba<u8>) -> u8 {
 
 fn pair(args: &[String]) {
     let a = image::open(&args[0]).expect("reference").to_rgba8();
-    let b = image::open(&args[1]).expect("native").to_rgba8();
+    let b = open_native(&args[1]);
     let v: Vec<u32> = args[3].split(',').filter_map(|n| n.parse().ok()).collect();
     let (x0, y0, w, h) = (v[0], v[1], v[2], v[3]);
     let scale: u32 = args.get(4).and_then(|s| s.parse().ok()).unwrap_or(4);

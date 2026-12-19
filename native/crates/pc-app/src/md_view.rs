@@ -7,8 +7,8 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    AnyElement, App, FontStyle, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Styled, div, font, px,
+    AnyElement, App, FontStyle, FontWeight, Hsla, IntoElement, ParentElement, SharedString, Styled,
+    div, font, px,
 };
 use pc_markdown::highlight::{self, Token};
 use pc_markdown::{Align, Block, Inline, ListItem};
@@ -161,7 +161,7 @@ fn block(b: &Block, m: &MdCtx, cx: &App) -> Spaced {
             bottom: DIVIDER_GAP,
         },
         Block::Table { aligns, head, rows } => Spaced {
-            el: table(aligns, head, rows, m),
+            el: table(aligns, head, rows, m, cx),
             top: 16.0,
             bottom: 16.0,
         },
@@ -281,12 +281,9 @@ fn list(start: Option<u64>, items: &[ListItem], m: &MdCtx, cx: &App) -> AnyEleme
             .text_color(color)
             .child(marker);
         let marker_el = if start.is_some() {
-            // `list-style-position: outside`: the number ends just before the content.
-            marker_el
-                .right(px(28.0 - 22.0))
-                .w(px(22.0))
-                .flex()
-                .justify_end()
+            // `list-style-position: outside`: Chrome's marker is "1. " (with a space) and ends at
+            // the content edge, so the number ends one space width (4.5 px at 14 px) before it.
+            marker_el.left_0().w(px(28.0 - 4.5)).flex().justify_end()
         } else {
             marker_el.left(px(28.0 - 17.5))
         };
@@ -457,6 +454,36 @@ fn code_run(len: usize, mono: &SharedString, color: Hsla, bold: bool, italic: bo
     }
 }
 
+/// Unwrapped width of a cell's inline runs, from glyph advances.
+fn cell_width(cell: &[Inline], header: bool, m: &MdCtx, cx: &App) -> f32 {
+    let ts = cx.text_system();
+    let mut w = 0.0;
+    for i in cell {
+        let mut f = font(if i.style.code {
+            m.mono.clone()
+        } else {
+            m.sans.clone()
+        });
+        f.weight = if i.style.strong || header {
+            if header && !i.style.strong {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::BOLD
+            }
+        } else {
+            FontWeight::NORMAL
+        };
+        let size = px(if i.style.code { CODE } else { BODY });
+        let id = ts.resolve_font(&f);
+        w += i
+            .text
+            .chars()
+            .map(|ch| ts.advance(id, size, ch).map_or(0.0, |a| f32::from(a.width)))
+            .sum::<f32>();
+    }
+    w
+}
+
 fn hash(s: &str) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -473,16 +500,21 @@ fn table(
     head: &[Vec<Inline>],
     rows: &[Vec<Vec<Inline>>],
     m: &MdCtx,
+    cx: &App,
 ) -> AnyElement {
     let p = m.p;
     let cols = head.len().max(rows.iter().map(Vec::len).max().unwrap_or(0));
-    // Approximate content widths by character count; the flex weights below distribute the
-    // row like auto layout does.
+    // Auto table layout with spare width: each column gets its max-content width (glyph
+    // advances plus `px-4` and the rule) and a share of the rest proportional to it, which is
+    // flex-basis and flex-grow both set to that width.
     let mut weight = vec![1.0f32; cols];
-    for row in std::iter::once(head).chain(rows.iter().map(Vec::as_slice)) {
+    for (ri, row) in std::iter::once(head)
+        .chain(rows.iter().map(Vec::as_slice))
+        .enumerate()
+    {
         for (c, cell) in row.iter().enumerate() {
-            let chars: usize = cell.iter().map(|i| i.text.chars().count()).sum();
-            weight[c] = weight[c].max(chars as f32 * 7.5 + 32.0);
+            let w = cell_width(cell, ri == 0, m, cx) + 33.0;
+            weight[c] = weight[c].max(w);
         }
     }
     let rule = p.c("border/60");
@@ -535,22 +567,28 @@ fn table(
         }
         grid = grid.child(r);
     }
-    let group: SharedString = format!("md-table-{:x}", hash(&format!("{rows:?}"))).into();
+    let group = format!("md-table-{:x}", hash(&format!("{rows:?}")));
     div()
-        .group(group.clone())
         .flex()
         .flex_col()
         .gap_2()
         .w_full()
         .child(
+            // `flex items-center justify-end gap-1`, always visible.
             div()
                 .flex()
+                .items_center()
                 .justify_end()
+                .gap_1()
                 .h(px(25.))
-                .opacity(0.)
-                .group_hover(group, |s| s.opacity(1.))
                 .child(
-                    IconButton::new("copy-table", "file-copy")
+                    IconButton::new(SharedString::from(format!("{group}-copy")), "file-copy")
+                        .size(22.)
+                        .icon_size(14.)
+                        .radius(4.),
+                )
+                .child(
+                    IconButton::new(SharedString::from(format!("{group}-download")), "download")
                         .size(22.)
                         .icon_size(14.)
                         .radius(4.),

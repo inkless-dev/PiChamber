@@ -242,13 +242,15 @@ fn assistant(m: &Message, cx: &App) -> impl IntoElement {
         .gap(px(10.))
         .typo(Typo::Meta)
         .text_color(muted)
+        // TODO(N1.6): the provider logo from models.dev (cached like project favicons); React
+        // falls back to `brain-ai-3` when it fails to load.
         .when_some(m.model.as_ref(), |d, model| {
             d.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(Icon::new("ai-generate-2").size(14.).color(muted))
+                    .child(Icon::new("brain-ai-3").size(14.).color(muted))
                     .child(model_label(&model.model_id)),
             )
         })
