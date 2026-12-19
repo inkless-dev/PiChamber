@@ -280,13 +280,9 @@ fn rest_routes_decode_with_pc_protocol() {
         client.providers().unwrap().providers[0].models[0].id,
         "fixture-model"
     );
-    assert!(
-        client
-            .commands(Some(&directory))
-            .unwrap()
-            .commands
-            .is_empty()
-    );
+    // The recorded catalog (`commands.json`), decoded like the real server's.
+    let commands = client.commands(Some(&directory)).unwrap().commands;
+    assert!(commands.iter().any(|c| c.name == "board-recheck"));
     client.ui_settings().expect("ui settings");
     // Unknown session.
     assert!(client.session("nope", None).is_err());
