@@ -69,6 +69,9 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 
 - **Reveal.** React neither paces nor fades (`FADE_ANIMATION_ENABLED = false`, `useStreamingTextThrottle` snaps to the store); native paces with OpenCode's Drip and fades new words over 0.18 s, the intended smoothness difference. Ink is looked up at render time, so fading never splices list items. Bench with reveal on: stream 47.7 fps, stream-long 60.4 fps (dt p99 16.2 ms, 1 gap >33 ms); idle still 0 frames.
 
+- **Incremental parse.** `pc_markdown::IncrementalParse` re-parses from the last top-level block that starts before the second-to-last complete line (proof and fuzz tests in the pc-markdown README); 30x faster on the long fixture (p50 10 µs vs 331 µs per update). Stream-long Shell render p50 1.34 → 0.66 ms, 0 gaps >33 ms.
+- **Markdown parity gaps (TODO).** React renders math with KaTeX (`markdownCore.ts`, remark-math) and images (`decorate.ts`); native shows `$x$` as text and images as link-styled alt text. GFM tables can flip between paragraph and table while a delimiter row streams (`x\n|-\n-|`); the reveal's partial-table hold covers most of it.
+
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
 - `pichamber-native --server http://127.0.0.1:3902 [--session id]` runs live against a server.
