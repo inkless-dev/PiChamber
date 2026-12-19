@@ -110,6 +110,10 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 
 - **Local state (`pc-store`, `pc-app/src/persist.rs`).** Named JSON documents under `<data dir>/native-state` (atomic temp-and-rename writes, monotonic revisions, one background writer, flush on quit). The message queue (`message-queue-store`, React's v2 shape) is saved after every change, and a queued send waits on its worker until its delivery marker is on disk; survives `kill -9` (checked). `ui-preferences` holds "Never ask". Unreadable documents are moved aside; a queue from a newer build is left untouched.
 
+- **Extension dialog dock (`pc-app/src/dialog_dock.rs`, N2.3 part).** pc-ext's `DialogDock` drawn above the composer (above the queue chips, as in React): header with fold toggle, `1 of N`, countdown and Esc; select and choose rows with radios and quick keys; confirm; input and editor with Cancel/Submit; the response error line. Keys: ↑ ↓ Home End 1–9 Enter Space Y N Esc, Ctrl+Enter in an editor. Answers go out on a worker; a dismissed dialog hides locally (`Store::dismiss_dialog`). Checked against the real dev server with the seed's demo extension (`!git log` permission select): 2.9% pixel difference from React's `extension-dialog` capture (dark); keys and a server-side dismiss verified. TODO: `form` dialogs (message and Cancel only for now), ANSI colour and links in dialog text (stripped), the other-sessions-need-input strip.
+- **pc-ui `Button`** (`text_button.rs`): React's `default` (primary tint), `outline`, `secondary`, `ghost` in `xs` and `sm`; `Palette::mix` is CSS `color-mix(in srgb, …)`.
+- **Gaps seen against the real dev server:** the demo session's title shows "New session" in the native sidebar and header (React shows the first message), shell rows (`!cmd`) are not drawn, the model label reads "unknown" where React says "Select model", and `--theme light` did not switch the theme.
+
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
 - `pichamber-native --server http://127.0.0.1:3902 [--session id]` runs live against a server.

@@ -49,10 +49,12 @@ pub use card::{
 };
 pub use command::{normalize_command_args, parse_command_name};
 pub use dialog::{
-    DialogAnswer, DialogBody, DialogDock, DialogPrompt, DialogTarget, FinishOutcome, FormState,
-    FormSubmit, KeyFocus, KeyOutcome, answer_directory, pick_target, split_dialog_title,
+    DialogAnswer, DialogBody, DialogDock, DialogPrompt, DialogSubmit, DialogTarget, FinishOutcome,
+    FormState, FormSubmit, KeyFocus, KeyOutcome, RESPONSE_ERROR_TEXT, ResponseTicket,
+    answer_directory, dialog_name, first_plain_line, pick_target, split_dialog_title,
 };
 pub use icons::{is_known_icon, resolve_panel_icon};
+pub use js::strip_ansi;
 pub use panels::{PanelSelection, PanelStore, SurfaceView, plan_open_panel, resolve_surface};
 pub use rail::{RailPanels, build_rail_panels, extension_rail_id, parse_rail_panel_id};
 pub use surface::{

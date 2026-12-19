@@ -56,6 +56,33 @@ impl Palette {
         }
     }
 
+    /// CSS `color-mix(in srgb, <a> <pct>%, <b>)`; `b: None` is `transparent`.
+    pub fn mix(&self, a: &str, pct: f32, b: Option<&str>) -> Hsla {
+        let t = (pct / 100.0).clamp(0.0, 1.0);
+        let ca = Rgba::from(self.c(a));
+        let cb = b.map_or(
+            Rgba {
+                r: 0.0,
+                g: 0.0,
+                b: 0.0,
+                a: 0.0,
+            },
+            |b| Rgba::from(self.c(b)),
+        );
+        // Premultiplied interpolation, as CSS mixes with alpha.
+        let alpha = ca.a * t + cb.a * (1.0 - t);
+        if alpha <= 0.0 {
+            return Hsla::from(cb);
+        }
+        let ch = |x: f32, y: f32| (x * ca.a * t + y * cb.a * (1.0 - t)) / alpha;
+        Hsla::from(Rgba {
+            r: ch(ca.r, cb.r),
+            g: ch(ca.g, cb.g),
+            b: ch(ca.b, cb.b),
+            a: alpha,
+        })
+    }
+
     pub fn try_c(&self, name: &str) -> Option<Hsla> {
         self.colors.get(name).copied()
     }

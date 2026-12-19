@@ -55,6 +55,9 @@ pub struct Shell {
     pub(crate) autocomplete: crate::autocomplete::Autocomplete,
     pub(crate) row_menu: Option<crate::session_menu::RowMenu>,
     pub(crate) queue: crate::queue_wiring::QueueState,
+    pub(crate) dialogs: crate::dialog_dock::DockState,
+    /// The session the dialog dock last synced for.
+    dialogs_for: Option<String>,
     pub(crate) renaming: Option<crate::session_menu::Renaming>,
     pub(crate) delete_confirm: Option<crate::session_menu::DeleteConfirm>,
     /// `showDeletionDialog`: ask before deleting ("Never ask" turns it off).
@@ -155,6 +158,8 @@ impl Shell {
             autocomplete: Default::default(),
             row_menu: None,
             queue: crate::queue_wiring::QueueState::with_queue(restored.queue),
+            dialogs: Default::default(),
+            dialogs_for: None,
             renaming: None,
             delete_confirm: None,
             ask_before_delete: restored.ask_before_delete,
@@ -539,6 +544,7 @@ impl Shell {
         if drained.remaining > 0 {
             window.request_animation_frame();
         }
+        let dialog_news = drained.transcript || !live.dialog_results.is_empty();
         let queue_news = !live.queued_results.is_empty()
             || !live.receipts.is_empty()
             || self.queue.waiting_on_hydration();
@@ -547,6 +553,12 @@ impl Shell {
         }
         if drained.catalog || drained.transcript || queue_news {
             self.settle_queue(cx);
+        }
+        let selected = self.selected_session();
+        if dialog_news || selected != self.dialogs_for {
+            self.dialogs_for = selected;
+            self.settle_dialogs(window, cx);
+            self.sync_dialogs(window, cx);
         }
     }
 
@@ -1018,8 +1030,20 @@ impl Render for Shell {
                 self.action(cx),
                 triggers,
                 popup,
-                self.queue_view()
-                    .map(|v| crate::queue_chips::render(&v, cx)),
+                {
+                    let dialog = crate::dialog_dock::render(&self.dialogs, cx);
+                    let chips = self
+                        .queue_view()
+                        .map(|v| crate::queue_chips::render(&v, cx));
+                    (dialog.is_some() || chips.is_some()).then(|| {
+                        div()
+                            .flex()
+                            .flex_col()
+                            .children(dialog)
+                            .children(chips)
+                            .into_any_element()
+                    })
+                },
                 cx,
             ));
         let body = div()

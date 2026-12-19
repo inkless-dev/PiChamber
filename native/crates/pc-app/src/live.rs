@@ -53,6 +53,10 @@ pub enum Reply {
         result: Box<Result<PromptResult, SendError>>,
     },
     Providers(Box<Result<ProviderListResponse, ClientError>>),
+    DialogAnswer {
+        ticket: pc_ext::ResponseTicket,
+        result: Result<pc_ext::RespondOutcome, ClientError>,
+    },
     Receipt {
         entry: String,
         status: crate::message_queue::ReceiptStatus,
@@ -122,6 +126,11 @@ pub struct Live {
     pub queued_results: Vec<(String, crate::message_queue::QueuedSendResult)>,
     /// Answers to "Check status": `(queue entry id, status)`.
     pub receipts: Vec<(String, crate::message_queue::ReceiptStatus)>,
+    /// Extension dialog answers that came back, for the dock.
+    pub dialog_results: Vec<(
+        pc_ext::ResponseTicket,
+        Result<pc_ext::RespondOutcome, ClientError>,
+    )>,
     /// Folders and sessions whose plugin data was requested (each once per connection).
     requested: BTreeSet<String>,
     server_label: String,
@@ -163,6 +172,7 @@ impl Live {
             queued_ops: BTreeSet::new(),
             queued_results: Vec::new(),
             receipts: Vec::new(),
+            dialog_results: Vec::new(),
             server_label: "This server".into(),
         };
         live.fetch(|h| Reply::Runtime(h.runtime()));
@@ -189,6 +199,17 @@ impl Live {
     /// The runtime this connection talks to (the queue's `runtime_key`).
     pub fn runtime_key(&self) -> &str {
         self.http.base_url()
+    }
+
+    /// Send an extension dialog answer (`POST /api/pi/extensions/respond`) on a worker.
+    pub fn respond_dialog(&mut self, submit: pc_ext::DialogSubmit) {
+        self.fetch(move |h| {
+            use pc_ext::ExtensionApi as _;
+            Reply::DialogAnswer {
+                result: h.respond_to_dialog(&submit.request),
+                ticket: submit.ticket,
+            }
+        });
     }
 
     /// "Check status": ask the server whether a queued send ran. Read-only; never resends.
@@ -614,6 +635,13 @@ impl Live {
                 }
             },
             Reply::Nothing => Changes::default(),
+            Reply::DialogAnswer { ticket, result } => {
+                if let Err(e) = &result {
+                    log::warn!("extension dialog answer: {e}");
+                }
+                self.dialog_results.push((ticket, result));
+                Changes::default()
+            }
             Reply::Receipt { entry, status } => {
                 self.receipts.push((entry, status));
                 Changes::default()

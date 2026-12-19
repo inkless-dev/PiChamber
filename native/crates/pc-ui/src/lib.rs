@@ -14,6 +14,7 @@ pub mod palette;
 pub mod popover;
 pub mod project_icon;
 pub mod rich_text;
+pub mod text_button;
 pub mod tokens;
 pub mod ui;
 
@@ -23,4 +24,5 @@ pub use icon::Icon;
 pub use palette::Palette;
 pub use project_icon::{IconImage, IconTone, ProjectIcon, classify_icon_tone};
 pub use rich_text::{Ink, RichRun, RichText};
+pub use text_button::{Button, Size as ButtonSize, Variant as ButtonVariant};
 pub use ui::{Typo, TypoExt, Ui};

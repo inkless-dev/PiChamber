@@ -141,7 +141,7 @@ pub(crate) fn js_number(text: &str) -> f64 {
 }
 
 /// `stripAnsi` of `lib/pi/ansi.ts`: CSI, OSC, APC and two-character escapes.
-pub(crate) fn strip_ansi(text: &str) -> String {
+pub fn strip_ansi(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0;
