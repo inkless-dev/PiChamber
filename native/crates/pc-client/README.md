@@ -18,6 +18,7 @@ epochs and transcript state belong to `pc-sync`.
 | `inbox.rs`, `text_delta.rs` | `stream-cadence.ts`, `text-delta.ts`; OpenCode `hub/coalesce.rs`, `stream_slice.rs` |
 | `conn.rs` | OpenCode `client/worker.rs`, `servers/link.rs`, `machines/resync.rs` (`reference/opencode.md` §1) |
 | `auth.rs` | `server/lib/ui-auth/DOCUMENTATION.md`, `server/lib/client-auth/DOCUMENTATION.md`, `core-routes.js` pairing redeem |
+| `assets.rs` | `packages/ui/src/lib/projectIcon.ts`, `components/ui/ProjectIcon.tsx`, `GET /api/fs/project-icon` (`server/lib/fs/routes.js`, `project-icon.js`); `packages/ui/src/hooks/useProviderLogo.ts` |
 | `local.rs` | `packages/web/bin/lib/DOCUMENTATION.md`, `commands-serve.js`, `cli-process.js` (run file), `cli-http.js` (shutdown) |
 
 ## API
@@ -58,6 +59,15 @@ stream.stop();
 
 // Local mode.
 let sup = LocalSupervisor::start(LocalServerConfig::new(node, cli_js, data_dir), |event| ...);
+// Icons (project icons, provider logos). One cache per app.
+let assets = Arc::new(AssetCache::new(assets::default_cache_dir().unwrap()));  // or in_memory()
+workers.spawn({ let a = assets.clone(); move || { a.load_disk(); } });  // startup: stale disk entries
+let peek = assets.peek_project_icon(http.base_url(), dir);   // UI thread, no IO
+if peek.due { /* workers: assets.project_icon(&http, dir), then request a frame */ }
+if let Some(d) = peek.retry_in { /* re-render after d (automatic failure retries) */ }
+// peek.asset: Some(Asset { kind: Svg|Png|Jpeg|Webp|Gif|Other(mime), bytes }) or None -> letter mark
+let logo = assets.peek_provider_logo(provider_id);           // bundled logos: ready, never due
+if logo.due { /* workers: assets.provider_logo(provider_id) */ }
 ```
 
 `Item<R>` is `Event { server, event: EventEnvelope }`, `Opened { server,
@@ -68,6 +78,27 @@ or `Reply(R)`.
 `{ from_sequence, stream_epoch, cursor }`. `fromSequence` is sent only with an
 epoch (the server answers 400 otherwise); `capabilities=events.streamEpoch` is
 always sent.
+
+### Assets
+
+`assets.rs` module docs hold the full rules. In short:
+
+- Project icons: `GET /api/fs/project-icon?directory=` with the server's
+  auth. Found: fresh 10 min. 204/empty/non-image/oversized (> 1 MiB): `None`
+  (letter mark), fresh 60 s. Failure: keeps any previous icon, due again
+  after 2 s, 5 s, 15 s (`Peek::retry_in`), then 60 s. Same numbers as
+  `projectIcon.ts`. 200 entries in memory (LRU), keyed by base URL +
+  normalized directory.
+- Provider logos: `useProviderLogo.ts` candidates and aliases; the bundled
+  SVGs from `packages/ui/src/assets/provider-logos` (compiled in, a test
+  checks the list) win, else `https://models.dev/logos/<first candidate>.svg`
+  with no auth, 10 s deadline, 512 KiB limit. 404: `None` for 10 min;
+  failure: `None` for 60 s unless a previous copy exists.
+- Disk: `<dir>/<fnv1a128(key)>.{bin,json}` with mime, fetched-at, ETag and
+  Last-Modified. Disk entries start stale and are revalidated once per
+  session with `If-None-Match`/`If-Modified-Since` (both the server and
+  models.dev answer 304). `load_disk` prunes entries older than 30 days.
+- ICO bodies become PNG (largest frame, `ico` crate); the UI never sees ICO.
 
 ## Threading model
 

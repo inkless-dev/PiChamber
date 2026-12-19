@@ -3523,6 +3523,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ico"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d75e94d66081e4d8dcd098bd8dc5254800fea14a26389b298410158d834de167"
+dependencies = [
+ "byteorder",
+ "png",
+]
+
+[[package]]
 name = "icu_collections"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5315,6 +5325,7 @@ dependencies = [
  "pc-protocol",
  "pc-sync",
  "pc-theme",
+ "pc-timeline",
  "pc-ui",
  "serde_json",
 ]
@@ -5324,6 +5335,7 @@ name = "pc-client"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "ico",
  "keyring",
  "log",
  "pc-protocol",

@@ -19,6 +19,7 @@ pc-protocol.workspace = true
 serde_json.workspace = true
 chrono.workspace = true
 pc-client.workspace = true
+pc-timeline.workspace = true
 futures = "0.3"
 pc-theme.workspace = true
 anyhow.workspace = true

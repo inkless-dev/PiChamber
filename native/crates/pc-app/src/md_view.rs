@@ -33,6 +33,8 @@ pub struct MdCtx<'a> {
     pub ink: &'a [(Range<usize>, f32)],
     /// Reasoning style: everything in `surface-muted-foreground`, no emphasis colours.
     pub muted: bool,
+    /// Prose line height: 23 (`leading-relaxed`) in message bodies, 21 in the activity rail.
+    pub line_height: f32,
 }
 
 impl MdCtx<'_> {
@@ -120,24 +122,17 @@ fn block(b: &Block, m: &MdCtx, cx: &App) -> Spaced {
             bottom: 0.0,
         },
         Block::BlockQuote(inner) => {
-            let quote = MdCtx {
-                p: m.p,
-                sans: m.sans.clone(),
-                mono: m.mono.clone(),
-                highlight: m.highlight,
-                ink: m.ink,
-                muted: m.muted,
-            };
+            let quote = m;
             let color = m.color("markdown-blockquote", "muted-foreground");
             let items: Vec<Spaced> = inner
                 .iter()
                 .map(|b| match b {
                     Block::Paragraph(inl) => Spaced {
-                        el: inline_text(inl, BODY, FontWeight::NORMAL, color, &quote),
+                        el: inline_text(inl, BODY, FontWeight::NORMAL, color, quote),
                         top: 0.0,
                         bottom: PARAGRAPH_GAP,
                     },
-                    other => block(other, &quote, cx),
+                    other => block(other, quote, cx),
                 })
                 .collect();
             Spaced {
@@ -195,7 +190,7 @@ fn inline_text(
     m: &MdCtx,
 ) -> AnyElement {
     let (text, runs, ink) = runs_for(inl, size, weight, color, m);
-    RichText::new(text, runs, LINE_HEIGHT)
+    RichText::new(text, runs, m.line_height)
         .ink(ink)
         .into_any_element()
 }
@@ -274,9 +269,9 @@ fn list(start: Option<u64>, items: &[ListItem], m: &MdCtx, cx: &App) -> AnyEleme
         let marker_el = div()
             .absolute()
             .top_0()
-            .h(px(LINE_HEIGHT))
+            .h(px(m.line_height))
             .text_size(px(BODY))
-            .line_height(px(LINE_HEIGHT))
+            .line_height(px(m.line_height))
             .font_family(m.sans.clone())
             .text_color(color)
             .child(marker);

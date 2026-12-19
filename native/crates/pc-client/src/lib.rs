@@ -11,8 +11,10 @@
 //! - [`Inbox`]: the queue the UI drains per frame, with delta coalescing.
 //! - [`local`]: spawn and supervise `pichamber serve`.
 //! - [`Secret`], [`TokenStore`]: redacted secrets and token storage.
+//! - [`AssetCache`]: project icons and provider logos (`assets.rs`).
 
 pub mod api;
+pub mod assets;
 pub mod auth;
 pub mod conn;
 pub mod error;
@@ -31,11 +33,12 @@ mod conn_tests;
 #[cfg(test)]
 mod inbox_tests;
 
+pub use assets::{Asset, AssetCache, AssetKind, LogoSource, Peek};
 pub use auth::{DeviceInfo, ServerProbe, UrlToken};
 pub use conn::{Clock, ConnMachine, Effect, Failure, Input, State, Timings};
 pub use error::{ClientError, SendError};
 pub use framer::{SseFrame, SseFramer};
-pub use http::{CallOptions, HttpClient, Method};
+pub use http::{BytesResponse, CallOptions, HttpClient, Method};
 pub use inbox::{DeltaMerge, Drained, Inbox, Item, LinkStatus, ResyncReason, ServerId, Waker};
 pub use local::{LocalEvent, LocalServer, LocalServerConfig, LocalSupervisor};
 pub use secret::{MemoryTokenStore, Secret, TokenStore};

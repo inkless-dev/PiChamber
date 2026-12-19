@@ -23,6 +23,8 @@ thiserror.workspace = true
 # certificate verifier (OS trust store on Windows and Linux).
 ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier", "json"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# ICO project icons -> PNG (largest frame). MIT; uses the workspace png 0.18.
+ico = "0.6"
 keyring = { version = "3", optional = true, features = ["sync-secret-service", "crypto-rust", "vendored", "windows-native"] }
 
 [lints]

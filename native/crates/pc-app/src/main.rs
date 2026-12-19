@@ -6,6 +6,7 @@
 //! - `--server <url>`: connect to a running PiChamber server (e.g. `http://127.0.0.1:3902`,
 //!   or `tools/replay-server`). Without it the shell shows demo data.
 //! - `--session <id>`: open this session once connected.
+//! - `--expand`: open every turn's activity rail.
 //! - `--scroll <px>`: initial transcript scroll offset.
 //! - `--detail <file>`: show a session from a saved detail response (or a recorded fixture's
 //!   `*.rest.json`, whose `detail` key is used).
@@ -33,6 +34,7 @@ struct Args {
     scroll: Option<f32>,
     server: Option<String>,
     session: Option<String>,
+    expand: bool,
 }
 
 fn parse_args() -> Args {
@@ -43,6 +45,7 @@ fn parse_args() -> Args {
         scroll: None,
         server: None,
         session: None,
+        expand: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -51,6 +54,7 @@ fn parse_args() -> Args {
             "--detail" => args.detail = it.next(),
             "--server" => args.server = it.next(),
             "--session" => args.session = it.next(),
+            "--expand" => args.expand = true,
             "--scroll" => args.scroll = it.next().and_then(|s| s.parse().ok()),
             "--size" => {
                 if let Some((w, h)) = it.next().as_deref().and_then(|s| s.split_once('x'))
@@ -100,6 +104,7 @@ fn main() {
         // Not `gpui_kit::open_window`: its Root draws a rounded, shadowed Linux frame with a 20 px
         // margin. Electron's frameless window has none; `chrome::frame` draws ours.
         let scroll = args.scroll;
+        let expand = args.expand;
         let (server, session) = (args.server.clone(), args.session.clone());
         cx.open_window(
             WindowOptions {
@@ -122,6 +127,9 @@ fn main() {
                         if let Some(id) = session.clone() {
                             shell.select_session(id, cx);
                         }
+                    }
+                    if expand {
+                        shell.expand_all();
                     }
                     if let Some(y) = scroll {
                         shell.scroll_to(y);

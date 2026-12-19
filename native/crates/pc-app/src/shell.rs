@@ -20,6 +20,7 @@ pub struct Shell {
     transcript: Option<Transcript>,
     /// The server connection, when there is one.
     live: Option<Live>,
+    timeline: timeline::TimelineState,
     sidebar_open: bool,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -33,6 +34,7 @@ impl Shell {
             model,
             transcript,
             live: None,
+            timeline: timeline::TimelineState::default(),
             sidebar_open: true,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -99,14 +101,15 @@ impl Shell {
         cx.notify();
     }
 
-    fn current_transcript(&self) -> Option<&Transcript> {
-        match &self.live {
-            Some(live) => live
-                .store
-                .selected()
-                .and_then(|id| live.store.transcript(id)),
-            None => self.transcript.as_ref(),
-        }
+    /// Open every turn's activity rail (parity captures).
+    pub fn expand_all(&mut self) {
+        self.timeline.expand_all = true;
+    }
+
+    /// Open or close a turn's activity rail.
+    pub fn toggle_turn(&mut self, turn_id: &str, cx: &mut Context<Self>) {
+        self.timeline.toggle(turn_id);
+        cx.notify();
     }
 
     pub fn new_session(&mut self, cx: &mut Context<Self>) {
@@ -130,6 +133,13 @@ impl Render for Shell {
         // The web UI autofocuses the composer when a session opens; the editor (N1.8) will own
         // a real focus handle.
         let focused = true;
+        let transcript = match &self.live {
+            Some(live) => live
+                .store
+                .selected()
+                .and_then(|id| live.store.transcript(id)),
+            None => self.transcript.as_ref(),
+        };
         if let Some(y) = self.pending_scroll
             && f32::from(self.scroll.max_offset().y) > 0.0
         {
@@ -155,9 +165,9 @@ impl Render for Shell {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .children(self.current_transcript().map(|t| {
-                        let rows: Vec<_> = t.visible_messages().collect();
-                        timeline::render(&rows, cx)
+                    .children(transcript.map(|t| {
+                        let rows = self.timeline.rows(t);
+                        timeline::render(&rows, t, now, cx)
                     })),
             )
             .child(composer::render(viewport_width, focused, cx));

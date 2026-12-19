@@ -168,6 +168,95 @@ pub fn query_string(pairs: &[(&str, &str)]) -> String {
     out
 }
 
+/// A binary answer from [`HttpClient::get_bytes`] or [`fetch_bytes`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BytesResponse {
+    /// 2xx or 304 (other statuses are errors).
+    pub status: u16,
+    /// `Content-Type` without parameters, lowercased.
+    pub content_type: Option<String>,
+    pub etag: Option<String>,
+    pub last_modified: Option<String>,
+    /// At most `limit` bytes; see `oversized`.
+    pub body: Vec<u8>,
+    /// The body was longer than `limit` (the rest was not read).
+    pub oversized: bool,
+}
+
+fn header_string(headers: &ureq::http::HeaderMap, name: &str) -> Option<String> {
+    let value = headers.get(name)?.to_str().ok()?.trim();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+/// One GET returning raw bytes. `auth` is sent as `Authorization` when set
+/// (only ever for the server's own origin). 304 is returned as a success
+/// with an empty body; other non-2xx answers become errors. No retry.
+pub(crate) fn fetch_bytes(
+    agent: &ureq::Agent,
+    url: &str,
+    auth: Option<&str>,
+    headers: &[(&str, &str)],
+    limit: u64,
+    timeout: Duration,
+) -> Result<BytesResponse, ClientError> {
+    let mut builder = agent
+        .get(url)
+        .config()
+        .timeout_global(Some(timeout))
+        .build()
+        .header("Accept", "image/*,*/*;q=0.8");
+    if let Some(auth) = auth {
+        builder = builder.header("Authorization", auth);
+    }
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let mut response = builder.call().map_err(map_ureq_error)?;
+    let status = response.status().as_u16();
+    let head = response.headers();
+    let retry_after = retry_after_header(head);
+    let content_type = header_string(head, "content-type").map(|v| {
+        v.split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase()
+    });
+    let etag = header_string(head, "etag");
+    let last_modified = header_string(head, "last-modified");
+    if status != 304 && !(200..300).contains(&status) {
+        let text = read_limited(response.body_mut().as_reader(), ERROR_BODY_LIMIT);
+        return Err(ClientError::from_response(status, &text, retry_after));
+    }
+    let mut body = Vec::new();
+    if status != 304 && status != 204 {
+        response
+            .body_mut()
+            .as_reader()
+            .take(limit.saturating_add(1))
+            .read_to_end(&mut body)
+            .map_err(|e| {
+                if e.kind() == std::io::ErrorKind::TimedOut {
+                    ClientError::Timeout
+                } else {
+                    ClientError::Network(e.to_string())
+                }
+            })?;
+    }
+    let oversized = body.len() as u64 > limit;
+    if oversized {
+        body.truncate(limit as usize);
+    }
+    Ok(BytesResponse {
+        status,
+        content_type,
+        etag,
+        last_modified,
+        body,
+        oversized,
+    })
+}
+
 /// A raw successful answer.
 pub(crate) struct RawResponse {
     pub status: u16,
@@ -317,6 +406,42 @@ impl HttpClient {
             return serde_json::from_str("null").map_err(|_| ClientError::protocol("empty body"));
         }
         serde_json::from_str(&response.body).map_err(|e| ClientError::Decode(e.to_string()))
+    }
+
+    /// GET returning raw bytes and validators, with the server's auth and
+    /// the transient retry policy. `headers` are extra request headers
+    /// (`If-None-Match`, `If-Modified-Since`). 304 is a success with an
+    /// empty body. Bodies past `limit` set `oversized`.
+    pub fn get_bytes(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        headers: &[(&str, &str)],
+        limit: u64,
+        options: CallOptions,
+    ) -> Result<BytesResponse, ClientError> {
+        let url = self.url(path, query);
+        let attempts = if options.retry { 2 } else { 1 };
+        let mut last = None;
+        for attempt in 0..attempts {
+            if attempt > 0 {
+                std::thread::sleep(TRANSIENT_RETRY_DELAY);
+            }
+            let auth = self.token().map(|t| format!("Bearer {}", t.expose()));
+            match fetch_bytes(
+                &self.inner.agent,
+                &url,
+                auth.as_deref(),
+                headers,
+                limit,
+                options.timeout,
+            ) {
+                Ok(response) => return Ok(response),
+                Err(error) if error.is_transient() => last = Some(error),
+                Err(error) => return Err(error),
+            }
+        }
+        Err(last.unwrap_or(ClientError::Timeout))
     }
 
     /// Request whose 2xx body is ignored (204 routes).
