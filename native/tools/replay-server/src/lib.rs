@@ -92,6 +92,11 @@ impl Server {
             speed: config.speed,
             heartbeat: config.heartbeat,
             shutdown: AtomicBool::new(false),
+            commands: std::fs::read_to_string(config.scenario_dir.join("commands.json"))
+                .ok()
+                .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                .and_then(|v| v.get("commands").cloned())
+                .unwrap_or_else(|| serde_json::json!([])),
         });
         let accept_shared = Arc::clone(&shared);
         let accept = std::thread::Builder::new()

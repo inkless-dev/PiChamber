@@ -12,6 +12,7 @@
 //!   `*.rest.json`, whose `detail` key is used).
 //! - `--frame-log <path>`: append one JSONL timing line per rendered frame (`tools/bench`).
 
+mod autocomplete;
 mod chrome;
 mod composer;
 mod composer_data;

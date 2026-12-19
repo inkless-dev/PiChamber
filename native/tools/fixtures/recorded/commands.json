@@ -1,0 +1,40 @@
+{
+ "commands": [
+  {
+   "name": "board-recheck",
+   "description": "Run one release check again",
+   "source": "extension",
+   "scope": "user"
+  },
+  {
+   "name": "demo-mode",
+   "description": "Switch the demo mode",
+   "source": "extension",
+   "scope": "user"
+  },
+  {
+   "name": "demo-plan",
+   "description": "Toggle demo plan mode",
+   "source": "extension",
+   "scope": "user"
+  },
+  {
+   "name": "crew-rerun",
+   "description": "Run one crew member again",
+   "source": "extension",
+   "scope": "user"
+  },
+  {
+   "name": "mcp",
+   "description": "Manage MCP servers: sign in, reconnect, enable or disable, and change exposure",
+   "source": "extension",
+   "scope": "temporary"
+  },
+  {
+   "name": "llama",
+   "description": "Manage llama.cpp router models",
+   "source": "extension",
+   "scope": "temporary"
+  }
+ ]
+}

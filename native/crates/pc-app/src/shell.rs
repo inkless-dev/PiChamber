@@ -50,6 +50,7 @@ pub struct Shell {
     pending_scroll: Option<f32>,
     /// The composer's model and thinking controls.
     pub(crate) controls: crate::model_controls::Controls,
+    pub(crate) autocomplete: crate::autocomplete::Autocomplete,
 }
 
 impl Shell {
@@ -68,10 +69,25 @@ impl Shell {
                     secondary: false,
                     shift: false,
                 } => this.submit(window, cx),
-                InputEvent::Change => cx.notify(),
+                InputEvent::Change => this.composer_changed(cx),
                 _ => {}
             },
         )
+        .detach();
+        // The open picker takes its keys before the editor's bindings (Enter would send).
+        let shell = cx.entity().downgrade();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            let Some(key) = crate::autocomplete::Key::from_keystroke(&event.keystroke) else {
+                return;
+            };
+            let Some(shell) = shell.upgrade() else {
+                return;
+            };
+            let handled = shell.update(cx, |this, cx| this.autocomplete_key(key, window, cx));
+            if handled {
+                cx.stop_propagation();
+            }
+        })
         .detach();
         // The web UI autofocuses the composer when a session opens.
         composer.update(cx, |state, cx| state.focus(window, cx));
@@ -122,6 +138,7 @@ impl Shell {
             _quit: None,
             pending_scroll: None,
             controls,
+            autocomplete: Default::default(),
         }
     }
 
@@ -310,6 +327,94 @@ impl Shell {
             .toggles
             .shown(&session, &control, std::time::Instant::now());
         Some(crate::composer_toggles::list(&control, &shown, cx))
+    }
+
+    /// The editor's text or caret changed: re-resolve the picker and load what it lists.
+    fn composer_changed(&mut self, cx: &mut Context<Self>) {
+        let (value, cursor) = {
+            let state = self.composer.read(cx);
+            (state.value().to_string(), state.cursor())
+        };
+        self.autocomplete.update(&value, cursor);
+        if self.autocomplete.open().is_some()
+            && let Some(directory) = self.session_directory()
+            && let Some(live) = self.live.as_mut()
+        {
+            live.ensure_commands(&directory);
+        }
+        cx.notify();
+    }
+
+    fn session_directory(&self) -> Option<String> {
+        let live = self.live.as_ref()?;
+        let id = live.store.selected()?;
+        Some(live.store.catalog().get(id)?.directory.clone())
+    }
+
+    /// The palette's rows for the open session (`None` while loading or closed).
+    fn palette_rows(&self) -> Option<Vec<crate::composer_data::CommandItem>> {
+        let directory = self.session_directory()?;
+        let live = self.live.as_ref()?;
+        self.autocomplete.commands(
+            live.commands.get(&directory).map(Vec::as_slice),
+            live.store.selected().is_some(),
+        )
+    }
+
+    /// A navigation key while the composer is focused; `true` when the picker took it.
+    fn autocomplete_key(
+        &mut self,
+        key: crate::autocomplete::Key,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::autocomplete::Key;
+        if self.autocomplete.open().is_none()
+            || !gpui_kit::Focusable::focus_handle(self.composer.read(cx), cx).is_focused(window)
+        {
+            return false;
+        }
+        let rows = self.palette_rows();
+        let total = rows.as_ref().map_or(0, Vec::len);
+        match key {
+            Key::Escape => self.autocomplete.close(),
+            Key::Up | Key::Down => self.autocomplete.step(key == Key::Down, total),
+            Key::Accept => {
+                let Some(item) = rows.and_then(|r| r.into_iter().nth(self.autocomplete.selected))
+                else {
+                    // Nothing to pick: the key is still the picker's, as in React.
+                    return true;
+                };
+                self.accept_command(&item, window, cx);
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// `handleCommandSelect`: the message becomes `/<invocation> ` with the caret at its end.
+    pub fn accept_command(
+        &mut self,
+        item: &crate::composer_data::CommandItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let edit = crate::composer_data::accept_command(&item.invocation);
+        let line = edit.text[..edit.cursor].matches('\n').count() as u32;
+        let column = edit.text[..edit.cursor]
+            .rsplit('\n')
+            .next()
+            .map_or(0, |l| l.encode_utf16().count()) as u32;
+        self.composer.update(cx, |state, cx| {
+            state.set_value(edit.text.clone(), window, cx);
+            state.set_cursor_position(
+                gpui_kit::component::input::Position::new(line, column),
+                window,
+                cx,
+            );
+        });
+        self.autocomplete.update(&edit.text, edit.cursor);
+        cx.notify();
     }
 
     /// Drain one frame's slice of the inbox before drawing.
@@ -717,6 +822,10 @@ impl Render for Shell {
         } else {
             None
         };
+        let popup = self.autocomplete.open().is_some().then(|| {
+            let rows = self.palette_rows();
+            crate::autocomplete::command_palette(&self.autocomplete, rows.as_deref(), cx)
+        });
         let overlay = match (&view, self.controls.open) {
             (_, crate::model_controls::Open::None) => None,
             (_, crate::model_controls::Open::Control) => crate::model_controls::overlay(
@@ -780,6 +889,7 @@ impl Render for Shell {
                 &self.composer,
                 self.action(cx),
                 triggers,
+                popup,
                 cx,
             ));
         let body = div()

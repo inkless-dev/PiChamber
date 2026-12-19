@@ -55,6 +55,8 @@ pub fn render(
     action: Action,
     // The model and thinking triggers (`model_controls::triggers`); `None` without a session.
     triggers: Option<gpui_kit::AnyElement>,
+    // The open autocomplete picker, drawn above the card.
+    popup: Option<gpui_kit::AnyElement>,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
     let ui = Ui::get(cx);
@@ -152,6 +154,7 @@ pub fn render(
         )
         .child(action_buttons(action, cx));
     let card = div()
+        .relative()
         .flex()
         .flex_col()
         .min_h(px(96.))
@@ -159,7 +162,8 @@ pub fn render(
         .bg(p.c("surface-elevated"))
         .shadow(shadows)
         .child(editor)
-        .child(controls);
+        .child(controls)
+        .children(popup);
     div().w_full().flex_none().pb_4().child(
         div()
             .w_full()

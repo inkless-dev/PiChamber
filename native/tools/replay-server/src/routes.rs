@@ -83,7 +83,7 @@ pub fn handle(shared: &Arc<Shared>, request: Request, stream: &mut TcpStream) ->
         ("POST", ["api", "pi", "extensions", "control"]) => run_control(shared, &request, stream),
         ("GET", ["api", "pi", "engines"]) => write_json(stream, 200, &json!({ "engines": [] })),
         ("GET", ["api", "pi", "commands"]) => {
-            let mut body = json!({ "commands": [] });
+            let mut body = json!({ "commands": shared.commands });
             if let Some(directory) = request.query("directory") {
                 body["directory"] = directory.into();
             }

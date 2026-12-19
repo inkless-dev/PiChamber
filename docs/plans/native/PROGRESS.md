@@ -91,6 +91,8 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 
 - **Busy composer.** Send fills with `primary-base` when ready; a running agent turn shows Stop (`POST /abort`, nothing local) and the follow-up button above it. Stopgap: React's client-side queue (`messageQueueStore`, the default `queue` behaviour) is not ported yet, so a message sent while busy goes to the server as `followUp` and the server queues it.
 
+- **`/` command palette (`pc-app/src/autocomplete.rs`).** React's desktop `CommandAutocomplete`: category chips, rows, key hints; ↑↓ wrap, Enter/Tab pick, Esc closes until the next edit. Keys are taken by a keystroke interceptor (GPUI runs bindings before key-down listeners, so the textarea's Enter would send otherwise). 1.29% pixel diff against React. Replay server serves `fixtures/recorded/commands.json`. TODO: `@` file mentions, `#` snippets, closing on outside click.
+
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
 - `pichamber-native --server http://127.0.0.1:3902 [--session id]` runs live against a server.

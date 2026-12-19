@@ -3,8 +3,10 @@
 //
 // Usage: node native/tools/parity/dump-layout.mjs <url-path> <out.json> [--theme dark|light]
 //          [--selector css] [--wait "text"] [--click "text"] [--width 1440 --height 900]
+//          [--type "text"]
 // --click clicks the first visible element containing the text (e.g. to expand a tool rail);
 // --click-selector clicks the first element matching a CSS selector.
+// --type focuses the composer editor and types the text (e.g. "/" for the command popup).
 // Writes every visible element under --selector (default: body) with its box, text, font,
 // colours, borders, radius and padding as Chrome computed them, plus a PNG next to the JSON.
 
@@ -27,6 +29,7 @@ const selector = opt('selector', 'body');
 const waitText = opt('wait', null);
 const clickText = opt('click', null);
 const clickSelector = opt('click-selector', null);
+const typeText = opt('type', null);
 const width = Number(opt('width', 1440));
 const height = Number(opt('height', 900));
 const base = opt('base', 'http://127.0.0.1:5180');
@@ -47,6 +50,10 @@ if (clickSelector) {
 if (clickText) {
   await page.getByText(clickText, { exact: false }).first().click();
   await page.mouse.move(width - 1, height - 1);
+}
+if (typeText) {
+  await page.locator('[contenteditable="true"], textarea').first().click();
+  await page.keyboard.type(typeText, { delay: 30 });
 }
 await page.waitForTimeout(800);
 

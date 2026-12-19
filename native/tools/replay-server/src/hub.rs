@@ -22,6 +22,9 @@ pub struct Shared {
     pub heartbeat: Duration,
     pub state: Mutex<State>,
     pub shutdown: AtomicBool,
+    /// `GET /api/pi/commands` rows (`commands.json` in the scenario dir, recorded from the dev
+    /// server's fixture folder), the same for every folder.
+    pub commands: Value,
 }
 
 struct LogEntry {

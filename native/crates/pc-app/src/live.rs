@@ -45,6 +45,10 @@ pub enum Reply {
         result: Box<Result<PromptResult, SendError>>,
     },
     Providers(Box<Result<ProviderListResponse, ClientError>>),
+    Commands {
+        directory: String,
+        result: Box<Result<pc_protocol::rest::CommandListResponse, ClientError>>,
+    },
     Plugins {
         directory: String,
         result: Box<Result<pc_protocol::plugins::PluginListResponse, ClientError>>,
@@ -79,6 +83,8 @@ pub struct Live {
     pub projects: Vec<Project>,
     /// `GET /api/pi/providers`; `None` until it loads (a failure is not an empty catalog).
     pub providers: Option<Vec<Provider>>,
+    /// The `/` palette's catalog per folder (`catalog_from_server`).
+    pub commands: std::collections::HashMap<String, Vec<crate::composer_data::CatalogCommand>>,
     /// Plugin toggles and extension controls for the composer.
     pub toggles: crate::composer_toggles::State,
     /// Folders and sessions whose plugin data was requested (each once per connection).
@@ -116,6 +122,7 @@ impl Live {
             projects: Vec::new(),
             providers: None,
             toggles: Default::default(),
+            commands: std::collections::HashMap::new(),
             requested: BTreeSet::new(),
             server_label: "This server".into(),
         };
@@ -246,6 +253,21 @@ impl Live {
             }
         });
         Ok(())
+    }
+
+    /// Load the command catalog for `directory`, once per connection. A failed load is
+    /// retried the next time the palette opens; the palette shows nothing new meanwhile.
+    pub fn ensure_commands(&mut self, directory: &str) {
+        if self.commands.contains_key(directory)
+            || !self.requested.insert(format!("commands:{directory}"))
+        {
+            return;
+        }
+        let directory = directory.to_string();
+        self.fetch(move |h| Reply::Commands {
+            result: Box::new(h.commands(Some(&directory))),
+            directory,
+        });
     }
 
     /// Stop the session's running turn on a worker. A failure is logged; the turn keeps
@@ -439,6 +461,22 @@ impl Live {
                 }
             },
             Reply::Nothing => Changes::default(),
+            Reply::Commands { directory, result } => {
+                match *result {
+                    Ok(list) => {
+                        let catalog = crate::composer_data::catalog_from_server(&list.commands);
+                        self.commands.insert(directory, catalog);
+                    }
+                    Err(e) => {
+                        log::warn!("commands for {directory}: {e}");
+                        self.requested.remove(&format!("commands:{directory}"));
+                    }
+                }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
             Reply::Plugins { directory, result } => {
                 match *result {
                     Ok(list) => {
