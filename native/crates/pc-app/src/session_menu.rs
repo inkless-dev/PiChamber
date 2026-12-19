@@ -1,8 +1,10 @@
 //! A session row's actions (`SessionNodeContextMenu.tsx`): the right-click menu, inline
 //! rename (`SessionNodeItem`'s rename form) and their calls through `Live`.
 //!
-//! Not yet here: Pin, Snooze, Export Markdown, Open in Mini Chat window, and Delete
-//! (held back until its confirmation dialog exists).
+//! Delete asks first (`SessionDeleteConfirmDialog`) unless "Never ask" was ticked; that
+//! choice lives in memory until settings are persisted (React keeps it in `useUIStore`).
+//!
+//! Not yet here: Pin, Snooze, Export Markdown, Open in Mini Chat window.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
@@ -30,9 +32,13 @@ enum Item {
     Rename,
     CopyId,
     Archive,
-    /// Not offered until the confirmation dialog exists (see the module doc).
-    #[allow(dead_code)]
     Delete,
+}
+
+/// The delete confirmation on screen: the session and the title it names.
+pub struct DeleteConfirm {
+    pub session: String,
+    pub title: String,
 }
 
 /// The menu (`min-w-[180px]`, glass surface, `p-1`; items `px-2 py-1 gap-2 rounded-lg`, icons
@@ -70,7 +76,7 @@ pub fn render(menu: &RowMenu, cx: &Context<Shell>) -> AnyElement {
                         cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(session.clone()));
                     }
                     Item::Archive => this.archive_session(&session, cx),
-                    Item::Delete => this.delete_session(&session, cx),
+                    Item::Delete => this.request_delete(&session, cx),
                 }
             }))
     };
@@ -88,7 +94,7 @@ pub fn render(menu: &RowMenu, cx: &Context<Shell>) -> AnyElement {
         .child(item(Item::CopyId, "file-copy", "Copy session ID"))
         .child(div().mx(px(-4.)).my(px(2.)).h(px(1.)).bg(p.c("border")))
         .child(item(Item::Archive, "inbox-archive", "Archive"))
-        // Delete stays out until its confirmation dialog exists: it is permanent.
+        .child(item(Item::Delete, "delete-bin", "Delete"))
         .into_any_element()
 }
 
@@ -206,12 +212,182 @@ impl Shell {
         cx.notify();
     }
 
+    /// Delete from the menu: ask first, unless "Never ask" is on.
+    pub fn request_delete(&mut self, session: &str, cx: &mut Context<Self>) {
+        if !self.ask_before_delete {
+            self.delete_session(session, cx);
+            return;
+        }
+        let title = self
+            .model
+            .session(session)
+            .map(|r| r.title.clone())
+            .unwrap_or_else(|| "Untitled Session".into());
+        self.delete_confirm = Some(DeleteConfirm {
+            session: session.to_string(),
+            title,
+        });
+        cx.notify();
+    }
+
+    /// Close the confirmation, deleting when `confirm`.
+    pub fn finish_delete(&mut self, confirm: bool, cx: &mut Context<Self>) {
+        if let Some(d) = self.delete_confirm.take()
+            && confirm
+        {
+            self.delete_session(&d.session, cx);
+        }
+        cx.notify();
+    }
+
     /// Escape while renaming cancels it.
     pub fn rename_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.delete_confirm.is_some() && key == "escape" {
+            self.finish_delete(false, cx);
+            return true;
+        }
         if self.renaming.is_some() && key == "escape" {
             self.finish_rename(false, window, cx);
             return true;
         }
         false
     }
+}
+
+/// `SessionDeleteConfirmDialog`: a `max-w-sm` card (`p-6 gap-5 rounded-xl border`) on the
+/// `bg-black/40` backdrop (`/25` light), centred. A press on the backdrop cancels.
+pub fn delete_dialog(confirm: &DeleteConfirm, ask: bool, cx: &Context<Shell>) -> AnyElement {
+    let p = &Ui::get(cx).palette;
+    let backdrop = gpui_kit::hsla(0., 0., 0., if p.dark { 0.4 } else { 0.25 });
+    let hover = p.c("interactive-hover/50");
+    let destructive = p.c("destructive");
+    let destructive_hover = p.c("destructive/90");
+    let never_ask = div()
+        .id("never-ask")
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .cursor_pointer()
+        .typo(Typo::UiLabel)
+        .text_color(p.c("muted-foreground"))
+        .hover({
+            let fg = p.c("foreground");
+            move |s| s.text_color(fg)
+        })
+        .child(if ask {
+            Icon::new("checkbox-blank")
+                .size(16.)
+                .color(p.c("muted-foreground"))
+        } else {
+            Icon::new("checkbox").size(16.).color(p.c("primary"))
+        })
+        .child("Never ask")
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.ask_before_delete = !this.ask_before_delete;
+            cx.notify();
+        }));
+    let button = |id: &'static str| {
+        div()
+            .id(id)
+            .h(px(32.))
+            .px_3()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(7.))
+            .cursor_pointer()
+            .typo(Typo::UiLabel)
+    };
+    let card = div()
+        .id("delete-dialog")
+        .w_full()
+        .max_w(px(384.))
+        .flex()
+        .flex_col()
+        .gap_5()
+        .p_6()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(p.c("border"))
+        .bg(p.c("background"))
+        .text_color(p.c("foreground"))
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation()
+        })
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(14.))
+                        .line_height(px(14.))
+                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                        .child("Delete session?"),
+                )
+                .child(
+                    div()
+                        .typo(Typo::UiLabel)
+                        .text_color(p.c("muted-foreground"))
+                        .child(format!(
+                            "\"{}\" will be permanently deleted.",
+                            confirm.title
+                        )),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(never_ask)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            button("delete-cancel")
+                                .border_1()
+                                .border_color(p.c("border"))
+                                .text_color(p.c("foreground"))
+                                .hover(move |s| s.bg(hover))
+                                .child("Cancel")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.finish_delete(false, cx)),
+                                ),
+                        )
+                        .child(
+                            button("delete-confirm")
+                                .bg(destructive)
+                                // React's `text-destructive-foreground` resolves to nothing; the label inherits.
+                                .text_color(p.c("foreground"))
+                                .hover(move |s| s.bg(destructive_hover))
+                                .child("Delete")
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.finish_delete(true, cx)),
+                                ),
+                        ),
+                ),
+        );
+    div()
+        .id("delete-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(backdrop)
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .occlude()
+        .on_mouse_down(
+            gpui_kit::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                cx.stop_propagation();
+                this.finish_delete(false, cx);
+            }),
+        )
+        .child(card)
+        .into_any_element()
 }

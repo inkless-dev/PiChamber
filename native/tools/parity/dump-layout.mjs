@@ -44,6 +44,11 @@ const browser = await chromium.launch({ executablePath, args: ['--force-color-pr
 const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, colorScheme: theme });
 await page.goto(base + path, { waitUntil: 'networkidle' });
 if (waitText) await page.getByText(waitText, { exact: false }).first().waitFor({ timeout: 30_000 });
+// A right-click runs first, so --click can pick an item from the menu it opens.
+if (contextText) {
+  await page.getByText(contextText, { exact: false }).first().click({ button: 'right' });
+  await page.waitForTimeout(400);
+}
 if (clickSelector) {
   await page.locator(clickSelector).first().click();
   await page.waitForTimeout(400);
@@ -51,10 +56,6 @@ if (clickSelector) {
 if (clickText) {
   await page.getByText(clickText, { exact: false }).first().click();
   await page.mouse.move(width - 1, height - 1);
-}
-if (contextText) {
-  await page.getByText(contextText, { exact: false }).first().click({ button: 'right' });
-  await page.waitForTimeout(400);
 }
 if (typeText) {
   await page.locator('[contenteditable="true"], textarea').first().click();

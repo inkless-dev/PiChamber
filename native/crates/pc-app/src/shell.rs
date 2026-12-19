@@ -53,6 +53,9 @@ pub struct Shell {
     pub(crate) autocomplete: crate::autocomplete::Autocomplete,
     pub(crate) row_menu: Option<crate::session_menu::RowMenu>,
     pub(crate) renaming: Option<crate::session_menu::Renaming>,
+    pub(crate) delete_confirm: Option<crate::session_menu::DeleteConfirm>,
+    /// `showDeletionDialog`: ask before deleting ("Never ask" turns it off).
+    pub(crate) ask_before_delete: bool,
 }
 
 impl Shell {
@@ -143,6 +146,8 @@ impl Shell {
             autocomplete: Default::default(),
             row_menu: None,
             renaming: None,
+            delete_confirm: None,
+            ask_before_delete: true,
         }
     }
 
@@ -1047,7 +1052,11 @@ impl Render for Shell {
                 cx,
             ));
         }
-        let root = root.child(main).children(overlay);
+        let dialog = self
+            .delete_confirm
+            .as_ref()
+            .map(|d| crate::session_menu::delete_dialog(d, self.ask_before_delete, cx));
+        let root = root.child(main).children(overlay).children(dialog);
         chrome::frame(root.into_any_element(), window, cx)
     }
 }
