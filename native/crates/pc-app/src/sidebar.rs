@@ -147,7 +147,7 @@ fn folders(model: &ShellModel, p: &Palette, cx: &mut Context<Shell>) -> impl Int
                 SharedString::from(format!("folder-{}", project.id)),
                 model.selected_project.as_deref() == Some(&project.id),
                 p,
-                NavIcon::Project(project.label.clone()),
+                NavIcon::Project(project.label.clone(), project.icon.clone()),
                 project.label.clone().into(),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.select_project(Some(id.clone()), cx))),
@@ -164,7 +164,7 @@ fn folders(model: &ShellModel, p: &Palette, cx: &mut Context<Shell>) -> impl Int
 
 enum NavIcon {
     Named(&'static str),
-    Project(String),
+    Project(String, Option<pc_ui::IconImage>),
 }
 
 /// `rounded-xl px-3 py-2` row with a 16 px icon and a label; selected rows take the selection
@@ -189,7 +189,7 @@ fn nav_item(
             .color(fg)
             .group_hover_color(group.clone(), hover_fg)
             .into_any_element(),
-        NavIcon::Project(label) => ProjectIcon::new(label).into_any_element(),
+        NavIcon::Project(label, image) => ProjectIcon::new(label).image(image).into_any_element(),
     };
     let mut row = div()
         .id(id)
@@ -222,11 +222,10 @@ fn session_list(
     let mut list = div().flex().flex_col().gap_1().px_2();
     for row in rows {
         let selected = model.selected_session.as_deref() == Some(&row.id);
-        let label = model
-            .project(&row.project_id)
-            .map(|p| p.label.clone())
-            .unwrap_or_default();
-        list = list.child(session_card(row, &label, selected, now, p, cx));
+        let project = model.project(&row.project_id);
+        let label = project.map(|p| p.label.clone()).unwrap_or_default();
+        let icon = project.and_then(|p| p.icon.clone());
+        list = list.child(session_card(row, &label, icon, selected, now, p, cx));
     }
     div()
         .id("session-list")
@@ -243,6 +242,7 @@ fn session_list(
 fn session_card(
     row: &SessionRow,
     project_label: &str,
+    project_icon: Option<pc_ui::IconImage>,
     selected: bool,
     now: f64,
     p: &Palette,
@@ -314,7 +314,11 @@ fn session_card(
         .min_w_0()
         .items_center()
         .gap_1()
-        .child(ProjectIcon::new(project_label.to_string()).size(12.))
+        .child(
+            ProjectIcon::new(project_label.to_string())
+                .image(project_icon)
+                .size(12.),
+        )
         .child(
             div()
                 .min_w_0()

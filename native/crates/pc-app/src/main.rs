@@ -14,6 +14,7 @@
 mod chrome;
 mod composer;
 mod header;
+mod icons;
 mod live;
 mod md_view;
 mod model;
@@ -123,7 +124,7 @@ fn main() {
                 cx.new(|cx| {
                     let mut shell = shell::Shell::new(model::ShellModel::demo(), transcript, cx);
                     if let Some(base) = server.as_deref() {
-                        shell.connect(base, cx);
+                        shell.connect(base);
                         if let Some(id) = session.clone() {
                             shell.select_session(id, cx);
                         }

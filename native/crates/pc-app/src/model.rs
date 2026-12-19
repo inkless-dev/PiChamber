@@ -8,6 +8,8 @@ pub struct Project {
     pub id: String,
     pub label: String,
     pub directory: String,
+    /// The folder's icon (`/api/fs/project-icon`); `None` draws the letter mark.
+    pub icon: Option<pc_ui::IconImage>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +71,7 @@ impl ShellModel {
             id: id.into(),
             label: label.into(),
             directory: format!("/root/pcdemo/folders/{id}"),
+            icon: None,
         };
         let session = |id: &str, title: &str, project: &str, age: f64| SessionRow {
             id: id.into(),

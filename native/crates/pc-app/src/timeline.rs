@@ -30,6 +30,23 @@ const BODY_LH: f32 = 23.0;
 /// Activity-rail prose: `leading-normal`.
 const RAIL_LH: f32 = 21.0;
 
+/// Provider logos by provider id.
+pub type Logos = std::collections::HashMap<String, std::sync::Arc<gpui_kit::Image>>;
+
+/// Providers named in footers (their logos are needed this frame).
+pub fn providers(rows: &[Row]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for row in rows {
+        if let RowKind::Assistant(a) = &row.kind
+            && let Some(model) = a.footer.as_ref().and_then(|f| f.facts.model.as_ref())
+            && !out.contains(&model.provider_id)
+        {
+            out.push(model.provider_id.clone());
+        }
+    }
+    out
+}
+
 /// One session's projection plus its per-turn view state (rail disclosure).
 #[derive(Default)]
 pub struct TimelineState {
@@ -79,7 +96,13 @@ impl TimelineState {
     }
 }
 
-pub fn render(rows: &[Row], t: &Transcript, now: Ms, cx: &Context<Shell>) -> AnyElement {
+pub fn render(
+    rows: &[Row],
+    t: &Transcript,
+    logos: &Logos,
+    now: Ms,
+    cx: &Context<Shell>,
+) -> AnyElement {
     let mut col = div().flex().flex_col().w_full().pt(px(16.)).pb(px(24.));
     for row in rows {
         let el: AnyElement = match &row.kind {
@@ -98,7 +121,7 @@ pub fn render(rows: &[Row], t: &Transcript, now: Ms, cx: &Context<Shell>) -> Any
                 column().child(rail(items, t, now, cx)).into_any_element()
             }
             RowKind::Assistant(a) => column()
-                .child(assistant(&row.key, a, t, cx))
+                .child(assistant(&row.key, a, t, logos, cx))
                 .into_any_element(),
             RowKind::Notice(notice) => column()
                 .child(muted_line(format!("{notice:?}"), cx))
@@ -568,7 +591,13 @@ fn model_label(model_id: &str) -> String {
         .join(" ")
 }
 
-fn assistant(key: &str, a: &AssistantRow, t: &Transcript, cx: &App) -> impl IntoElement {
+fn assistant(
+    key: &str,
+    a: &AssistantRow,
+    t: &Transcript,
+    logos: &Logos,
+    cx: &App,
+) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
     let settled = a.liveness == pc_timeline::Liveness::Settled;
     let mut body = div().flex().flex_col().w_full().gap_2();
@@ -626,10 +655,24 @@ fn assistant(key: &str, a: &AssistantRow, t: &Transcript, cx: &App) -> impl Into
         .flex_col()
         .child(body)
         .children(banner)
-        .when_some(a.footer.as_ref(), |d, f| d.child(footer(key, f, group, cx)))
+        .when_some(a.footer.as_ref(), |d, f| {
+            let logo = f
+                .facts
+                .model
+                .as_ref()
+                .and_then(|m| logos.get(&m.provider_id))
+                .cloned();
+            d.child(footer(key, f, logo, group, cx))
+        })
 }
 
-fn footer(key: &str, f: &Footer, group: SharedString, cx: &App) -> impl IntoElement {
+fn footer(
+    key: &str,
+    f: &Footer,
+    logo: Option<std::sync::Arc<gpui_kit::Image>>,
+    group: SharedString,
+    cx: &App,
+) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
     let muted = p.c("muted-foreground");
     let meta = div()
@@ -638,15 +681,25 @@ fn footer(key: &str, f: &Footer, group: SharedString, cx: &App) -> impl IntoElem
         .gap(px(10.))
         .typo(Typo::Meta)
         .text_color(muted)
-        // TODO(N1.6): the provider logo from models.dev (cached like project favicons); React
-        // falls back to `brain-ai-3` when it fails to load.
+        // The provider logo (bundled or models.dev); `brain-ai-3` when there is none, as React
+        // falls back when the image fails to load.
         .when_some(f.facts.model.as_ref(), |d, model| {
+            let icon = match logo {
+                Some(image) => gpui_kit::img(image)
+                    .size(px(14.))
+                    .flex_none()
+                    .into_any_element(),
+                None => Icon::new("brain-ai-3")
+                    .size(14.)
+                    .color(muted)
+                    .into_any_element(),
+            };
             d.child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(Icon::new("brain-ai-3").size(14.).color(muted))
+                    .child(icon)
                     .child(model_label(&model.model_id)),
             )
         })

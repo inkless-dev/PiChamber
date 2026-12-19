@@ -13,7 +13,7 @@
 //! See the crate README for the mirrored TypeScript files and the golden test.
 
 mod color;
-mod contrast;
+pub mod contrast;
 mod css_fns;
 mod generator;
 mod ink;

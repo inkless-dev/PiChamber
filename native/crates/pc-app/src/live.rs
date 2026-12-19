@@ -82,6 +82,10 @@ impl Live {
         live
     }
 
+    pub fn http(&self) -> &HttpClient {
+        &self.http
+    }
+
     fn fetch(&self, call: impl FnOnce(&HttpClient) -> Reply + Send + 'static) {
         let http = self.http.clone();
         self.workers
@@ -326,6 +330,7 @@ fn projects_from_settings(settings: &UiSettings) -> Vec<Project> {
                 id,
                 label,
                 directory: path,
+                icon: None,
             })
         })
         .collect()

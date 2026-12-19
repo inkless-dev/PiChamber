@@ -9,6 +9,7 @@ use gpui_kit::{
 use pc_sync::Transcript;
 use pc_ui::Ui;
 
+use crate::icons::{Icons, Wake};
 use crate::live::Live;
 
 use crate::model::{ShellModel, now_ms};
@@ -21,6 +22,9 @@ pub struct Shell {
     /// The server connection, when there is one.
     live: Option<Live>,
     timeline: timeline::TimelineState,
+    icons: Icons,
+    /// Wakes the window from worker and transport threads.
+    wake: Wake,
     sidebar_open: bool,
     focus: FocusHandle,
     scroll: ScrollHandle,
@@ -30,22 +34,9 @@ pub struct Shell {
 
 impl Shell {
     pub fn new(model: ShellModel, transcript: Option<Transcript>, cx: &mut Context<Self>) -> Self {
-        Self {
-            model,
-            transcript,
-            live: None,
-            timeline: timeline::TimelineState::default(),
-            sidebar_open: true,
-            focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
-            pending_scroll: None,
-        }
-    }
-
-    /// Connect to a server; the store then drives the sidebar and the transcript.
-    pub fn connect(&mut self, base: &str, cx: &mut Context<Self>) {
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
-        // The inbox wakes us from transport threads; the UI thread then redraws and drains.
+        // Transport and asset threads ping this channel; the UI thread then redraws, and the
+        // redraw drains whatever arrived.
         cx.spawn(async move |this, cx| {
             while rx.next().await.is_some() {
                 if this.update(cx, |_, cx| cx.notify()).is_err() {
@@ -54,13 +45,27 @@ impl Shell {
             }
         })
         .detach();
-        let live = Live::connect(
-            base,
-            None,
-            Box::new(move || {
-                let _ = tx.unbounded_send(());
-            }),
-        );
+        let wake: Wake = std::sync::Arc::new(move || {
+            let _ = tx.unbounded_send(());
+        });
+        Self {
+            model,
+            transcript,
+            live: None,
+            timeline: timeline::TimelineState::default(),
+            icons: Icons::new(wake.clone()),
+            wake,
+            sidebar_open: true,
+            focus: cx.focus_handle(),
+            scroll: ScrollHandle::new(),
+            pending_scroll: None,
+        }
+    }
+
+    /// Connect to a server; the store then drives the sidebar and the transcript.
+    pub fn connect(&mut self, base: &str) {
+        let wake = self.wake.clone();
+        let live = Live::connect(base, None, Box::new(move || wake()));
         self.model = live.shell_model(&self.model);
         self.live = Some(live);
     }
@@ -76,6 +81,9 @@ impl Shell {
         }
         if drained.remaining > 0 {
             window.request_animation_frame();
+        }
+        for project in &mut self.model.projects {
+            project.icon = self.icons.project(live.http(), &project.directory);
         }
     }
 
@@ -167,7 +175,14 @@ impl Render for Shell {
                     .track_scroll(&self.scroll)
                     .children(transcript.map(|t| {
                         let rows = self.timeline.rows(t);
-                        timeline::render(&rows, t, now, cx)
+                        let dark = Ui::get(cx).palette.dark;
+                        let mut logos = timeline::Logos::new();
+                        for provider in timeline::providers(&rows) {
+                            if let Some(image) = self.icons.logo(&provider, dark) {
+                                logos.insert(provider, image);
+                            }
+                        }
+                        timeline::render(&rows, t, &logos, now, cx)
                     })),
             )
             .child(composer::render(viewport_width, focused, cx));

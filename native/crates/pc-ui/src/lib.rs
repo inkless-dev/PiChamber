@@ -20,6 +20,6 @@ pub use assets::Assets;
 pub use button::{IconButton, Tone};
 pub use icon::Icon;
 pub use palette::Palette;
-pub use project_icon::ProjectIcon;
+pub use project_icon::{IconImage, IconTone, ProjectIcon, classify_icon_tone};
 pub use rich_text::{Ink, RichRun, RichText};
 pub use ui::{Typo, TypoExt, Ui};
