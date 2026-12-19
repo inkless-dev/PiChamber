@@ -80,6 +80,7 @@ impl Shell {
             return;
         };
         let drained = live.drain(true);
+        crate::frame_log::drain(None, drained.remaining);
         if drained.catalog || drained.transcript {
             self.model = live.shell_model(&self.model);
         }
@@ -132,6 +133,7 @@ impl Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let _frame = crate::frame_log::begin();
         self.pump(window);
         let now = now_ms();
         let ui = Ui::get(cx);

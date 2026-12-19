@@ -1,0 +1,13 @@
+[package]
+name = "bench"
+description = "End-to-end frame-time and idle benchmarks for pichamber-native (plan N1.9)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

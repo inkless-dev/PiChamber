@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/pixdiff", "tools/replay-server"]
+members = ["crates/*", "tools/pixdiff", "tools/replay-server", "tools/bench"]
 
 [workspace.package]
 version = "0.1.0"

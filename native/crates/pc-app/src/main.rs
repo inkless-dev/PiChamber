@@ -10,9 +10,11 @@
 //! - `--scroll <px>`: initial transcript scroll offset.
 //! - `--detail <file>`: show a session from a saved detail response (or a recorded fixture's
 //!   `*.rest.json`, whose `detail` key is used).
+//! - `--frame-log <path>`: append one JSONL timing line per rendered frame (`tools/bench`).
 
 mod chrome;
 mod composer;
+mod frame_log;
 mod header;
 mod icons;
 mod live;
@@ -56,6 +58,13 @@ fn parse_args() -> Args {
             "--server" => args.server = it.next(),
             "--session" => args.session = it.next(),
             "--expand" => args.expand = true,
+            "--frame-log" => {
+                if let Some(p) = it.next()
+                    && let Err(e) = frame_log::init(&p)
+                {
+                    log::error!("--frame-log {p}: {e}");
+                }
+            }
             "--scroll" => args.scroll = it.next().and_then(|s| s.parse().ok()),
             "--size" => {
                 if let Some((w, h)) = it.next().as_deref().and_then(|s| s.split_once('x'))
