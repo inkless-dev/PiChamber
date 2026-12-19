@@ -128,12 +128,11 @@ pub(crate) fn apply_event(t: &mut Transcript, event: &Event, sequence: u64, now:
                 .or_else(|| p.id.clone());
             if let Some(id) = id {
                 match &p.control {
-                    Some(control) => {
-                        t.ext.controls.insert(id, control.clone());
-                    }
-                    None => {
-                        t.ext.controls.remove(&id);
-                    }
+                    Some(control) => match t.ext.controls.iter_mut().find(|c| c.id == id) {
+                        Some(slot) => *slot = control.clone(),
+                        None => t.ext.controls.push(control.clone()),
+                    },
+                    None => t.ext.controls.retain(|c| c.id != id),
                 }
                 t.mark_meta();
             }
@@ -316,7 +315,7 @@ pub(crate) fn apply_live_extras(t: &mut Transcript, extras: &LiveExtras) {
             .collect();
     }
     if let Some(controls) = &extras.extension_controls {
-        ext.controls = controls.iter().map(|c| (c.id.clone(), c.clone())).collect();
+        ext.controls.clone_from(controls);
     }
     if let Some(widgets) = &extras.extension_widgets {
         ext.widgets = widgets.iter().map(|w| (w.key.clone(), w.clone())).collect();

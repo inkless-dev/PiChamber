@@ -82,7 +82,7 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 - **Popovers.** `pc-ui::popover` draws `oc-glass-popover oc-glass-floating` without backdrop blur: `surface-elevated` at the glass opacity over `background`, opaque, with all six shadow layers (blur radii halved: CSS blur is 2σ, GPUI's is σ). The composer's own shadow still uses the CSS value and needs the same halving check.
 - **Replay server.** Its provider list now matches the recording server (label, context window, thinking levels); `/model` and `/thinking` publish `session.model`/`session.thinking` like the real server, and calls are logged to stderr for ordering checks.
 
-- **Extension control order.** `pc-sync` keeps controls in a `BTreeMap` (sorted by id); React keeps the server's order. Same here (`mode`, `plan`), but it needs an ordered map.
+- **Extension control order.** `pc-sync` keeps controls in server order like React's `Map` (an update keeps its place, a new control goes last); it was a `BTreeMap` sorted by id.
 - **Replay server plugins.** Serves the Sub-agents plugin, remembers session plugin values, and answers control clicks with `ran: true` plus the `extension.control` event.
 
 ## Tools

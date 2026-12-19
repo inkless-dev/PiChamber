@@ -603,3 +603,29 @@ fn delta_for_a_synthetic_id_lands_on_the_open_assistant() {
     assert_eq!(t(&s).canonical_id("assistant-sess-1-9"), Some("m1"));
     assert_eq!(part_text(&s, "m1:text").as_deref(), Some("x"));
 }
+
+#[test]
+fn extension_controls_keep_the_server_order() {
+    let mut s = store();
+    let toggle = |id: &str, value: bool| {
+        json!({"control": {"id": id, "kind": "toggle", "label": id, "command": "c", "value": value}})
+    };
+    apply(
+        &mut s,
+        &[
+            ev("extension.control", 1, toggle("zeta", false)),
+            ev("extension.control", 2, toggle("alpha", false)),
+            // An update keeps its place; a removal drops it.
+            ev("extension.control", 3, toggle("zeta", true)),
+            ev("extension.control", 4, toggle("mid", false)),
+            ev("extension.control", 5, json!({"id": "alpha", "removed": true})),
+        ],
+    );
+    let ids: Vec<_> = t(&s)
+        .extensions()
+        .controls
+        .iter()
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(ids, ["zeta", "mid"]);
+}

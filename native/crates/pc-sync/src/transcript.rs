@@ -43,7 +43,9 @@ pub struct ExtensionError {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExtensionState {
     pub statuses: BTreeMap<String, String>,
-    pub controls: BTreeMap<String, ComposerControl>,
+    /// In the server's order (`Map` insertion order in React): an update keeps its place,
+    /// a new control goes last.
+    pub controls: Vec<ComposerControl>,
     pub widgets: BTreeMap<String, ExtensionWidget>,
     pub dialogs: Vec<DialogPayload>,
     pub notices: VecDeque<Notice>,

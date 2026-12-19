@@ -594,7 +594,7 @@ impl Render for Shell {
             let controls: Vec<_> = live
                 .store
                 .transcript(&session)
-                .map(|t| t.extensions().controls.values().cloned().collect())
+                .map(|t| t.extensions().controls.clone())
                 .unwrap_or_default();
             crate::composer_toggles::render(&session, &directory, &mut live.toggles, &controls, cx)
                 .map(|e| e.into_any_element())
