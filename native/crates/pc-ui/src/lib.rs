@@ -12,6 +12,7 @@ pub mod icon;
 pub mod motion;
 pub mod palette;
 pub mod project_icon;
+pub mod rich_text;
 pub mod tokens;
 pub mod ui;
 
@@ -20,4 +21,5 @@ pub use button::{IconButton, Tone};
 pub use icon::Icon;
 pub use palette::Palette;
 pub use project_icon::ProjectIcon;
+pub use rich_text::{Ink, RichRun, RichText};
 pub use ui::{Typo, TypoExt, Ui};

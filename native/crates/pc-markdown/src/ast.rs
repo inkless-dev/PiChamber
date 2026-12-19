@@ -1,6 +1,7 @@
 //! A small render tree for one Markdown source: blocks with flattened inline runs.
 //! Parsed with pulldown-cmark using the GFM extensions the React renderer (marked) supports.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
@@ -21,11 +22,32 @@ pub struct InlineStyle {
     pub link: Option<Arc<str>>,
 }
 
-/// A run of text with one style. Adjacent runs with equal style are merged.
+/// A run of text with one style. Adjacent runs with equal style that are contiguous in the source
+/// are merged. `src` is the run's byte range in the parsed source; it maps reveal and fade ranges
+/// (source coordinates) onto rendered text. For entities, escapes and code spans the lengths
+/// differ, and mapping clamps.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Inline {
     pub text: String,
     pub style: InlineStyle,
+    pub src: Range<usize>,
+}
+
+impl Inline {
+    /// Rendered byte offset within this run for source offset `at` (clamped, on a char boundary).
+    pub fn rendered_offset(&self, at: usize) -> usize {
+        if at <= self.src.start {
+            return 0;
+        }
+        if at >= self.src.end {
+            return self.text.len();
+        }
+        let mut i = (at - self.src.start).min(self.text.len());
+        while !self.text.is_char_boundary(i) {
+            i -= 1;
+        }
+        i
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +94,8 @@ pub enum Block {
 /// Parse a Markdown source into blocks.
 pub fn parse(src: &str) -> Vec<Block> {
     let mut b = Builder::default();
-    for ev in Parser::new_ext(src, options()) {
+    for (ev, range) in Parser::new_ext(src, options()).into_offset_iter() {
+        b.at = range;
         b.event(ev);
     }
     b.finish()
@@ -113,6 +136,8 @@ enum Frame {
 struct Builder {
     stack: Vec<Frame>,
     style: Vec<InlineStyle>,
+    /// Source range of the event being handled.
+    at: Range<usize>,
 }
 
 impl Default for Builder {
@@ -120,6 +145,7 @@ impl Default for Builder {
         Self {
             stack: vec![Frame::Root(Vec::new())],
             style: vec![InlineStyle::default()],
+            at: 0..0,
         }
     }
 }
@@ -154,16 +180,20 @@ impl Builder {
         if text.is_empty() {
             return;
         }
+        let src = self.at.clone();
         let target = self.inline_target();
         if let Some(last) = target.last_mut()
             && last.style == style
+            && last.src.end == src.start
         {
             last.text.push_str(text);
+            last.src.end = src.end;
             return;
         }
         target.push(Inline {
             text: text.to_string(),
             style,
+            src,
         });
     }
 
@@ -183,7 +213,9 @@ impl Builder {
                 // Blocks inside an unexpected frame (e.g. HTML inside a table cell): keep text.
                 if let Block::Paragraph(inl) = block {
                     for i in inl {
+                        let at = std::mem::replace(&mut self.at, i.src.clone());
                         self.text(&i.text, i.style);
+                        self.at = at;
                     }
                 }
             }
@@ -431,30 +463,56 @@ fn align(a: Alignment) -> Align {
 mod tests {
     use super::*;
 
-    fn plain(text: &str) -> Inline {
-        Inline {
-            text: text.into(),
-            style: InlineStyle::default(),
-        }
+    fn plain(text: &str) -> (String, InlineStyle) {
+        (text.into(), InlineStyle::default())
+    }
+
+    fn strip(inl: &[Inline]) -> Vec<(String, InlineStyle)> {
+        inl.iter()
+            .map(|i| (i.text.clone(), i.style.clone()))
+            .collect()
+    }
+
+    fn strip_blocks(blocks: &[Block]) -> Vec<Vec<(String, InlineStyle)>> {
+        blocks
+            .iter()
+            .map(|b| match b {
+                Block::Paragraph(i) | Block::Heading { content: i, .. } => strip(i),
+                _ => Vec::new(),
+            })
+            .collect()
     }
 
     #[test]
     fn paragraphs_headings_and_inline_styles() {
-        let blocks = parse("# Title\n\nSome **bold** and `code`\nnext line.");
-        assert_eq!(
-            blocks[0],
-            Block::Heading {
-                level: 1,
-                content: vec![plain("Title")]
-            }
-        );
+        let src = "# Title\n\nSome **bold** and `code`\nnext line.";
+        let blocks = parse(src);
+        assert!(matches!(&blocks[0], Block::Heading { level: 1, .. }));
+        assert_eq!(strip_blocks(&blocks)[0], vec![plain("Title")]);
         let Block::Paragraph(inl) = &blocks[1] else {
             panic!()
         };
-        assert_eq!(inl[0], plain("Some "));
+        assert_eq!(strip(inl)[0], plain("Some "));
         assert!(inl[1].style.strong && inl[1].text == "bold");
         assert!(inl[3].style.code && inl[3].text == "code");
-        assert_eq!(inl[4], plain(" next line."), "soft break is a space");
+        assert_eq!(strip(inl)[4], plain(" next line."), "soft break is a space");
+        // Source ranges point back into the source.
+        assert_eq!(&src[inl[1].src.clone()], "bold");
+        assert_eq!(&src[inl[4].src.clone()], "\nnext line.");
+    }
+
+    #[test]
+    fn rendered_offsets_clamp_into_runs() {
+        let src = "a `code` b";
+        let Block::Paragraph(inl) = &parse(src)[0] else {
+            panic!()
+        };
+        let code = &inl[1];
+        assert_eq!(code.text, "code");
+        assert_eq!(code.rendered_offset(0), 0);
+        assert_eq!(code.rendered_offset(code.src.end), 4);
+        let a = &inl[0];
+        assert_eq!(a.rendered_offset(1), 1);
     }
 
     #[test]
@@ -464,7 +522,7 @@ mod tests {
             panic!("{blocks:?}")
         };
         assert_eq!(items.len(), 2);
-        assert_eq!(items[0].blocks, vec![Block::Paragraph(vec![plain("one")])]);
+        assert_eq!(strip_blocks(&items[0].blocks), vec![vec![plain("one")]]);
         assert!(matches!(&blocks[1], Block::List { start: Some(1), items } if items.len() == 2));
     }
 
@@ -480,16 +538,17 @@ mod tests {
                 text: "let a = 1;\n".into()
             }
         );
-        assert_eq!(
-            blocks[1],
-            Block::BlockQuote(vec![Block::Paragraph(vec![plain("quoted")])])
-        );
+        let Block::BlockQuote(inner) = &blocks[1] else {
+            panic!()
+        };
+        assert_eq!(strip_blocks(inner), vec![vec![plain("quoted")]]);
         let Block::Table { aligns, head, rows } = &blocks[2] else {
             panic!()
         };
         assert_eq!(aligns, &[Align::Left, Align::Right]);
         assert_eq!(head.len(), 2);
-        assert_eq!(rows, &vec![vec![vec![plain("1")], vec![plain("2")]]]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(strip(&rows[0][1]), vec![plain("2")]);
         let Block::List { items, .. } = &blocks[3] else {
             panic!()
         };

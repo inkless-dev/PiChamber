@@ -3,14 +3,18 @@
 //! Flags (development and parity captures):
 //! - `--theme <id>`: a built-in theme id (default `pichamber-dark`).
 //! - `--size <W>x<H>`: initial window size in logical px (default 1280x800).
+//! - `--detail <file>`: show a session from a saved detail response (or a recorded fixture's
+//!   `*.rest.json`, whose `detail` key is used).
 
 mod chrome;
 mod composer;
 mod header;
+mod md_view;
 mod model;
 mod rail;
 mod shell;
 mod sidebar;
+mod timeline;
 
 use gpui_kit::*;
 use pc_theme::Variant;
@@ -20,17 +24,20 @@ use pc_ui::{Assets, Ui, fonts::Fonts};
 struct Args {
     theme: Option<String>,
     size: (f32, f32),
+    detail: Option<String>,
 }
 
 fn parse_args() -> Args {
     let mut args = Args {
         theme: None,
         size: (1280.0, 800.0),
+        detail: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--theme" => args.theme = it.next(),
+            "--detail" => args.detail = it.next(),
             "--size" => {
                 if let Some((w, h)) = it.next().as_deref().and_then(|s| s.split_once('x'))
                     && let (Ok(w), Ok(h)) = (w.parse(), h.parse())
@@ -44,9 +51,26 @@ fn parse_args() -> Args {
     args
 }
 
+fn load_detail(path: &str) -> anyhow::Result<pc_sync::Transcript> {
+    let mut value: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
+    if let Some(detail) = value.get_mut("detail") {
+        value = detail.take();
+    }
+    let detail: pc_protocol::rest::SessionDetailResponse = serde_json::from_value(value)?;
+    Ok(pc_sync::hydrate::transcript_from_detail(
+        &detail,
+        model::now_ms(),
+    ))
+}
+
 fn main() {
     env_logger::init();
     let args = parse_args();
+    let transcript = args.detail.as_deref().and_then(|p| {
+        load_detail(p)
+            .inspect_err(|e| log::error!("--detail {p}: {e:#}"))
+            .ok()
+    });
     let theme = args
         .theme
         .as_deref()
@@ -74,7 +98,7 @@ fn main() {
                 app_id: Some("pichamber".into()),
                 ..Default::default()
             },
-            |_, cx| cx.new(|cx| shell::Shell::new(model::ShellModel::demo(), cx)),
+            |_, cx| cx.new(|cx| shell::Shell::new(model::ShellModel::demo(), transcript, cx)),
         )
         .detach_and_log_err(cx);
     });

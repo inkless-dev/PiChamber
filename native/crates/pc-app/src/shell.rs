@@ -2,24 +2,28 @@
 //! (`MainLayout.tsx` desktop arrangement).
 
 use gpui_kit::{
-    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, Styled, Window,
-    div,
+    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
+    StatefulInteractiveElement, Styled, Window, div,
 };
+use pc_sync::Transcript;
 use pc_ui::Ui;
 
 use crate::model::{ShellModel, now_ms};
-use crate::{chrome, composer, header, rail, sidebar};
+use crate::{chrome, composer, header, rail, sidebar, timeline};
 
 pub struct Shell {
     model: ShellModel,
+    /// The open session's transcript (static until the live store is wired in).
+    transcript: Option<Transcript>,
     sidebar_open: bool,
     focus: FocusHandle,
 }
 
 impl Shell {
-    pub fn new(model: ShellModel, cx: &mut Context<Self>) -> Self {
+    pub fn new(model: ShellModel, transcript: Option<Transcript>, cx: &mut Context<Self>) -> Self {
         Self {
             model,
+            transcript,
             sidebar_open: true,
             focus: cx.focus_handle(),
         }
@@ -70,8 +74,17 @@ impl Render for Shell {
             .border_t_1()
             .border_color(border)
             .bg(bg)
-            // Timeline (N1.7) goes here.
-            .child(div().flex_1().min_h_0())
+            .child(
+                div()
+                    .id("timeline")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(self.transcript.as_ref().map(|t| {
+                        let rows: Vec<_> = t.visible_messages().collect();
+                        timeline::render(&rows, cx)
+                    })),
+            )
             .child(composer::render(viewport_width, focused, cx));
         let body = div()
             .flex()
