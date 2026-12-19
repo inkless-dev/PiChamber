@@ -103,6 +103,10 @@ earlier than the send minus 60 s.
   TypeScript clears them. The server keeps them (recorded `error` fixture).
 - Overlap search in `merge_delta` is bounded at 256 bytes on char
   boundaries; TypeScript counts 256 UTF-16 units.
+- The stale-snapshot and tail-overlap rules need at least
+  `MIN_HEURISTIC_MATCH` (8) bytes; TypeScript accepts 1. A 1-byte match
+  dropped bytes from real suffixes (`"foo *"` + `"*bold"`) until
+  `message.end` rewrote the part, which paced reveal shows as a jump.
 - The optimistic user row is native-only; TypeScript waits for the echo.
 - Extension panels, custom-surface frames and editor operations only
   advance the cursor and track open dialogs/surfaces (later tickets).

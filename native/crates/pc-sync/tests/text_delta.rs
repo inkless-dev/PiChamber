@@ -69,9 +69,9 @@ fn every_merge_is_an_append() {
 #[test]
 fn overlap_never_cuts_a_multibyte_char() {
     // "é" is two bytes; a byte-wise overlap must not split it.
-    assert_eq!(apply("café", "é au lait"), "café au lait");
-    assert_eq!(apply("日本", "本語"), "日本語");
-    assert_eq!(apply("😀", "😀😀"), "😀😀");
+    assert_eq!(apply("je bois un café", "un café au lait"), "je bois un café au lait");
+    assert_eq!(apply("日本語の文章", "語の文章です"), "日本語の文章です");
+    assert_eq!(apply("😀😀", "😀😀😀"), "😀😀😀");
 }
 
 #[test]
@@ -81,4 +81,14 @@ fn overlap_search_is_bounded() {
     let delta = format!("{}y", "x".repeat(300));
     let merged = apply(&long, &delta);
     assert_eq!(merged, format!("{long}{}", &delta[256..]));
+}
+
+// NOTE(diff) cases: real suffixes that only look like overlaps keep every byte.
+
+#[test]
+fn short_coincidental_matches_are_plain_suffixes() {
+    assert_eq!(apply("foo *", "*bold**"), "foo **bold**");
+    assert_eq!(apply("```", "`ts"), "````ts");
+    assert_eq!(apply("The cat. ", "The"), "The cat. The");
+    assert_eq!(apply("a\n\n", "\n- item"), "a\n\n\n- item");
 }

@@ -14,6 +14,14 @@
 /// ASCII and differ only for overlaps longer than the bound.
 pub const OVERLAP_BOUND: usize = 256;
 
+/// NOTE(diff): the least evidence for the two weak rules: "the current text already starts with
+/// the delta" (a stale snapshot) and "the delta overlaps the tail". TypeScript accepts a 1-byte
+/// match, so a real suffix that happens to repeat the last character (`"foo *"` + `"*bold"`) or
+/// to equal the text's first word (`"The cat. "` + `"The"`) loses bytes mid-stream until
+/// `message.end` rewrites the part; with paced reveal that rewrite is a visible jump. Replayed
+/// windows and stale snapshots are always longer than this.
+pub const MIN_HEURISTIC_MATCH: usize = 8;
+
 /// How a delta merges into the current text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Merge<'a> {
@@ -34,11 +42,11 @@ pub fn merge_delta<'a>(current: &str, delta: &'a str) -> Merge<'a> {
     if let Some(rest) = delta.strip_prefix(current) {
         return Merge::Append(rest);
     }
-    if current.starts_with(delta) {
+    if delta.len() >= MIN_HEURISTIC_MATCH && current.starts_with(delta) {
         return Merge::Unchanged;
     }
     let max = OVERLAP_BOUND.min(current.len()).min(delta.len());
-    for length in (1..=max).rev() {
+    for length in (MIN_HEURISTIC_MATCH..=max).rev() {
         if delta.is_char_boundary(length) && current.ends_with(&delta[..length]) {
             return Merge::Append(&delta[length..]);
         }
