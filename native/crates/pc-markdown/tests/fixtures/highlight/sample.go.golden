@@ -1,0 +1,47 @@
+0: 0..28=Comment/i
+1: 0..7=Keyword 7..8=Foreground 8..12=Variable
+2:
+3: 0..6=Keyword 6..8=Foreground
+4: 0..1=Foreground 1..10=String
+5: 0..1=Foreground 1..6=String
+6: 0..1=Foreground 1..10=String
+7: 0..1=Foreground
+8:
+9: 0..4=Keyword 4..5=Foreground 5..11=Type 11..12=Foreground 12..18=Keyword 18..20=Foreground
+10: 0..1=Foreground 1..5=Variable 5..7=Foreground 7..13=Type 13..14=Foreground 14..27=String
+11: 0..1=Foreground 1..5=Variable 5..7=Foreground 7..10=Type
+12: 0..1=Foreground 1..6=Variable 6..7=Foreground 7..11=Keyword 11..12=Foreground 12..18=Keyword 18..20=Foreground
+13: 0..1=Foreground
+14:
+15: 0..4=Keyword 4..5=Foreground 5..12=Type 12..13=Foreground 13..22=Keyword 22..24=Foreground
+16: 0..1=Foreground 1..6=Function 6..7=Foreground 7..10=Variable 10..11=Foreground 11..18=Variable 18..19=Foreground 19..26=Keyword 26..27=Operator 27..28=Foreground 28..31=Variable 31..32=Foreground 32..33=Operator 33..40=Keyword 40..43=Foreground 43..51=Keyword 51..52=Operator 52..53=Foreground 53..58=Type 58..59=Foreground
+17: 0..1=Foreground
+18:
+19: 0..5=Keyword 5..7=Foreground
+20: 0..1=Foreground 1..8=Variable 8..9=Foreground 9..10=Operator 10..11=Foreground 11..12=Number 12..13=Foreground 13..15=Operator 15..16=Foreground 16..18=Number
+21: 0..1=Foreground 1..6=Variable 6..9=Foreground 9..10=Operator 10..11=Foreground 11..12=Number 12..13=Operator 13..15=Number
+22: 0..1=Foreground
+23:
+24: 0..4=Keyword 4..6=Foreground 6..7=Variable 7..8=Foreground 8..9=Operator 9..15=Keyword 15..17=Foreground 17..22=Function 22..23=Foreground 23..26=Variable 26..27=Foreground 27..34=Variable 34..35=Foreground 35..42=Keyword 42..43=Operator 43..44=Foreground 44..48=Variable 48..49=Foreground 49..52=Operator 52..58=Keyword 58..60=Foreground 60..65=Type 65..67=Foreground
+25: 0..1=Foreground 1..4=Keyword 4..5=Foreground 5..7=Variable 7..8=Foreground 8..12=Variable 12..13=Foreground 13..22=Keyword
+26: 0..1=Foreground 1..4=Keyword 4..5=Foreground 5..6=Variable 6..7=Operator 7..8=Foreground 8..9=Variable 9..10=Foreground 10..12=Operator 12..13=Foreground 13..18=Keyword 18..19=Foreground 19..23=Variable 23..25=Foreground
+27: 0..2=Foreground 2..4=Keyword 4..5=Foreground 5..8=Variable 8..9=Foreground 9..11=Operator 11..12=Foreground 12..13=Function 13..14=Foreground 14..15=Variable 15..16=Foreground 16..17=Operator 17..18=Foreground 18..21=Variable 21..22=Foreground 22..24=Operator 24..25=Foreground 25..28=Number 28..30=Foreground
+28: 0..3=Foreground 3..9=Keyword 9..10=Foreground 10..13=Variable 13..14=Foreground 14..20=Function 20..21=Foreground 21..29=String 29..31=Number 31..33=String 33..35=Number 35..36=String 36..37=Operator 37..38=Foreground 38..39=Variable 39..40=Operator 40..41=Foreground 41..44=Variable 44..45=Foreground
+29: 0..3=Foreground
+30: 0..2=Foreground
+31: 0..1=Foreground 1..3=Keyword 3..4=Foreground 4..8=Keyword 8..12=Foreground
+32: 0..2=Foreground 2..7=Keyword 7..8=Foreground 8..10=Variable 10..11=Foreground 11..15=Function 15..17=Foreground
+33: 0..2=Foreground 2..8=Keyword 8..10=Foreground
+34: 0..2=Foreground 2..6=Keyword 6..7=Foreground 7..9=Operator 9..12=Variable 12..13=Foreground 13..17=Function 17..19=Foreground 19..20=Operator
+35: 0..3=Foreground 3..9=Keyword
+36: 0..2=Foreground 2..6=Keyword 6..7=Foreground 7..8=Variable 8..9=Foreground 9..14=Variable 14..15=Foreground 15..17=Operator 17..18=Foreground 18..24=Keyword 24..28=Foreground 28..29=Operator
+37: 0..3=Foreground
+38: 0..4=Foreground
+39: 0..1=Foreground 1..2=Variable 2..3=Foreground 3..5=Operator 5..6=Foreground 6..9=Number
+40: 0..1=Foreground 1..4=Variable 4..5=Foreground 5..7=Operator 7..8=Foreground 8..14=String
+41: 0..5=String
+42: 0..1=Foreground 1..2=Variable 2..3=Foreground 3..4=Operator 4..5=Foreground 5..12=Variable 12..13=Foreground 13..19=Function 19..20=Foreground 20..26=Type 26..27=Foreground 27..28=Variable 28..29=Foreground 29..30=Operator 30..31=Foreground 31..32=Number 32..34=Foreground 34..35=Operator 35..36=Foreground 36..39=Variable
+43: 0..1=Foreground 1..7=Keyword 7..8=Foreground 8..11=Number
+44: 0..1=Foreground
+45:
+46: 0..4=Keyword 4..5=Foreground 5..9=Function 9..14=Foreground 14..17=Variable 17..18=Foreground 18..25=Function 25..26=Foreground 26..33=Variable 33..34=Operator 34..35=Foreground 35..40=Variable 40..41=Operator 41..42=Foreground 42..45=Number 45..46=Operator 46..47=Foreground 47..51=Number 51..54=Foreground

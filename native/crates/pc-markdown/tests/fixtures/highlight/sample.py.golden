@@ -1,0 +1,40 @@
+0: 0..22=Comment/i
+1: 0..23=Comment/i
+2: 0..4=Keyword 4..16=Foreground 16..22=Keyword 22..34=Foreground
+3:
+4: 0..6=Keyword 6..9=Foreground 9..10=Operator 10..14=Foreground
+5: 0..4=Keyword 4..17=Foreground 17..23=Keyword 23..33=Foreground 33..34=Operator 34..40=Foreground
+6: 0..4=Keyword 4..12=Foreground 12..18=Keyword 18..27=Foreground
+7:
+8: 0..2=Variable 2..3=Foreground 3..4=Operator 4..5=Foreground 5..6=Number 6..7=Operator 7..12=Number
+9: 0..5=Variable 5..6=Foreground 6..7=Operator 7..8=Foreground 8..14=Number 14..15=Foreground 15..16=Operator 16..17=Foreground 17..21=Number
+10:
+11:
+12: 0..1=Foreground 1..10=Variable 10..11=Foreground 11..17=Variable 17..18=Operator 18..22=Number 22..23=Foreground
+13: 0..5=Keyword 5..6=Foreground 6..10=Type 10..11=Foreground
+14: 0..8=Foreground 8..9=Operator 9..10=Foreground 10..13=Type
+15: 0..8=Foreground 8..9=Operator 9..10=Foreground 10..13=Type 13..14=Foreground 14..15=Operator 15..16=Foreground 16..18=Number
+16: 0..8=Foreground 8..9=Operator 9..10=Foreground 10..14=Type 14..15=Foreground 15..18=Type 18..20=Foreground 20..21=Operator 21..22=Foreground 22..28=Function 28..43=Variable 43..44=Operator 44..48=Type 48..49=Function
+17:
+18: 0..4=Foreground 4..7=Keyword 7..8=Foreground 8..12=Function 12..13=Foreground 13..17=Variable 17..18=Operator 18..19=Foreground 19..23=Variable 23..24=Operator 24..34=Foreground 34..37=Type 37..39=Foreground 39..40=Operator 40..41=Foreground 41..45=Number 45..47=Foreground 47..49=Operator 49..50=Foreground 50..53=Type 53..54=Foreground
+19: 0..8=Foreground 8..30=Comment/i
+20: 0..13=Foreground 13..14=Operator 14..20=Foreground 20..22=Operator 22..23=Foreground 23..34=Function
+21: 0..8=Foreground 8..14=Keyword 14..15=Foreground 15..16=Keyword 16..17=String 17..23=Foreground 23..24=String 24..25=Foreground 25..29=Variable 29..35=Foreground 35..36=String 36..37=Foreground 37..41=Variable 41..46=Foreground 46..50=Number 50..51=Foreground 51..56=String
+22:
+23:
+24: 0..5=Keyword 5..6=Foreground 6..9=Keyword 9..10=Foreground 10..14=Function 14..15=Foreground 15..16=Operator 16..20=Variable 20..21=Operator 21..22=Foreground 22..24=Operator 24..30=Variable 30..32=Foreground 32..34=Operator 34..35=Foreground 35..38=Type 38..39=Foreground
+25: 0..4=Foreground 4..13=Comment/i
+26: 0..10=Foreground 10..11=Operator 11..13=Foreground 13..20=Function 20..21=Foreground 21..24=Keyword 24..27=Foreground 27..29=Keyword 29..31=Foreground 31..34=String 34..35=Operator 35..36=Foreground 36..39=String 39..40=Operator 40..41=Foreground 41..42=Keyword 42..44=String 44..46=Number 46..47=String 47..49=Foreground 49..51=Keyword 51..54=Foreground
+27: 0..4=Foreground 4..14=Keyword 14..15=Foreground 15..27=Function 27..28=Foreground 28..30=Keyword 30..33=Foreground
+28: 0..8=Foreground 8..13=Keyword 13..14=Foreground 14..22=Function 22..23=Keyword 23..29=String 29..31=Number 31..32=String 32..33=Function
+29: 0..4=Foreground 4..7=Keyword 7..8=Foreground
+30: 0..10=Foreground 10..11=Operator 11..12=Foreground 12..18=Keyword 18..19=Foreground 19..20=Variable 20..24=Foreground 24..26=Operator 26..27=Foreground 27..28=Number
+31: 0..8=Foreground 8..16=Function 16..17=Number 17..18=Function 18..19=Operator 19..20=Function 20..23=Variable 23..24=Operator 24..26=String 26..27=Operator 27..28=Function 28..32=Variable 32..33=Operator 33..44=Function
+32: 0..4=Foreground 4..10=Keyword 10..12=Foreground 12..22=Type 22..23=Operator 23..24=Foreground 24..32=Type 32..34=Foreground 34..36=Keyword 36..39=Foreground
+33: 0..8=Foreground 8..13=Keyword 13..14=Foreground 14..26=Type 26..27=Function 27..32=String 32..33=Function 33..34=Foreground 34..38=Keyword 38..40=Foreground
+34: 0..4=Foreground 4..11=Keyword 11..12=Foreground
+35: 0..8=Foreground 8..12=Keyword
+36: 0..4=Foreground 4..10=Keyword 10..11=Foreground 11..12=Number 12..13=Foreground 13..15=Keyword 15..22=Foreground 22..26=Keyword 26..27=Foreground 27..28=Number
+37:
+38: 0..2=Keyword 2..12=Foreground 12..14=Operator 14..15=Foreground 15..25=String 25..26=Foreground
+39: 0..4=Foreground 4..20=Function

@@ -8,7 +8,13 @@ publish.workspace = true
 
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false }
-syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-fancy"] }
+# Oniguruma (bundled C, built with `cc`; no bindgen, cmake or system library) is about 3-6x
+# faster than fancy-regex on these grammars. two-face keeps its fancy-regex syntax dump on
+# purpose: syntect prefers `regex-onig` when both engines are enabled, and the fancy dump is the
+# grammar set the highlighter's rules were tuned on (the onig dump adds six grammars, among them
+# "JavaScript (Babel)", which takes over `.js` and embedded `source.js` with scopes that classify
+# unlike Shiki). See README.md.
+syntect = { version = "5.3", default-features = false, features = ["parsing", "default-syntaxes", "regex-onig"] }
 two-face = { version = "0.4.5", default-features = false, features = ["syntect-fancy"] }
 
 [dev-dependencies]

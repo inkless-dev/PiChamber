@@ -1,0 +1,19 @@
+0: 0..18=Comment/i
+1: 0..7=Keyword 7..8=Foreground 8..12=Function 12..22=String 22..23=Function 23..24=Operator
+2: 0..7=Foreground
+3: 0..2=Foreground 2..21=Type 21..22=Operator 22..23=Foreground 23..30=Number 30..31=Operator
+4: 0..2=Foreground 2..7=Type 7..8=Operator 8..9=Foreground 9..14=Function 14..15=Number 15..17=Keyword 17..18=Function 18..19=Operator 19..20=Function 20..21=Number 21..22=Function 22..23=Operator
+5: 0..1=Foreground
+6:
+7: 0..6=Keyword 6..16=Foreground 16..21=Property 21..36=Foreground 36..39=Operator 39..41=Foreground 41..50=Property 50..51=Operator 51..52=Foreground 52..55=Number 55..57=Keyword 57..60=Foreground
+8: 0..2=Foreground 2..7=Property 7..8=Foreground 8..9=Operator 9..10=Foreground 10..18=Property 18..31=Foreground 31..32=Operator
+9: 0..2=Foreground 2..7=Property 7..8=Foreground 8..9=Keyword 9..10=Foreground 10..14=Property 14..16=Operator 16..23=String 23..24=Foreground 24..29=Function 29..35=Property 35..36=Function 36..38=Foreground
+10: 0..4=Foreground 4..9=Property 9..10=Operator 10..11=Foreground 11..16=Function 16..19=Number 19..20=Operator 20..21=Function 21..24=Number 24..25=Operator 25..26=Function 26..29=Number 29..30=Operator 30..31=Function 31..32=Number 32..33=Operator 33..34=Number 34..35=Function 35..36=Foreground 36..46=Keyword 46..47=Operator
+11: 0..4=Foreground 4..8=Property 8..9=Operator 9..17=Property 17..20=Number 20..21=Property 21..23=Number 23..25=Keyword 25..26=Property 26..27=Number 27..28=Operator 28..29=Number 29..30=Property 30..37=String 37..38=Operator 38..49=Property 49..50=Operator
+12: 0..4=Foreground 4..14=Property 14..15=Operator 15..24=Foreground 24..27=Number 27..29=Keyword 29..41=Foreground 41..42=Operator
+13: 0..4=Foreground 4..10=Property 10..11=Operator 11..12=Foreground 12..13=Number 13..19=Foreground 19..21=Number 21..23=Keyword 23..24=Operator
+14: 0..3=Foreground
+15: 0..1=Foreground
+16:
+17: 0..10=Keyword 10..18=Foreground 18..22=Keyword 22..25=Foreground 25..32=Property 32..33=Operator 33..34=Foreground 34..35=Number 35..36=Operator 36..39=Foreground 39..41=Keyword 41..44=Foreground 44..51=Property 51..52=Operator 52..53=Foreground 53..54=Number 54..55=Operator 55..59=Foreground
+18: 0..5=Property 5..8=Foreground 8..15=Property 15..16=Operator 16..21=Foreground 21..22=Operator 22..23=Foreground 23..44=Property 44..45=Operator 45..46=Foreground 46..62=Function 62..63=Operator 63..71=Function 71..73=Number 73..76=Keyword 76..77=Operator 77..78=Function 78..79=Number 79..81=Keyword 81..83=Function 83..84=Operator 84..86=Foreground

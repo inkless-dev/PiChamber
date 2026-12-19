@@ -1,0 +1,14 @@
+0: 0..1=Foreground
+1: 0..2=Foreground 2..8=String 8..9=Operator 9..10=Foreground 10..25=String 25..26=Operator
+2: 0..2=Foreground 2..11=String 11..12=Operator 12..13=Foreground 13..20=String 20..21=Operator
+3: 0..2=Foreground 2..11=String 11..12=Operator 12..13=Foreground 13..17=Number 17..18=Operator
+4: 0..2=Foreground 2..9=String 9..10=Operator 10..11=Foreground 11..14=Number 14..15=Operator 15..19=Number 19..20=Operator
+5: 0..2=Foreground 2..11=String 11..12=Operator 12..13=Foreground 13..17=Number 17..18=Operator
+6: 0..2=Foreground 2..11=String 11..12=Operator 12..14=Foreground
+7: 0..4=Foreground 4..11=String 11..12=Operator 12..13=Foreground 13..35=String 35..36=Operator
+8: 0..4=Foreground 4..10=String 10..11=Operator 11..12=Foreground 12..39=String
+9: 0..3=Foreground 3..4=Operator
+10: 0..2=Foreground 2..8=String 8..9=Operator 9..11=Foreground 11..12=Number 12..13=Operator 13..14=Foreground 14..15=Number 15..16=Operator 16..17=Foreground 17..18=Number 18..19=Operator 19..21=Foreground 21..29=String 29..30=Operator 30..32=Foreground 32..37=Number 37..38=Operator 38..39=Foreground 39..41=String 41..43=Number 43..44=String 44..50=Number 50..51=String 51..54=Foreground 54..55=Operator
+11: 0..2=Foreground 2..9=String 9..10=Operator 10..13=Foreground 13..14=Operator
+12: 0..2=Foreground 2..7=String 7..8=Operator 8..11=Foreground
+13: 0..1=Foreground

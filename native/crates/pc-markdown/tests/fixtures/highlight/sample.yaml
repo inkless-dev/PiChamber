@@ -1,0 +1,16 @@
+# CI config
+name: native-ci
+on:
+  push:
+    tags: ["native-v*"]
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    env: { RUST_LOG: debug, COUNT: 3, ENABLED: true }
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cargo test --workspace
+          echo done
+      - name: &anchor 'quoted'
+        with: *anchor

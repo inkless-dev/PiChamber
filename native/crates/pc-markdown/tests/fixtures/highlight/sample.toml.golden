@@ -1,0 +1,10 @@
+0: 0..9=Foreground
+1: 0..4=Keyword 4..7=Foreground 7..20=String
+2: 0..7=Keyword 7..8=Operator 8..17=Keyword 17..20=Foreground 20..24=Number
+3: 0..7=Keyword 7..10=Foreground 10..16=String
+4:
+5: 0..14=Foreground
+6: 0..7=Keyword 7..12=Foreground 12..19=Keyword 19..22=Foreground 22..27=String 27..28=Operator 28..29=Foreground 29..45=Keyword 45..48=Foreground 48..53=Number 53..54=Operator 54..55=Foreground 55..63=Keyword 63..67=Foreground 67..76=String 76..79=Foreground
+7: 0..9=Comment/i
+8: 0..7=Keyword 7..11=Foreground 11..12=Number 12..13=Operator 13..14=Foreground 14..17=Number 17..18=Operator 18..19=Foreground 19..23=Number 23..24=Operator 24..25=Foreground 25..26=Operator 26..27=Number 27..28=Foreground
+9: 0..4=Keyword 4..7=Foreground 7..27=Number

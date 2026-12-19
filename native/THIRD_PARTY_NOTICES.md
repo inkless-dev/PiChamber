@@ -34,3 +34,6 @@ SOFTWARE.
 ## Dependencies
 
 `gpui`, `gpui_platform` (Zed Industries) and `gpui-component`/`gpui-kit` (Longbridge) are Apache-2.0 dependencies. Zed application code (GPL-3.0) is used as a behaviour reference only; no code is copied (docs/plans/native/PLAN.md §10a).
+
+`pc-markdown` statically links Oniguruma (BSD-2-Clause, K. Kosako) through the `onig` and `onig_sys` crates (MIT), built from the bundled C source.
+`pc-terminal` uses `alacritty_terminal` and `vte` (Apache-2.0).

@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>PiChamber &mdash; test</title>
+  <!-- comment -->
+  <style>
+    body { margin: 0; color: #333; }
+    .x::before { content: "<tag>"; }
+  </style>
+  <script type="module">
+    import { start } from "./app.js";
+    const n = 42; // number
+    start(document.getElementById("root"), { debug: n > 1 });
+  </script>
+</head>
+<body class="dark" data-x='single' hidden>
+  <div id="root"><p>Hello <b>world</b> &amp; <a href="https://example.com?a=1&b=2">link</a></p></div>
+  <input type="checkbox" checked disabled>
+</body>
+</html>

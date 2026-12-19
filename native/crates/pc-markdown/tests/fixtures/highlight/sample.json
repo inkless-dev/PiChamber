@@ -1,0 +1,14 @@
+{
+  "name": "@pichamber/ui",
+  "version": "1.2.3",
+  "private": true,
+  "count": -12.5e+3,
+  "nothing": null,
+  "scripts": {
+    "build": "tsc -b && vite build",
+    "test": "vitest run --reporter=dot"
+  },
+  "list": [1, 2, 3, {"nested": [false, "x\"y\u00e9"]}],
+  "empty": {},
+  "arr": []
+}

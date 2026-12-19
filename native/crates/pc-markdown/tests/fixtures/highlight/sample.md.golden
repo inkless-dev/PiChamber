@@ -1,0 +1,30 @@
+0: 0..13=Keyword/b 13..21=Foreground/b
+1:
+2: 0..5=Foreground 5..13=Foreground/i 13..18=Foreground 18..26=Foreground/b 26..80=Foreground 80..88=String 88..90=Foreground
+3:
+4: 0..7=Keyword/b
+5:
+6: 0..10=Foreground
+7: 0..10=Foreground
+8: 0..12=Foreground 12..23=Foreground/b
+9: 0..13=Foreground 13..23=Foreground/i
+10:
+11: 0..3=Foreground 3..5=Number
+12: 0..30=Foreground
+13: 0..3=Foreground
+14:
+15: 0..3=Foreground 3..7=Number
+16: 0..2=Keyword 2..3=Foreground 3..7=Function 7..21=Foreground 21..25=String 25..26=Foreground 26..27=Operator 27..29=Foreground
+17: 0..3=Foreground
+18:
+19: 0..1=Operator 1..4=Foreground 4..5=Operator 5..8=Foreground 8..9=Operator
+20: 0..1=Operator 1..4=Foreground 4..5=Operator 5..8=Foreground 8..9=Operator
+21: 0..1=Operator 1..4=Foreground 4..5=Operator 5..8=Foreground 8..9=Operator
+22:
+23: 0..3=Foreground
+24:
+25: 0..4=Keyword 4..5=Foreground 5..10=Property 10..11=Operator 11..19=String 19..20=Keyword 20..24=Foreground 24..30=Keyword
+26:
+27: 0..40=Foreground
+28:
+29: 0..4=Foreground 4..5=Operator 5..15=Foreground

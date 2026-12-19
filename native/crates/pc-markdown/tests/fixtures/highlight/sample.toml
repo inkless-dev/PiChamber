@@ -1,0 +1,10 @@
+[package]
+name = "pc-markdown"
+version.workspace = true
+edition = "2024"
+
+[dependencies]
+syntect = { version = "5.3", default-features = false, features = ["parsing"] }
+# comment
+numbers = [1, 2.5, 0x1f, -3]
+date = 2024-01-01T00:00:00Z
