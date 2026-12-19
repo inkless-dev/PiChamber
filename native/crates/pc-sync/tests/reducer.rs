@@ -607,9 +607,7 @@ fn delta_for_a_synthetic_id_lands_on_the_open_assistant() {
 #[test]
 fn extension_controls_keep_the_server_order() {
     let mut s = store();
-    let toggle = |id: &str, value: bool| {
-        json!({"control": {"id": id, "kind": "toggle", "label": id, "command": "c", "value": value}})
-    };
+    let toggle = |id: &str, value: bool| json!({"control": {"id": id, "kind": "toggle", "label": id, "command": "c", "value": value}});
     apply(
         &mut s,
         &[
@@ -618,7 +616,11 @@ fn extension_controls_keep_the_server_order() {
             // An update keeps its place; a removal drops it.
             ev("extension.control", 3, toggle("zeta", true)),
             ev("extension.control", 4, toggle("mid", false)),
-            ev("extension.control", 5, json!({"id": "alpha", "removed": true})),
+            ev(
+                "extension.control",
+                5,
+                json!({"id": "alpha", "removed": true}),
+            ),
         ],
     );
     let ids: Vec<_> = t(&s)
