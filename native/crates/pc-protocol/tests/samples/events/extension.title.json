@@ -1,0 +1,12 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.title",
+  "sequence": 130,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "title": "Deploying"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

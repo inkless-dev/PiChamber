@@ -1,0 +1,8 @@
+{
+  "password": "not-a-real-password",
+  "trustDevice": true,
+  "issueClientToken": true,
+  "clientLabel": "PiChamber Native",
+  "clientKind": "desktop",
+  "deviceName": "workstation"
+}

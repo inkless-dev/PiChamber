@@ -1,0 +1,15 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.notify",
+  "sequence": 127,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "message": "Check 2 passed",
+    "level": "info",
+    "id": "note_1",
+    "createdAt": 1766100000000
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

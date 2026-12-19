@@ -1,0 +1,227 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.snapshot",
+  "sequence": 101,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "snapshot": {
+      "sessionId": "ses_01HZX",
+      "directory": "/home/dev/project",
+      "isStreaming": true,
+      "lifecycle": "busy",
+      "queue": {
+        "steering": 0,
+        "followUp": 1
+      },
+      "model": {
+        "providerId": "anthropic",
+        "modelId": "claude-sonnet-5-5"
+      },
+      "thinking": "high",
+      "extensionModelSequence": 42,
+      "lastText": "Working on it",
+      "lastThinking": "Let me look",
+      "runStartedAt": 1766100000000,
+      "serverNow": 1766100005000,
+      "lastSequence": 120,
+      "resync": true,
+      "compaction": {
+        "phase": "completed",
+        "reason": "threshold",
+        "startedAt": 1766099000000,
+        "completedAt": 1766099002000,
+        "tokensBefore": 180000,
+        "estimatedTokensAfter": 40000
+      },
+      "extensionStatuses": [
+        {
+          "key": "git",
+          "text": "main +2"
+        }
+      ],
+      "extensionControls": [
+        {
+          "id": "plan",
+          "kind": "toggle",
+          "label": "Plan",
+          "description": "Plan before editing",
+          "icon": "list",
+          "value": true,
+          "command": "/plan toggle"
+        },
+        {
+          "id": "mode",
+          "kind": "cycle",
+          "label": "Mode",
+          "options": [
+            {
+              "value": "fast",
+              "label": "Fast",
+              "command": "/mode fast"
+            },
+            {
+              "value": "careful",
+              "label": "Careful",
+              "command": "/mode careful"
+            }
+          ],
+          "value": "fast"
+        },
+        {
+          "id": "tools",
+          "kind": "menu",
+          "label": "Tools",
+          "items": [
+            {
+              "id": "lint",
+              "label": "Lint",
+              "command": "/lint",
+              "description": "Run the linter"
+            },
+            {
+              "separator": true
+            },
+            {
+              "id": "fmt",
+              "label": "Format",
+              "command": "/fmt",
+              "disabled": true
+            }
+          ]
+        },
+        {
+          "id": "review",
+          "kind": "action",
+          "label": "Review",
+          "command": "/review"
+        }
+      ],
+      "extensionPanels": [
+        {
+          "id": "crew",
+          "title": "Crew",
+          "icon": "users",
+          "badge": "2",
+          "count": 2,
+          "attention": "warning",
+          "body": {
+            "blocks": [
+              {
+                "type": "markdown",
+                "text": "**scout** done"
+              }
+            ]
+          }
+        }
+      ],
+      "extensionWidgets": [
+        {
+          "key": "todo",
+          "lines": [
+            "- [ ] tests"
+          ],
+          "placement": "aboveEditor"
+        }
+      ],
+      "extensionDialogs": [
+        {
+          "requestId": "req_1",
+          "method": "form",
+          "title": "Deploy settings",
+          "message": "Fill in the target",
+          "fields": [
+            {
+              "id": "env",
+              "label": "Environment",
+              "type": "select",
+              "required": true,
+              "options": [
+                "staging",
+                "prod"
+              ],
+              "initial": "staging"
+            },
+            {
+              "id": "replicas",
+              "label": "Replicas",
+              "type": "number",
+              "min": 1,
+              "max": 10
+            }
+          ],
+          "timeoutMs": 60000
+        }
+      ],
+      "extensionTitle": "Deploying",
+      "extensionWorking": {
+        "message": "Thinking hard",
+        "visible": true
+      },
+      "extensionDraftTracked": true,
+      "extensionSurfaces": [
+        {
+          "surfaceId": "srf_1",
+          "title": "git push",
+          "mode": "overlay",
+          "capturing": true,
+          "hidden": false,
+          "revealed": true,
+          "focused": true,
+          "z": 1,
+          "blocked": {
+            "kind": "permission",
+            "message": "Allow push?"
+          },
+          "frame": {
+            "surfaceId": "srf_1",
+            "version": 3,
+            "length": 2,
+            "cursor": {
+              "row": 1,
+              "col": 4
+            },
+            "layout": {
+              "row": 2,
+              "col": 10,
+              "width": 60,
+              "height": 2
+            },
+            "visible": true,
+            "columns": 60,
+            "screenColumns": 120,
+            "rows": 40,
+            "lines": [
+              "\u001b[1mAllow push?\u001b[0m",
+              "[y/N] 漢字"
+            ],
+            "cells": {
+              "1": {
+                "6": 2,
+                "7": 2
+              }
+            }
+          }
+        }
+      ],
+      "inputState": {
+        "pending": {
+          "count": 1,
+          "kind": "approval",
+          "since": 1766100001000
+        }
+      },
+      "bashExecutions": [
+        {
+          "id": "bash_1",
+          "command": "git status",
+          "phase": "running",
+          "startedAt": 1766100000000,
+          "output": "On branch main\n"
+        }
+      ]
+    }
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

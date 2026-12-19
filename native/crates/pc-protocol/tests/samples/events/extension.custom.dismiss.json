@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.custom.dismiss",
+  "sequence": 141,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "surfaceId": "srf_1",
+    "reason": "done"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

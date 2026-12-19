@@ -1,0 +1,25 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.bash.recorded",
+  "sequence": 109,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "id": "bash_1",
+    "message": {
+      "id": "entry_9",
+      "createdAt": 1766100004000,
+      "customType": "pichamber.bash",
+      "details": {
+        "command": "git status",
+        "output": "clean",
+        "exitCode": 0,
+        "cancelled": false,
+        "truncated": false,
+        "excludeFromContext": true
+      }
+    }
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

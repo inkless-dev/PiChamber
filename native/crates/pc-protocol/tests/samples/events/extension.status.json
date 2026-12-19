@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.status",
+  "sequence": 131,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "key": "git",
+    "text": "main +2"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

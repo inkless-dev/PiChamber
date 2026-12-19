@@ -1,0 +1,35 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "assistant.message.end",
+  "sequence": 112,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "messageId": "msg_a1",
+    "text": "Done.",
+    "thinking": "Checked.",
+    "thinkingLevel": "high",
+    "durationMs": 5321,
+    "continuing": true,
+    "error": {
+      "code": "ASSISTANT_ERROR",
+      "message": "rate limited"
+    },
+    "usage": {
+      "input": 1200,
+      "output": 340,
+      "cacheRead": 800,
+      "cacheWrite": 0,
+      "totalTokens": 2340,
+      "cost": {
+        "input": 0.0036,
+        "output": 0.0051,
+        "cacheRead": 0.00024,
+        "cacheWrite": 0,
+        "total": 0.00894
+      }
+    }
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

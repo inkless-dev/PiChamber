@@ -1,0 +1,32 @@
+{
+  "sessions": [
+    {
+      "sessionId": "ses_01HZX",
+      "directory": "/home/dev/project",
+      "pending": {
+        "count": 1,
+        "kind": "input",
+        "since": 1766100001000
+      }
+    },
+    {
+      "sessionId": "ses_3",
+      "directory": "/home/dev/night",
+      "pending": {
+        "count": 3,
+        "kind": "approval",
+        "since": 1766100002000
+      },
+      "stream": "prj_3b"
+    }
+  ],
+  "sequence": 130,
+  "streamEpoch": "ep_main",
+  "streams": {
+    "prj_3b": {
+      "sequence": 12,
+      "streamEpoch": "ep_prj"
+    }
+  },
+  "incomplete": true
+}

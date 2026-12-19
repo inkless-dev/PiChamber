@@ -1,0 +1,7 @@
+{
+  "protocolVersion": 1,
+  "state": "unavailable",
+  "error": {
+    "code": "DAEMON_STARTING"
+  }
+}

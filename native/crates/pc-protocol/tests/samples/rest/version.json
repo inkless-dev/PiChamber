@@ -1,0 +1,13 @@
+{
+  "status": "ok",
+  "pichamberVersion": "1.9.0",
+  "runtime": "web",
+  "deploymentKind": "docker",
+  "serverPlatform": "linux",
+  "startedAt": "2026-12-19T09:00:00.000Z",
+  "compatibility": {
+    "apiVersion": 1,
+    "minClientApiVersion": 1,
+    "capabilities": []
+  }
+}

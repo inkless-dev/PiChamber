@@ -1,0 +1,12 @@
+{
+  "projects": [
+    {
+      "directory": "/home/dev/project",
+      "selected": true
+    },
+    {
+      "directory": "/home/dev/other",
+      "selected": false
+    }
+  ]
+}

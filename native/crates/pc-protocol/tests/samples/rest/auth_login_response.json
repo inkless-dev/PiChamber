@@ -1,0 +1,8 @@
+{
+  "authenticated": true,
+  "clientToken": "pct_example",
+  "client": {
+    "id": "cl_1",
+    "label": "PiChamber Native"
+  }
+}

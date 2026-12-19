@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "SANDBOX_UNAVAILABLE",
+    "reason": "NO_LANDLOCK"
+  }
+}

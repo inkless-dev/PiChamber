@@ -1,0 +1,11 @@
+{
+  "cwd": "/home/dev/project",
+  "title": "New",
+  "model": {
+    "providerId": "anthropic",
+    "modelId": "claude-sonnet-5-5"
+  },
+  "thinking": "low",
+  "draft": true,
+  "draftSessionId": "ses_draft"
+}

@@ -1,0 +1,22 @@
+{
+  "status": "ok",
+  "timestamp": "2026-12-19T10:00:00.000Z",
+  "pichamberVersion": "1.9.0",
+  "runtime": "web",
+  "deploymentKind": "host",
+  "serverPlatform": "linux",
+  "serverDistribution": "debian",
+  "compatibility": {
+    "apiVersion": 1,
+    "minClientApiVersion": 1,
+    "capabilities": [
+      "api.health.v1",
+      "realtime.sse.v1"
+    ]
+  },
+  "serverId": "srv_1",
+  "pi": {
+    "state": "ready"
+  },
+  "apiOnly": false
+}

@@ -1,0 +1,15 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "assistant.message.delta",
+  "sequence": 111,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "messageId": "msg_a1",
+    "contentIndex": 0,
+    "delta": "Here is the \"fix\":\n```rust\nfn main() {}\n```",
+    "partId": "part_text_1"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

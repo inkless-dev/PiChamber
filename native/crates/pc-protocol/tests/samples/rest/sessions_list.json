@@ -1,0 +1,67 @@
+{
+  "sessions": [
+    {
+      "session": {
+        "id": "ses_01HZX",
+        "directory": "/home/dev/project",
+        "title": "Fix the flaky test",
+        "parentId": null,
+        "createdAt": 1766000000000,
+        "updatedAt": 1766100000000,
+        "messageCount": 4,
+        "model": {
+          "providerId": "anthropic",
+          "modelId": "claude-sonnet-5-5"
+        },
+        "thinking": "high",
+        "extensionModelSequence": 42,
+        "archived": true,
+        "timeArchived": 1766100009000,
+        "sandboxed": true,
+        "pendingSwitch": {
+          "to": "off"
+        }
+      },
+      "preview": "Done.",
+      "updatedAt": 1766100000000,
+      "live": {
+        "lifecycle": "retry",
+        "sequence": 118,
+        "retry": {
+          "attempt": 1,
+          "next": 1766100010000,
+          "message": "overloaded"
+        },
+        "runStartedAt": 1766100000000,
+        "serverNow": 1766100005000
+      },
+      "inputState": {
+        "pending": null,
+        "sequence": 118
+      },
+      "stream": "main",
+      "streamEpoch": "ep_main"
+    },
+    {
+      "session": {
+        "id": "ses_2",
+        "directory": "/home/dev/project",
+        "engine": "codex",
+        "createdAt": 1765000000000,
+        "updatedAt": 1765000000001
+      },
+      "updatedAt": 1765000000001,
+      "live": {
+        "lifecycle": "busy",
+        "sequence": 119,
+        "command": "/deploy"
+      }
+    }
+  ],
+  "nextCursor": null,
+  "incompleteEngines": [
+    "codex"
+  ],
+  "streamEpoch": "ep_7f3a9c",
+  "stream": "prj_3b"
+}

@@ -1,0 +1,39 @@
+{
+  "providers": [
+    {
+      "id": "anthropic",
+      "label": "Anthropic",
+      "authenticated": true,
+      "models": [
+        {
+          "id": "claude-sonnet-5-5",
+          "providerId": "anthropic",
+          "label": "Claude Sonnet 5.5",
+          "contextWindow": 1000000,
+          "supportsThinking": true,
+          "thinkingLevels": [
+            "off",
+            "low",
+            "medium",
+            "high",
+            "max"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "local",
+      "label": "Local",
+      "authenticated": false,
+      "error": {
+        "code": "PROVIDER_AUTH_REQUIRED",
+        "message": "Sign in"
+      },
+      "models": []
+    }
+  ],
+  "default": {
+    "providerId": "anthropic",
+    "modelId": "claude-sonnet-5-5"
+  }
+}

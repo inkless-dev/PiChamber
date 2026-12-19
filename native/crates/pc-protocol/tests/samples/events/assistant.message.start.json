@@ -1,0 +1,31 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "assistant.message.start",
+  "sequence": 110,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "messageId": "msg_u1",
+    "role": "user",
+    "startedAt": 1766100000000,
+    "parentId": "msg_a0",
+    "text": "Fix it",
+    "files": [
+      {
+        "type": "file",
+        "id": "file_1",
+        "index": 1,
+        "mime": "image/png",
+        "filename": "shot.png",
+        "url": "data:image/png;base64,iVBORw0KGgo="
+      }
+    ],
+    "model": {
+      "providerId": "anthropic",
+      "modelId": "claude-sonnet-5-5"
+    },
+    "thinkingLevel": "medium"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

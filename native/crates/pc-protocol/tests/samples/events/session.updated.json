@@ -1,0 +1,12 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.updated",
+  "sequence": 104,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "title": "Fix the flaky test"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

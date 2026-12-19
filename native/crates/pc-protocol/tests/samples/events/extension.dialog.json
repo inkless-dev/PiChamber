@@ -1,0 +1,27 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.dialog",
+  "sequence": 135,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "requestId": "req_2",
+    "method": "choose",
+    "title": "Pick a variant",
+    "choices": [
+      {
+        "id": "a",
+        "label": "Variant A",
+        "description": "Compact"
+      },
+      {
+        "id": "b",
+        "label": "Variant B"
+      }
+    ],
+    "allowNote": true,
+    "toolCallId": "toolu_9"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

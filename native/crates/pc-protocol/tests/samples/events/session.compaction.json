@@ -1,0 +1,19 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.compaction",
+  "sequence": 120,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "phase": "retrying",
+    "reason": "overflow",
+    "startedAt": 1766100000000,
+    "attempt": 2,
+    "maxAttempts": 3,
+    "next": 1766100009000,
+    "willRetry": true,
+    "message": "retrying"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

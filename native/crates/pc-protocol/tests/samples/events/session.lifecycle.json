@@ -1,0 +1,17 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.lifecycle",
+  "sequence": 102,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "state": "retry",
+    "attempt": 2,
+    "next": 1766100010000,
+    "message": "overloaded",
+    "runStartedAt": 1766100000000,
+    "serverNow": 1766100005000
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

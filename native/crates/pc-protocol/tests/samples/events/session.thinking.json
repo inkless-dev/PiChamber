@@ -1,0 +1,12 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.thinking",
+  "sequence": 119,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "thinking": "xhigh"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

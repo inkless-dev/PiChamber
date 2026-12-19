@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.error",
+  "sequence": 121,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "code": "SESSION_BUSY",
+    "message": "The session is busy"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

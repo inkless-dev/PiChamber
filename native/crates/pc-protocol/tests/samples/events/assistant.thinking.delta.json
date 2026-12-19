@@ -1,0 +1,17 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "assistant.thinking.delta",
+  "sequence": 113,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "messageId": "msg_a1",
+    "contentIndex": 1,
+    "delta": "Let me check the tests"
+  },
+  "streamEpoch": "ep_7f3a9c",
+  "stream": "prj_3b",
+  "cursor": "eyJwcmpfM2IiOjEyfQ",
+  "draft": true
+}

@@ -1,0 +1,31 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.tool.update",
+  "sequence": 115,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "toolCallId": "toolu_1",
+    "partId": "part_tool_1",
+    "messageId": "msg_a1",
+    "name": "edit",
+    "state": "running",
+    "input": {
+      "path": "src/main.rs",
+      "oldText": "a",
+      "newText": "b"
+    },
+    "startedAt": 1766100002000,
+    "serverNow": 1766100002100,
+    "render": {
+      "call": [
+        "\u001b[1medit\u001b[0m src/main.rs"
+      ]
+    },
+    "metadata": {
+      "diff": "-a\n+b"
+    }
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

@@ -1,0 +1,29 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.control",
+  "sequence": 132,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "control": {
+      "id": "mode",
+      "kind": "cycle",
+      "label": "Mode",
+      "options": [
+        {
+          "value": "fast",
+          "label": "Fast",
+          "command": "/mode fast"
+        },
+        {
+          "value": "careful",
+          "label": "Careful",
+          "command": "/mode careful"
+        }
+      ],
+      "value": "fast"
+    }
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

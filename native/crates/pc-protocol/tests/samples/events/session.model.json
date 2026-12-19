@@ -1,0 +1,16 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.model",
+  "sequence": 118,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "model": {
+      "providerId": "anthropic",
+      "modelId": "claude-sonnet-5-5"
+    },
+    "source": "extension"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

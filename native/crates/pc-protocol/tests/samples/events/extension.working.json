@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.working",
+  "sequence": 137,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "message": "Indexing",
+    "visible": true
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

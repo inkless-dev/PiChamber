@@ -1,0 +1,16 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.openUrl",
+  "sequence": 123,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "id": "open_1",
+    "url": "http://127.0.0.1:4777/review",
+    "attributed": true,
+    "createdAt": 1766100000000,
+    "serverNow": 1766100000500
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

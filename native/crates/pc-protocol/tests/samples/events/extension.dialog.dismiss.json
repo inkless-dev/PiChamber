@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.dialog.dismiss",
+  "sequence": 136,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "requestId": "req_1",
+    "reason": "session-closed"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.queue",
+  "sequence": 117,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "steering": 1,
+    "followUp": 2
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

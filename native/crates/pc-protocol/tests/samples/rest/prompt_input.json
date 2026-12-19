@@ -1,0 +1,18 @@
+{
+  "sessionId": "ses_01HZX",
+  "text": "Fix it",
+  "streamEpoch": "ep_7f3a9c",
+  "messageId": "msg_local_1",
+  "model": {
+    "providerId": "anthropic",
+    "modelId": "claude-sonnet-5-5"
+  },
+  "thinking": "high",
+  "attachments": [
+    {
+      "id": "att_1"
+    }
+  ],
+  "operationId": "op_1",
+  "clientId": "tab_1"
+}

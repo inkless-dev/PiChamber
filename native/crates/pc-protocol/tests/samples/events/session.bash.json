@@ -1,0 +1,23 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.bash",
+  "sequence": 107,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "bash": {
+      "id": "bash_1",
+      "command": "git status",
+      "phase": "completed",
+      "startedAt": 1766100000000,
+      "output": "On branch main\n",
+      "completedAt": 1766100003000,
+      "exitCode": 0,
+      "truncated": true,
+      "fullOutputPath": "/tmp/pi-bash-1.log",
+      "excludeFromContext": true
+    }
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

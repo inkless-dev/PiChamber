@@ -1,0 +1,9 @@
+{
+  "protocolVersion": 1,
+  "state": "ready",
+  "capabilities": [
+    "events.streamEpoch",
+    "sessions.sendReceipt"
+  ],
+  "streamEpoch": "ep_7f3a9c"
+}

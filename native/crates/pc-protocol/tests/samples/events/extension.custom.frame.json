@@ -1,0 +1,30 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.custom.frame",
+  "sequence": 140,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "surfaceId": "srf_1",
+    "version": 4,
+    "length": 2,
+    "cursor": null,
+    "layout": null,
+    "visible": false,
+    "columns": 60,
+    "screenColumns": 120,
+    "rows": 40,
+    "base": 3,
+    "changes": [
+      {
+        "index": 1,
+        "line": "[Y/n] 漢字",
+        "cells": {
+          "6": 2
+        }
+      }
+    ]
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

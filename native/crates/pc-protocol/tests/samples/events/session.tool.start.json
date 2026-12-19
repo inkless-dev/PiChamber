@@ -1,0 +1,23 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.tool.start",
+  "sequence": 114,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "toolCallId": "toolu_1",
+    "partId": "part_tool_1",
+    "messageId": "msg_a1",
+    "name": "edit",
+    "state": "pending",
+    "input": {
+      "path": "src/main.rs",
+      "oldText": "a",
+      "newText": "b"
+    },
+    "startedAt": 1766100002000,
+    "serverNow": 1766100002100
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

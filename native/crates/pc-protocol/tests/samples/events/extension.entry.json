@@ -1,0 +1,21 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.entry",
+  "sequence": 125,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "id": "entry_1",
+    "customType": "pichamber.card",
+    "data": {
+      "title": "Card",
+      "items": [
+        1,
+        2
+      ]
+    },
+    "createdAt": 1766100000000
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

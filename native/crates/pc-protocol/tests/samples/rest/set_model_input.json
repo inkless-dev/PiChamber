@@ -1,0 +1,7 @@
+{
+  "sessionId": "ses_01HZX",
+  "model": {
+    "providerId": "anthropic",
+    "modelId": "claude-sonnet-5-5"
+  }
+}

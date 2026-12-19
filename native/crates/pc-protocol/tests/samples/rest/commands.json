@@ -1,0 +1,22 @@
+{
+  "directory": "/home/dev/project",
+  "commands": [
+    {
+      "name": "deploy",
+      "description": "Deploy the app",
+      "source": "extension",
+      "scope": "project"
+    },
+    {
+      "name": "review",
+      "source": "prompt",
+      "scope": "global"
+    },
+    {
+      "name": "skill:pdf",
+      "description": "PDF tools",
+      "source": "skill",
+      "scope": "global"
+    }
+  ]
+}

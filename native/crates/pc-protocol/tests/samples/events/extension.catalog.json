@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.catalog",
+  "sequence": 128,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "providers": true,
+    "commands": true
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

@@ -1,0 +1,12 @@
+{
+  "engines": [
+    {
+      "id": "codex",
+      "label": "Codex",
+      "commands": [
+        "prompt",
+        "abort"
+      ]
+    }
+  ]
+}

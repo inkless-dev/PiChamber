@@ -1,0 +1,17 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.widget",
+  "sequence": 134,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "key": "todo",
+    "lines": [
+      "- [x] tests",
+      "- [ ] docs"
+    ],
+    "placement": "belowEditor"
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

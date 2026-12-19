@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.input",
+  "sequence": 106,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "pending": null,
+    "serverNow": 1766100005000
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

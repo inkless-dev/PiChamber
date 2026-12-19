@@ -1,0 +1,55 @@
+{
+  "session": {
+    "id": "ses_01HZX",
+    "directory": "/home/dev/project",
+    "title": "Fix the flaky test",
+    "parentId": null,
+    "createdAt": 1766000000000,
+    "updatedAt": 1766100000000,
+    "messageCount": 4,
+    "model": {
+      "providerId": "anthropic",
+      "modelId": "claude-sonnet-5-5"
+    },
+    "thinking": "high",
+    "extensionModelSequence": 42,
+    "archived": true,
+    "timeArchived": 1766100009000,
+    "sandboxed": true,
+    "pendingSwitch": {
+      "to": "off"
+    }
+  },
+  "messages": [
+    {
+      "message": {
+        "id": "msg_u1",
+        "sessionId": "ses_01HZX",
+        "directory": "/home/dev/project",
+        "role": "user",
+        "createdAt": 1766100000000,
+        "text": "Fix it"
+      },
+      "parts": [
+        {
+          "type": "text",
+          "id": "msg_u1:0",
+          "index": 0,
+          "text": "Fix it"
+        },
+        {
+          "type": "file",
+          "id": "msg_u1:1",
+          "index": 1,
+          "mime": "image/png",
+          "filename": "shot.png",
+          "url": "data:image/png;base64,iVBORw0KGgo="
+        }
+      ]
+    }
+  ],
+  "hasMoreBefore": true,
+  "beforeCursor": "cur_older2",
+  "lastSequence": 120,
+  "serverNow": 1766100005000
+}

@@ -1,0 +1,9 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.moved",
+  "sequence": 0,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {}
+}

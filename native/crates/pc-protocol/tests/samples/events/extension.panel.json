@@ -1,0 +1,28 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.panel",
+  "sequence": 133,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "panel": {
+      "id": "crew",
+      "title": "Crew",
+      "icon": "users",
+      "badge": "2",
+      "count": 2,
+      "attention": "warning",
+      "body": {
+        "blocks": [
+          {
+            "type": "markdown",
+            "text": "**scout** done"
+          }
+        ]
+      }
+    },
+    "keepBody": true
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

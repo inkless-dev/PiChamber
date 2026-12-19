@@ -1,0 +1,12 @@
+{
+  "themeId": "flexoki-dark",
+  "useSystemTheme": false,
+  "sidebarViewMode": "threads",
+  "fontSize": 14,
+  "favoriteModels": [
+    {
+      "providerId": "anthropic",
+      "modelId": "claude-sonnet-5-5"
+    }
+  ]
+}

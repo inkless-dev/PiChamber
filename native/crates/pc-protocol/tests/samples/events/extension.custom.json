@@ -1,0 +1,23 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.custom",
+  "sequence": 139,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "surfaceId": "srf_1",
+    "title": "git push",
+    "mode": "overlay",
+    "capturing": true,
+    "hidden": false,
+    "revealed": true,
+    "focused": true,
+    "z": 1,
+    "blocked": {
+      "kind": "permission",
+      "message": "Allow push?"
+    }
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

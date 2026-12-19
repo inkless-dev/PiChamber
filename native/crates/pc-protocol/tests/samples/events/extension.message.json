@@ -1,0 +1,27 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "extension.message",
+  "sequence": 126,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "id": "xmsg_1",
+    "customType": "crew.result",
+    "text": "Crew finished",
+    "details": {
+      "runs": 3
+    },
+    "render": {
+      "message": [
+        "\u001b[32mok\u001b[0m"
+      ],
+      "messageExpanded": [
+        "ok",
+        "3 runs"
+      ]
+    },
+    "createdAt": 1766100000000
+  },
+  "streamEpoch": "ep_7f3a9c"
+}

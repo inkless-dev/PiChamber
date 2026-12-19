@@ -1,0 +1,13 @@
+{
+  "protocolVersion": 1,
+  "kind": "event",
+  "name": "session.interrupted",
+  "sequence": 122,
+  "sessionId": "ses_01HZX",
+  "directory": "/home/dev/project",
+  "payload": {
+    "reason": "daemon-restart",
+    "streaming": true
+  },
+  "streamEpoch": "ep_7f3a9c"
+}
