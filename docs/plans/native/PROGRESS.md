@@ -45,7 +45,9 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 | N1.8 composer | not started | static frame only |
 | N1.9 replay/bench | partial | `tools/replay-server` done; bench harness to do |
 | N1.10 parity pass | ongoing | |
-| N2.10 pc-terminal core | in progress (subagent) | started early; no UI |
+| N2.10 pc-terminal core | done (core) | protocol, alacritty grid snapshots; no view yet |
+| N2.7 pc-git | done (core) | REST client and panel view model; no view yet |
+| N2.8 pc-diff | in progress (subagent) | |
 
 ## Findings
 - **Fonts.** PiChamber uses system stacks. Chrome on Linux resolves `system-ui` through fontconfig (DejaVu Sans here). GPUI's `.SystemUIFont` is IBM Plex Sans on Linux, so pc-ui walks the CSS stack itself.
@@ -57,6 +59,8 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 - **CLI port.** `serve --port 0` is rejected; the client picks a free port.
 - **Text layout.** GPUI's `StyledText` can't mix font sizes, and the web UI puts 13 px inline code in 14 px prose. `pc-ui::RichText` shapes runs separately, wraps like Chrome and aligns every run to one baseline per line.
 - **Syntax scopes.** Syntect's bash grammar scopes differ from Shiki's; `pc-markdown` maps them (`variable.function`, arguments, options) to Shiki's colours.
+
+- **Git API.** No live Git events exist; React refetches on open, after mutations, 15 s after stage/unstage and after file-editing tools. `GET /api/git/conflict-details` reports `operation: "merge"` even with nothing in progress (server bug), so call it only during a merge or rebase. Checkout's 409 carries `code` and `currentBranch`, which `ClientError` drops today; the composer's guarded checkout will need them.
 
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
