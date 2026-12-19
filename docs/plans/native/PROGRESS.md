@@ -38,7 +38,7 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 | N1.1 pc-protocol | done | 43 events typed; all recorded traffic decodes |
 | N1.2 pc-client | done | REST, SSE supervisor, coalescing inbox, local server spawn, keyring; 46 tests + live |
 | N1.3 pc-sync | done | reducer, hydration, epochs, outbox, eviction; 98 tests |
-| N1.4 pc-stream pacer | partial | pacer ported; not yet driving the live tail |
+| N1.4 pc-stream pacer | done | drives the live tail (`pc-app/src/reveal.rs`): 0.18 s word fade, timer wakes at word boundaries, instant when scrolled away; TODO: coalesce mode for software renderers, hold "Working" until the last word lands |
 | N1.5 app shell | done | frameless chrome, sidebar, header, rail, static composer; 0.2–1.9% luminance diff per region |
 | N1.6 sidebar | partial | live data from ui-settings projects and session lists; no virtualization, favicons pending (subagent) |
 | N1.7 timeline | partial | rows, tools, thinking, errors within ~0.5–2% of React; virtual list (GPUI `list`, one item per Markdown block, diff-spliced, tail follow) done; jump-to-latest, load-earlier prepend compensation, scrollbar, incremental parse to do |
@@ -66,6 +66,8 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 - **Diff intraline.** The web UI disables intra-line highlighting (`lineDiffType: 'none'`); native matches that by default.
 
 - **Virtual timeline.** GPUI's `ListState` (variable heights, lazy measurement, `FollowMode::Tail`). Assistant messages are split into one item per Markdown block, because the long fixture is one message: row-level virtualisation built it whole every frame (6–36 ms). Parsed Markdown is cached per part; updates splice only items whose content or margins changed. Bench, long fixture: scroll 5.8 → 46.7 fps (0 gaps >33 ms, was 22), stream-long 4x 28.9 → 58 fps (3 gaps, was 230); worst item build 99 µs. Remaining cost while streaming: re-parsing the growing part (~1.3 ms p50 per update), to make incremental. List items are layout roots, so each is wrapped in a full-width div for `mx_auto` centring. Footer actions use a shared hover state since a message spans items. React enters a session at the bottom, following; the bottom runway is `24 px + 10vh`.
+
+- **Reveal.** React neither paces nor fades (`FADE_ANIMATION_ENABLED = false`, `useStreamingTextThrottle` snaps to the store); native paces with OpenCode's Drip and fades new words over 0.18 s, the intended smoothness difference. Ink is looked up at render time, so fading never splices list items. Bench with reveal on: stream 47.7 fps, stream-long 60.4 fps (dt p99 16.2 ms, 1 gap >33 ms); idle still 0 frames.
 
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
