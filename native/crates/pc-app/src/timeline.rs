@@ -261,7 +261,12 @@ fn reveal_inputs<'a>(rows: &'a [Row], t: &'a Transcript, reveal: &Reveal) -> Vec
 fn drawn(row: &Row) -> bool {
     !matches!(
         row.kind,
-        RowKind::Rail { open: false, .. } | RowKind::Ungrouped(_)
+        RowKind::Rail { open: false, .. }
+            | RowKind::Ungrouped(
+                pc_timeline::Ungrouped::Notice(_)
+                    | pc_timeline::Ungrouped::Extension { .. }
+                    | pc_timeline::Ungrouped::Other { .. }
+            )
     )
 }
 
@@ -499,9 +504,178 @@ fn render_row(
             RowKind::HistoryGate { turn_ids } => column()
                 .child(muted_line(format!("{} earlier turns", turn_ids.len()), cx))
                 .into_any_element(),
+            RowKind::Ungrouped(pc_timeline::Ungrouped::Bash(bash)) => column()
+                .child(bash_row(&row.key, bash, t, cx))
+                .into_any_element(),
             RowKind::Ungrouped(_) => div().into_any_element(),
         }
     }
+}
+
+/// `BashExecutionRow`: a user shell command (`!cmd`), live or recorded. The header names
+/// the command with its marks; the output is plain text (no Markdown, no ANSI) in a
+/// bordered box of at most 320 px.
+fn bash_row(
+    key: &str,
+    bash: &pc_timeline::bash::BashRow,
+    t: &Transcript,
+    cx: &Context<Shell>,
+) -> impl IntoElement + use<> {
+    use pc_timeline::bash::{BASH_EXCLUDED, BASH_LABEL, BASH_TRUNCATED, BASH_TRUNCATED_NOTE};
+    let ui = Ui::get(cx);
+    let p = &ui.palette;
+    let mono = SharedString::from(ui.fonts.mono.clone());
+    let described = p.c("tools-description");
+    let subtle = p.c("subtle-foreground");
+    // A `<pre>` draws no line after a final newline; a GPUI text block would.
+    let raw = pc_timeline::bash_output(t, bash);
+    let output = raw.strip_suffix('\n').unwrap_or(raw).to_string();
+    let mut marks: Vec<AnyElement> = Vec::new();
+    let mut lead = false;
+    if let Some(status) = &bash.status {
+        let color = if status.is_error() {
+            p.c("status-error")
+        } else {
+            described
+        };
+        marks.push(
+            div()
+                .flex_none()
+                .typo(Typo::Micro)
+                .text_color(color)
+                .child(status.text())
+                .into_any_element(),
+        );
+        lead = true;
+    }
+    if bash.truncated {
+        let text = if lead {
+            format!("· {BASH_TRUNCATED}")
+        } else {
+            BASH_TRUNCATED.to_string()
+        };
+        marks.push(
+            div()
+                .flex_none()
+                .typo(Typo::Micro)
+                .text_color(subtle)
+                .child(text)
+                .into_any_element(),
+        );
+        lead = true;
+    }
+    if bash.exclude_from_context {
+        let text = if lead {
+            format!("· {BASH_EXCLUDED}")
+        } else {
+            BASH_EXCLUDED.to_string()
+        };
+        marks.push(
+            div()
+                .flex_none()
+                .typo(Typo::Micro)
+                .text_color(subtle)
+                .child(text)
+                .into_any_element(),
+        );
+    }
+    let session = t.session_id().to_string();
+    let header = div()
+        .flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap(px(6.))
+        .py_1()
+        .pl(px(1.))
+        .pr_2()
+        .child(
+            div()
+                .flex()
+                .h(px(20.))
+                .flex_none()
+                .items_center()
+                .child(Icon::new("terminal-box").size(14.).color(p.c("tools-icon"))),
+        )
+        .child(
+            div()
+                .flex_none()
+                .typo(Typo::Markdown)
+                .line_height(px(20.))
+                .text_color(described)
+                .child(BASH_LABEL),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .font_family(mono.clone())
+                .text_size(px(13.))
+                .line_height(px(20.))
+                .text_color(p.c("foreground"))
+                .child(bash.command.clone()),
+        )
+        .children(marks)
+        .when(bash.running, |d| {
+            d.child(
+                div().ml_auto().child(
+                    pc_ui::Button::new(SharedString::from(format!("bash-stop-{key}")), "Stop")
+                        .variant(pc_ui::ButtonVariant::Ghost)
+                        .size(pc_ui::ButtonSize::Xs)
+                        .pad_x(6.)
+                        .muted()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if let Some(live) = this.live.as_mut() {
+                                live.abort_bash(&session);
+                            }
+                            cx.notify();
+                        })),
+                ),
+            )
+        });
+    let note = bash.note.as_ref().map(|note| {
+        let color = match note {
+            pc_timeline::bash::BashNote::Failed(_) => p.c("status-error"),
+            pc_timeline::bash::BashNote::PendingRecord => described,
+        };
+        div()
+            .typo(Typo::Micro)
+            .text_color(color)
+            .child(note.text().to_string())
+    });
+    div()
+        .py_1()
+        .child(header)
+        .when(bash.truncated, |d| {
+            d.child(
+                div()
+                    .mt_1()
+                    .typo(Typo::Micro)
+                    .text_color(p.c("muted-foreground"))
+                    .child(BASH_TRUNCATED_NOTE),
+            )
+        })
+        .when(!output.is_empty(), |d| {
+            d.child(
+                div()
+                    .id(SharedString::from(format!("bash-out-{key}")))
+                    .my_1()
+                    .max_h(px(320.))
+                    .overflow_scroll()
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(p.c("interactive-border"))
+                    .bg(p.c("surface-elevated"))
+                    .p_2()
+                    .font_family(mono)
+                    .text_size(px(13.))
+                    .line_height(px(13. * 1.625))
+                    .whitespace_nowrap()
+                    .text_color(p.c("foreground"))
+                    .child(output),
+            )
+        })
+        .children(note)
 }
 
 fn column() -> gpui_kit::Div {

@@ -456,6 +456,17 @@ impl Live {
         });
     }
 
+    /// Stop the session's running shell command (`abortShellCommand`).
+    pub fn abort_bash(&mut self, session_id: &str) {
+        let id = session_id.to_string();
+        self.fetch(move |h| {
+            if let Err(e) = h.abort_bash(&id) {
+                log::warn!("stop shell command {id}: {e}");
+            }
+            Reply::Nothing
+        });
+    }
+
     /// Load what the open session's composer row needs: its folder's plugins and its own
     /// plugin values. Each is requested once per connection.
     pub fn ensure_composer_data(&mut self) {

@@ -197,6 +197,54 @@ impl HttpClient {
         )
     }
 
+    /// `POST /api/pi/sessions/:id/bash`: run a user shell command (`!cmd`; `!!cmd` sets
+    /// `exclude_from_context`). The answer is the execution id; a busy shell is an error,
+    /// not acceptance (`runBash`).
+    pub fn run_bash(
+        &self,
+        session_id: &str,
+        command: &str,
+        exclude_from_context: bool,
+    ) -> Result<String, ClientError> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Body<'a> {
+            command: &'a str,
+            #[serde(skip_serializing_if = "std::ops::Not::not")]
+            exclude_from_context: bool,
+        }
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            accepted: Option<bool>,
+            id: Option<String>,
+        }
+        let answer: Answer = self.json(
+            Method::Post,
+            &session_path(session_id, "/bash"),
+            &[],
+            Some(&Body {
+                command,
+                exclude_from_context,
+            }),
+            CallOptions::default(),
+        )?;
+        match (answer.accepted, answer.id) {
+            (Some(true), Some(id)) => Ok(id),
+            _ => Err(ClientError::protocol("runBash: not accepted")),
+        }
+    }
+
+    /// `POST /api/pi/sessions/:id/bash/abort`: stop the running shell command.
+    pub fn abort_bash(&self, session_id: &str) -> Result<(), ClientError> {
+        self.empty(
+            Method::Post,
+            &session_path(session_id, "/bash/abort"),
+            &[],
+            NO_BODY,
+            CallOptions::default(),
+        )
+    }
+
     /// `POST /api/pi/sessions/:id/model` (204).
     pub fn set_model(&self, session_id: &str, model: &ModelRef) -> Result<(), ClientError> {
         let body = SetModelInput {
