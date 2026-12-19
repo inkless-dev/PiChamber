@@ -1,0 +1,41 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+gpui-kit = "1.0.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+thiserror = "2"
+log = "0.4"
+env_logger = "0.11"
+pc-protocol = { path = "crates/pc-protocol" }
+pc-client = { path = "crates/pc-client" }
+pc-sync = { path = "crates/pc-sync" }
+pc-stream = { path = "crates/pc-stream" }
+pc-theme = { path = "crates/pc-theme" }
+pc-ui = { path = "crates/pc-ui" }
+pc-markdown = { path = "crates/pc-markdown" }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

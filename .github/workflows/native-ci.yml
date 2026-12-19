@@ -1,0 +1,52 @@
+name: native-ci
+
+# Full native build. Runs only on demand or for milestone tags, never on plain pushes
+# (docs/plans/native/PLAN.md §6.4).
+on:
+  workflow_dispatch:
+  push:
+    tags: ["native-v*"]
+
+concurrency:
+  group: native-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: native
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev libssl-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - run: cargo build --release -p pc-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pichamber-native-linux-x64
+          path: native/target/release/pichamber-native
+
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native
+      - run: cargo test --workspace
+      - run: cargo build --release -p pc-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pichamber-native-windows-x64
+          path: native/target/release/pichamber-native.exe

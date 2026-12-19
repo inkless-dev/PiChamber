@@ -1,0 +1,13 @@
+[package]
+name = "pc-markdown"
+description = "Markdown to styled blocks, code blocks, tables and ANSI text."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pc-theme.workspace = true
+
+[lints]
+workspace = true

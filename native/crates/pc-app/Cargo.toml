@@ -1,0 +1,22 @@
+[package]
+name = "pc-app"
+description = "PiChamber Native desktop app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "pichamber-native"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit.workspace = true
+pc-ui.workspace = true
+pc-theme.workspace = true
+anyhow.workspace = true
+log.workspace = true
+env_logger.workspace = true
+
+[lints]
+workspace = true
