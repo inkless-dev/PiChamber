@@ -181,10 +181,21 @@ These are measured on Linux software rendering here. The release gate is a re-ch
 ### 6.3a Replay mode
 `pc-app --replay <fixture>` plays a recorded session with its original timings and needs no server. It's used for parity captures, benchmarks and motion tuning.
 
-### 6.4 CI
-GitHub Actions on the fork runs these jobs on every push to `native-client`:
-- `native-linux`: fmt, clippy, tests, release build, bench smoke.
-- `native-windows`: tests and a release build, with the artifact uploaded so the user can try it.
+### 6.4 Check cadence and CI
+
+Checks are tiered so that work never waits on them.
+
+| When | What | Where | Blocks work? |
+| --- | --- | --- | --- |
+| Every edit loop | `cargo check` on the touched crates | local | yes, seconds |
+| Every commit | `cargo fmt`, `clippy` on the touched crates, unit tests of the touched crates | local | yes, under about a minute |
+| Every push | nothing extra; pushes don't trigger CI | — | no |
+| End of each ticket group (about daily) | full workspace tests, the fault-injection suite, a quick benchmark | local | no, findings become tickets |
+| Milestones and checkpoints, or on request | GitHub Actions `native-ci`: Linux and Windows release builds, tests, Windows artifact, parity captures, full benchmarks | CI, `workflow_dispatch` or a `native-v*` tag | no, it runs in the background |
+
+- The CI workflow triggers only on `workflow_dispatch` and `native-v*` tags, never on plain pushes.
+- Long jobs run in the background while work continues. A red milestone build becomes the next ticket. Work does not stop to wait for it.
+- Windows-specific code (paths, process spawning, credentials) is kept behind small modules that also compile on Linux, so most Windows breakage shows up locally as a type error.
 
 ## 7. Stages and tickets
 
@@ -192,7 +203,7 @@ Each ticket is one commit or a small PR-sized series on `native-client`, with a 
 
 ### Stage 0: Foundations (day 1)
 - **N0.1 Workspace.** `native/` workspace, crate skeletons, pinned versions, `cargo run` opens an empty window. *AC:* builds on Linux, and on Windows in CI.
-- **N0.2 CI.** Linux and Windows workflows, with the Windows artifact uploaded.
+- **N0.2 CI.** One `native-ci` workflow (Linux and Windows, Windows artifact uploaded), triggered only by `workflow_dispatch` and `native-v*` tags (§6.4). Add a `native/check.sh` for the fast local per-commit checks.
 - **N0.3 Reference environment.** Install Bun, run `bun install`, boot `pichamber serve` with `fauxProvider` demo data, and capture the React reference screenshots for chat, sidebar and composer.
 - **N0.4 Recorder.** A tool that records SSE and REST traffic from a live server into fixtures. Record at least three sessions: a plain chat, a tool-heavy chat, and a long chat of 300+ messages.
 - **N0.5 Theme port.** Port `pc-theme` from the theme JSON, `cssGenerator`, `inkStates` and `contrast`. *AC:* for all 44 presets, the generated token values match those the TypeScript generator produces (run through Node).
@@ -291,7 +302,7 @@ None are planned for stage 1. Candidates if needed later:
 
 ## 10. Working process
 
-- **Branch:** `native-client` on `inkless-dev/PiChamber`. Commit per ticket and push after each green build. No co-author lines.
+- **Branch:** `native-client` on `inkless-dev/PiChamber`. Commit per ticket once `native/check.sh` passes, and push right away without waiting on CI. No co-author lines.
 - **PiChamber base:** pinned at `21c7ce3` for stages 1–2. Merge `upstream/main` at checkpoints, then update protocol fixtures and types.
 - **Subagents:** at most two at a time, given self-contained tickets that are fully specified: protocol types, test ports, settings pages, theme port, fixture tooling. UI and motion work stays with the lead agent.
 - **`PROGRESS.md`:** updated at the end of every ticket with the state, decisions, the next ticket and blockers. This is the restart point after any context reset.
