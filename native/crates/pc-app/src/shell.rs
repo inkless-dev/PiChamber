@@ -5,7 +5,7 @@ use futures::StreamExt;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
-    Styled, Window, div, list, px,
+    StatefulInteractiveElement, Styled, Window, div, list, px,
 };
 use pc_sync::Transcript;
 use pc_ui::Ui;
@@ -30,6 +30,8 @@ pub struct Shell {
     focus: FocusHandle,
     /// The assistant message under the pointer (its items share one hover).
     hovered_assistant: Option<String>,
+    /// The "Scroll to bottom" button's fade (`transition-all duration-150`).
+    jump: pc_ui::motion::Toggle,
     /// Initial scroll offset (`--scroll`), applied once the transcript has been laid out.
     pending_scroll: Option<f32>,
 }
@@ -64,6 +66,7 @@ impl Shell {
             sidebar_open: true,
             focus: cx.focus_handle(),
             hovered_assistant: None,
+            jump: pc_ui::motion::Toggle::new(false, pc_ui::motion::tween::FAST),
             pending_scroll: None,
         }
     }
@@ -171,6 +174,85 @@ impl Shell {
         self.timeline.expand_all = true;
     }
 
+    /// "Scroll to bottom": follow the tail again (`resumeToLatest`).
+    pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
+        self.timeline
+            .list
+            .set_follow_mode(gpui_kit::FollowMode::Tail);
+        cx.notify();
+    }
+
+    /// `showScrollToBottom`: the user released auto-follow and is more than the bottom zone
+    /// (`max(48, 10% of the viewport)`) away from the end.
+    fn released_from_bottom(&self) -> bool {
+        let list = &self.timeline.list;
+        if list.is_following_tail() {
+            return false;
+        }
+        let max = f32::from(list.max_offset_for_scrollbar().y);
+        if max <= 1.0 {
+            return false;
+        }
+        let top = -f32::from(list.scroll_px_offset_for_scrollbar().y);
+        let height = f32::from(list.viewport_bounds().size.height);
+        let zone = if height > 0.0 {
+            (height * 0.1).max(48.0)
+        } else {
+            96.0
+        };
+        max - top > zone
+    }
+
+    /// The round "Scroll to bottom" button above the composer (`ScrollToBottomButton.tsx`):
+    /// `absolute bottom-full mb-2`, centred; hidden it is transparent, 8 px lower and inert.
+    /// (React also scales it to 95%; GPUI can't scale a div's contents.)
+    fn jump_button(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let now = std::time::Instant::now();
+        let show = self.transcript().is_some() && self.released_from_bottom();
+        self.jump.set(show, now);
+        if self.jump.animating(now) {
+            window.request_animation_frame();
+        }
+        let v = self.jump.value(now);
+        if v <= 0.0 {
+            return None;
+        }
+        let p = &Ui::get(cx).palette;
+        let hover_bg = p.c("interactive-hover");
+        let button = div()
+            .id("scroll-to-bottom")
+            .size(px(32.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(p.c("border/60"))
+            .bg(p.c("background/95"))
+            .hover(move |s| s.bg(hover_bg))
+            .child(
+                pc_ui::Icon::new("arrow-down")
+                    .size(16.)
+                    .color(p.c("foreground")),
+            )
+            .when(show, |d| {
+                d.cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| this.jump_to_latest(cx)))
+            });
+        Some(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(8. * v))
+                .flex()
+                .justify_center()
+                .opacity(v)
+                .child(button)
+                .into_any_element(),
+        )
+    }
+
     /// The pointer entered or left part of an assistant message.
     pub fn hover_assistant(&mut self, key: &str, hovered: bool, cx: &mut Context<Self>) {
         let next = if hovered {
@@ -236,6 +318,7 @@ impl Render for Shell {
             }
         }
 
+        let jump = self.jump_button(window, cx);
         let chat = div()
             .flex()
             .flex_col()
@@ -247,6 +330,7 @@ impl Render for Shell {
             .bg(bg)
             .child(
                 div()
+                    .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
@@ -257,7 +341,8 @@ impl Render for Shell {
                                 .flex_1()
                                 .min_h_0(),
                         )
-                    }),
+                    })
+                    .children(jump),
             )
             .child(composer::render(viewport_width, focused, cx));
         let body = div()

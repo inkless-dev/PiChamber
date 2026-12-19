@@ -115,6 +115,68 @@ impl Tween {
     }
 }
 
+impl Tween {
+    /// Eased progress `0..=1` after `elapsed`.
+    pub fn at(&self, elapsed: Duration) -> f32 {
+        if self.duration.is_zero() {
+            return 1.0;
+        }
+        let t = (elapsed.as_secs_f32() / self.duration.as_secs_f32()).clamp(0.0, 1.0);
+        self.curve.ease(t)
+    }
+}
+
+/// A CSS-style transition on an on/off state: `value` eases toward 1 when on and 0 when off,
+/// starting from wherever it was when the state flipped (as a CSS transition reverses
+/// mid-flight). The owner redraws while `animating`.
+#[derive(Clone, Copy, Debug)]
+pub struct Toggle {
+    on: bool,
+    tween: Tween,
+    /// When the state last flipped, and the value it flipped from.
+    from: Option<(std::time::Instant, f32)>,
+}
+
+impl Toggle {
+    pub fn new(on: bool, tween: Tween) -> Self {
+        Self {
+            on,
+            tween,
+            from: None,
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on
+    }
+
+    /// Set the state; flipping starts a transition from the current value.
+    pub fn set(&mut self, on: bool, now: std::time::Instant) {
+        if on != self.on {
+            let current = self.value(now);
+            self.on = on;
+            self.from = Some((now, current));
+        }
+    }
+
+    /// The eased value at `now`.
+    pub fn value(&self, now: std::time::Instant) -> f32 {
+        let target = if self.on { 1.0 } else { 0.0 };
+        match self.from {
+            Some((at, start)) => {
+                let k = self.tween.at(now.saturating_duration_since(at));
+                start + (target - start) * k
+            }
+            None => target,
+        }
+    }
+
+    pub fn animating(&self, now: std::time::Instant) -> bool {
+        self.from
+            .is_some_and(|(at, _)| now.saturating_duration_since(at) < self.tween.duration)
+    }
+}
+
 /// Tween presets matching the React UI.
 pub mod tween {
     use super::{Tween, curve};
@@ -179,6 +241,21 @@ pub mod spring {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn toggle_reverses_from_its_current_value() {
+        let t0 = std::time::Instant::now();
+        let mut t = Toggle::new(false, tween::FAST);
+        assert_eq!(t.value(t0), 0.0);
+        t.set(true, t0);
+        assert!(t.animating(t0));
+        let mid = t.value(t0 + Duration::from_millis(75));
+        assert!(mid > 0.2 && mid < 0.9, "{mid}");
+        t.set(false, t0 + Duration::from_millis(75));
+        assert!((t.value(t0 + Duration::from_millis(75)) - mid).abs() < 1e-6);
+        assert_eq!(t.value(t0 + Duration::from_millis(300)), 0.0);
+        assert!(!t.animating(t0 + Duration::from_millis(300)));
+    }
 
     #[test]
     fn bezier_endpoints_and_linear() {
