@@ -338,7 +338,7 @@ fn code_block(lang: Option<&str>, code: &str, m: &MdCtx) -> AnyElement {
     let p = m.p;
     let body = code.strip_suffix('\n').unwrap_or(code);
     let spans = if m.highlight {
-        highlight::highlight(code, lang)
+        highlight::highlight_async(code, lang)
     } else {
         None
     };

@@ -239,6 +239,94 @@ fn classify(stack: &ScopeStack) -> (Option<Token>, FontStyle) {
     (None, PLAIN)
 }
 
+/// Highlighted lines, shared between frames.
+pub type Lines = std::sync::Arc<Vec<Vec<Span>>>;
+
+/// Settled code blocks highlighted so far, by (language, code) hash. Bounded; oldest out first.
+const CACHE_CAP: usize = 512;
+
+#[derive(Default)]
+struct Cache {
+    done: std::collections::HashMap<u64, Option<Lines>>,
+    order: std::collections::VecDeque<u64>,
+    pending: std::collections::HashSet<u64>,
+}
+
+type Waker = Box<dyn Fn() + Send + Sync>;
+
+fn cache() -> &'static std::sync::Mutex<Cache> {
+    static CACHE: OnceLock<std::sync::Mutex<Cache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn waker() -> &'static std::sync::Mutex<Option<Waker>> {
+    static WAKER: OnceLock<std::sync::Mutex<Option<Waker>>> = OnceLock::new();
+    WAKER.get_or_init(Default::default)
+}
+
+/// Called (from a highlight thread) when a queued highlight finishes; the UI redraws.
+pub fn set_waker(wake: impl Fn() + Send + Sync + 'static) {
+    *waker()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Box::new(wake));
+}
+
+fn key(code: &str, lang: Option<&str>) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    lang.hash(&mut h);
+    code.hash(&mut h);
+    h.finish()
+}
+
+/// Non-blocking: the cached highlight, or `None` while it is computed on a background thread
+/// (render plain meanwhile, as the web UI does until Shiki resolves). syntect costs about 1 ms
+/// per line, so a UI thread must never highlight inline.
+pub fn highlight_async(code: &str, lang: Option<&str>) -> Option<Lines> {
+    let lang = lang?;
+    find_syntax(lang)?;
+    let k = key(code, Some(lang));
+    {
+        let mut c = cache()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(done) = c.done.get(&k) {
+            return done.clone();
+        }
+        if !c.pending.insert(k) {
+            return None;
+        }
+    }
+    let (code, lang) = (code.to_string(), lang.to_string());
+    std::thread::Builder::new()
+        .name("pc-highlight".into())
+        .spawn(move || {
+            let lines = highlight(&code, Some(&lang)).map(std::sync::Arc::new);
+            {
+                let mut c = cache()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                c.pending.remove(&k);
+                c.done.insert(k, lines);
+                c.order.push_back(k);
+                while c.order.len() > CACHE_CAP {
+                    if let Some(old) = c.order.pop_front() {
+                        c.done.remove(&old);
+                    }
+                }
+            }
+            if let Some(wake) = waker()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+            {
+                wake();
+            }
+        })
+        .ok()?;
+    None
+}
+
 /// Highlight `code` line by line. Returns one span list per line (`\n`-split; a trailing newline
 /// does not add an empty line). `None` when the language is unknown: render plain.
 pub fn highlight(code: &str, lang: Option<&str>) -> Option<Vec<Vec<Span>>> {

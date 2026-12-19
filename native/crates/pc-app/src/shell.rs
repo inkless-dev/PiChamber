@@ -53,7 +53,11 @@ impl Shell {
             transcript,
             live: None,
             timeline: timeline::TimelineState::default(),
-            icons: Icons::new(wake.clone()),
+            icons: {
+                let w = wake.clone();
+                pc_markdown::highlight::set_waker(move || w());
+                Icons::new(wake.clone())
+            },
             wake,
             sidebar_open: true,
             focus: cx.focus_handle(),
