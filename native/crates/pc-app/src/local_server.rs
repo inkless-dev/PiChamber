@@ -8,6 +8,7 @@
 //!    `resources/web/bin/cli.js` (packaging, PLAN §N4).
 //! 3. A source checkout: `packages/web/bin/cli.js` above the executable, run with `node` (or
 //!    `bun`) from `PATH`.
+//! 4. An npm global install (`npm i -g @pi-chamber/web`): the `pichamber` command on `PATH`.
 //!
 //! The data directory is the one the Electron app and CLI share: `PICHAMBER_DATA_DIR`, else
 //! `~/.config/pichamber` (`pichamber-data-dir.js`).
@@ -30,6 +31,7 @@ pub fn config() -> anyhow::Result<LocalServerConfig> {
             let cli = cli
                 .or_else(|| bundled.as_ref().map(|b| b.1.clone()))
                 .or_else(|| exe_dir.as_deref().and_then(checkout_cli))
+                .or_else(installed_cli)
                 .context(
                     "no PiChamber server found (set PICHAMBER_CLI to packages/web/bin/cli.js)",
                 )?;
@@ -69,6 +71,19 @@ fn checkout_cli(exe_dir: &Path) -> Option<PathBuf> {
         .ancestors()
         .map(|d| d.join("packages").join("web").join("bin").join("cli.js"))
         .find(|p| p.is_file())
+}
+
+/// The `cli.js` behind an installed `pichamber` command: a symlink to it on Unix, an npm
+/// `.cmd` shim beside `node_modules` on Windows.
+fn installed_cli() -> Option<PathBuf> {
+    let bin = on_path("pichamber")?;
+    if cfg!(windows) {
+        let dir = bin.parent()?;
+        let cli = dir.join("node_modules/@pi-chamber/web/bin/cli.js");
+        return cli.is_file().then_some(cli);
+    }
+    let cli = std::fs::canonicalize(&bin).ok()?;
+    (cli.file_name()? == "cli.js").then_some(cli)
 }
 
 fn on_path(program: &str) -> Option<PathBuf> {
