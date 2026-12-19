@@ -69,7 +69,10 @@ fn every_merge_is_an_append() {
 #[test]
 fn overlap_never_cuts_a_multibyte_char() {
     // "é" is two bytes; a byte-wise overlap must not split it.
-    assert_eq!(apply("je bois un café", "un café au lait"), "je bois un café au lait");
+    assert_eq!(
+        apply("je bois un café", "un café au lait"),
+        "je bois un café au lait"
+    );
     assert_eq!(apply("日本語の文章", "語の文章です"), "日本語の文章です");
     assert_eq!(apply("😀😀", "😀😀😀"), "😀😀😀");
 }
