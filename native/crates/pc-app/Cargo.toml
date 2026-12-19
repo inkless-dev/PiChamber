@@ -16,6 +16,8 @@ pc-ui.workspace = true
 pc-markdown.workspace = true
 pc-sync.workspace = true
 pc-stream.workspace = true
+# Already in the lock (via gpui); v4 for send operation ids.
+uuid = { version = "1", features = ["v4"] }
 pc-protocol.workspace = true
 serde_json.workspace = true
 chrono.workspace = true

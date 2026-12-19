@@ -5414,6 +5414,7 @@ dependencies = [
  "pc-ui",
  "resvg",
  "serde_json",
+ "uuid",
 ]
 
 [[package]]

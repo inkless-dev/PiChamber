@@ -107,9 +107,11 @@ fn main() {
         .unwrap_or_else(|| pc_theme::default_theme(Variant::Dark));
     application().with_assets(Assets).run(move |cx| {
         gpui_kit::init(cx);
+
         let fonts = Fonts::resolve(&cx.text_system().all_font_names());
         log::info!("fonts: {fonts:?}, theme: {}", theme.metadata.id);
         cx.set_global(Ui::new(theme, fonts));
+        composer::sync_editor_theme(cx);
 
         let bounds = Bounds::centered(None, size(px(args.size.0), px(args.size.1)), cx);
         // Not `gpui_kit::open_window`: its Root draws a rounded, shadowed Linux frame with a 20 px
@@ -130,9 +132,10 @@ fn main() {
                 app_id: Some("pichamber".into()),
                 ..Default::default()
             },
-            move |_, cx| {
+            move |window, cx| {
                 cx.new(|cx| {
-                    let mut shell = shell::Shell::new(model::ShellModel::demo(), transcript, cx);
+                    let mut shell =
+                        shell::Shell::new(model::ShellModel::demo(), transcript, window, cx);
                     if let Some(base) = server.as_deref() {
                         shell.connect(base);
                         if let Some(id) = session.clone() {

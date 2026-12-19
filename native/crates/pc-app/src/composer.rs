@@ -1,16 +1,60 @@
-//! Composer frame (`ChatInput.tsx`, desktop stacked layout): the elevated rounded box with the
-//! editor area on top and the controls row below. The editor itself arrives with N1.8; this
-//! draws the empty state.
+//! Composer (`ChatInput.tsx`, desktop stacked layout): the elevated rounded box with the editor
+//! on top and the controls row below. The editor grows with its text up to
+//! `MAX_VISIBLE_COMPOSER_LINES` (5), then scrolls; Enter sends, Shift+Enter breaks the line.
 
-use gpui_kit::{App, BoxShadow, IntoElement, ParentElement, Styled, div, point, px};
+use gpui_kit::component::input::{Textarea, TextareaState};
+use gpui_kit::component::{Sizable, Size};
+use gpui_kit::prelude::FluentBuilder;
+use gpui_kit::{
+    BoxShadow, Context, Entity, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, div, point, px,
+};
+
+use crate::shell::Shell;
 use pc_ui::tokens::chrome::{CHAT_COLUMN_MAX, chat_column_padding};
 use pc_ui::{Icon, IconButton, Tone, Typo, TypoExt, Ui};
 
 /// `chatInputRadius` on desktop.
 const RADIUS: f32 = 24.0;
-const PLACEHOLDER: &str = "Ask anything. @ files, / commands, ! shell, # snippets";
+pub const PLACEHOLDER: &str = "Ask anything. @ files, / commands, ! shell, # snippets";
+/// `MAX_VISIBLE_COMPOSER_LINES` (desktop).
+pub const MAX_LINES: usize = 5;
 
-pub fn render(viewport_width: f32, focused: bool, cx: &App) -> impl IntoElement {
+/// Point the component library's text colours at the palette (`composer/editor/theme.ts`):
+/// text `surface-foreground`, placeholder `surface-muted-foreground`, caret
+/// `surface-foreground`, selection `interactive-selection` at 55%.
+pub fn sync_editor_theme(cx: &mut gpui_kit::App) {
+    let p = pc_ui::Ui::get(cx).palette.clone();
+    let theme = gpui_kit::component::Theme::global_mut(cx);
+    theme.colors.foreground = p.c("surface-foreground");
+    theme.colors.muted_foreground = p.c("surface-muted-foreground");
+    theme.colors.caret = p.c("surface-foreground");
+    theme.colors.selection = p.c("interactive-selection").opacity(0.55);
+    // Chrome's 500 ms caret blink, stopping after 5 s idle so a quiet window draws nothing.
+    theme.cursor_blink =
+        gpui_kit::component::input::CursorBlink::blinking(std::time::Duration::from_millis(500))
+            .with_idle_timeout(std::time::Duration::from_secs(5));
+    gpui_kit::component::Theme::sync_base(cx);
+}
+
+/// The editor state: auto-growing, Enter submits.
+pub fn editor_state(
+    window: &mut gpui_kit::Window,
+    cx: &mut Context<TextareaState>,
+) -> TextareaState {
+    TextareaState::new(window, cx)
+        .auto_grow(1, MAX_LINES)
+        .placeholder(PLACEHOLDER)
+        .submit_on_enter(true)
+}
+
+pub fn render(
+    viewport_width: f32,
+    focused: bool,
+    editor_state: &Entity<TextareaState>,
+    can_send: bool,
+    cx: &Context<Shell>,
+) -> impl IntoElement {
     let ui = Ui::get(cx);
     let p = &ui.palette;
     let pad = chat_column_padding(viewport_width, ui.spacing.padding_scale);
@@ -41,16 +85,20 @@ pub fn render(viewport_width: f32, focused: bool, cx: &App) -> impl IntoElement 
             inset: false,
         });
     }
+    // `min-h-[52px] px-3 pt-3 pb-2`, `typography-ui-label` (14 px / 20 px). The textarea pads
+    // itself 8 px across and 2 px down at this size, so the wrapper keeps the difference.
     let editor = div()
         .flex_1()
-        .min_h_0()
-        .pt_3()
-        .px_3()
-        .pb_2()
-        .text_size(px(14.))
-        .line_height(px(21.))
-        .text_color(p.c("muted-foreground"))
-        .child(PLACEHOLDER);
+        .min_h(px(52.))
+        .pt(px(12. - 2.))
+        .px(px(12. - 8.))
+        .pb(px(8. - 2.))
+        .child(
+            Textarea::new(editor_state)
+                .appearance(false)
+                .bordered(false)
+                .with_size(Size::Size(px(16.))),
+        );
     let model = div()
         .flex()
         .flex_none()
@@ -98,12 +146,19 @@ pub fn render(viewport_width: f32, focused: bool, cx: &App) -> impl IntoElement 
                 .child(model),
         )
         .child(
-            div().opacity(0.3).child(
-                IconButton::new("send", "send-plane-2")
-                    .size(24.)
-                    .tone(Tone::Foreground)
-                    .radius(0.),
-            ),
+            div()
+                .id("send")
+                .opacity(if can_send { 1.0 } else { 0.3 })
+                .when(can_send, |d| {
+                    d.cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+                })
+                .child(
+                    IconButton::new("send-icon", "send-plane-2")
+                        .size(24.)
+                        .tone(Tone::Foreground)
+                        .radius(0.),
+                ),
         );
     let card = div()
         .flex()

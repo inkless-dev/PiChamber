@@ -8,13 +8,14 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
+use pc_client::SendError;
 use pc_client::{
     ClientError, Drained, EventStream, HttpClient, Inbox, Item, LinkStatus, ResumePoint, Secret,
     StreamConfig, Waker, Workers,
 };
-use pc_protocol::rest::{RuntimeHealth, SessionDetailResponse, SessionListResponse};
+use pc_protocol::rest::{PromptResult, RuntimeHealth, SessionDetailResponse, SessionListResponse};
 use pc_protocol::server::UiSettings;
-use pc_sync::{Changes, Hydration, LoadError, Store};
+use pc_sync::{Changes, Hydration, LoadError, SendOutcome, SendRefused, SendRequest, Store};
 
 use crate::model::{Project, SessionRow, ShellModel};
 
@@ -32,6 +33,10 @@ pub enum Reply {
         id: String,
         // Boxed: a detail is large and the other replies are small.
         result: Box<Result<SessionDetailResponse, ClientError>>,
+    },
+    Send {
+        operation_id: String,
+        result: Box<Result<PromptResult, SendError>>,
     },
 }
 
@@ -96,6 +101,11 @@ impl Live {
         if !self.store.begin_hydrate(id) {
             return;
         }
+        self.request_detail(id);
+    }
+
+    /// GET a detail the store already marked `Loading` (`begin_hydrate` or a recovery claim).
+    fn request_detail(&mut self, id: &str) {
         let directory = self.store.catalog().get(id).map(|e| e.directory.clone());
         let id = id.to_string();
         self.fetch(move |h| Reply::Detail {
@@ -150,6 +160,28 @@ impl Live {
         {
             self.fetch_detail(id);
         }
+    }
+
+    /// Send a prompt to `session_id`: the user row appears now (optimistic), the POST runs on a
+    /// worker and its outcome reconciles the row (`Store::begin_send`).
+    pub fn send(&mut self, session_id: &str, text: &str) -> Result<(), SendRefused> {
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let (input, _changes) = self.store.begin_send(SendRequest {
+            session_id: session_id.to_string(),
+            text: text.to_string(),
+            kind: pc_protocol::enums::SendKind::Prompt,
+            operation_id: operation_id.clone(),
+        })?;
+        let directory = self
+            .store
+            .catalog()
+            .get(session_id)
+            .map(|e| e.directory.clone());
+        self.fetch(move |h| Reply::Send {
+            result: Box::new(h.send_prompt(&input, directory.as_deref())),
+            operation_id,
+        });
+        Ok(())
     }
 
     /// Apply up to one frame's worth of queued items.
@@ -236,18 +268,40 @@ impl Live {
                 Ok(list) => self.store.apply_list(&directory, &list),
                 Err(e) => self.store.on_list_failed(&directory, &e.to_string()),
             },
+            Reply::Send {
+                operation_id,
+                result,
+            } => {
+                let outcome = match *result {
+                    Ok(reply) => SendOutcome::Accepted(reply),
+                    Err(SendError::Rejected(e)) => SendOutcome::Rejected {
+                        code: e.code().cloned(),
+                        message: e.to_string(),
+                    },
+                    Err(e @ SendError::Unconfirmed { .. }) => SendOutcome::Unconfirmed {
+                        reason: e.to_string(),
+                    },
+                };
+                if let SendOutcome::Rejected { message, .. } = &outcome {
+                    log::warn!("send rejected: {message}");
+                }
+                self.store.on_send_result(&operation_id, outcome)
+            }
             Reply::Detail { id, result } => match *result {
                 Ok(detail) => self.store.apply_detail(&detail).unwrap_or_else(|rejected| {
                     log::warn!("detail {id} rejected: {rejected:?}");
                     Changes::default()
                 }),
-                Err(e) => self.store.on_detail_failed(
-                    &id,
-                    LoadError {
-                        code: e.code().cloned(),
-                        message: e.to_string(),
-                    },
-                ),
+                Err(e) => {
+                    log::warn!("detail {id}: {e}");
+                    self.store.on_detail_failed(
+                        &id,
+                        LoadError {
+                            code: e.code().cloned(),
+                            message: e.to_string(),
+                        },
+                    )
+                }
             },
         }
     }
@@ -258,8 +312,9 @@ impl Live {
             .sessions
             .iter()
             .any(|s| Some(s.session_id.as_str()) == selected);
+        // Claims are already `Loading`; `fetch_detail` would refuse them (`begin_hydrate`).
         for id in self.store.next_rehydrations() {
-            self.fetch_detail(&id);
+            self.request_detail(&id);
         }
         let relist: BTreeSet<String> = changes.relist_directories.iter().cloned().collect();
         for d in relist {

@@ -2,11 +2,13 @@
 //! (`MainLayout.tsx` desktop arrangement).
 
 use futures::StreamExt;
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
     StatefulInteractiveElement, Styled, Window, div, list, px,
 };
+use gpui_kit::{AppContext, Entity};
 use pc_sync::Transcript;
 use pc_ui::Ui;
 
@@ -34,12 +36,35 @@ pub struct Shell {
     jump: pc_ui::motion::Toggle,
     /// Wakes the reveal at the next word boundary (dropping it cancels).
     reveal_timer: Option<gpui_kit::Task<()>>,
+    /// The composer's editor.
+    composer: Entity<TextareaState>,
     /// Initial scroll offset (`--scroll`), applied once the transcript has been laid out.
     pending_scroll: Option<f32>,
 }
 
 impl Shell {
-    pub fn new(model: ShellModel, transcript: Option<Transcript>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        model: ShellModel,
+        transcript: Option<Transcript>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let composer = cx.new(|cx| composer::editor_state(window, cx));
+        cx.subscribe_in(
+            &composer,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter {
+                    secondary: false,
+                    shift: false,
+                } => this.submit(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        )
+        .detach();
+        // The web UI autofocuses the composer when a session opens.
+        composer.update(cx, |state, cx| state.focus(window, cx));
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
         // Transport and asset threads ping this channel; the UI thread then redraws, and the
         // redraw drains whatever arrived.
@@ -70,6 +95,7 @@ impl Shell {
             hovered_assistant: None,
             jump: pc_ui::motion::Toggle::new(false, pc_ui::motion::tween::FAST),
             reveal_timer: None,
+            composer,
             pending_scroll: None,
         }
     }
@@ -198,6 +224,42 @@ impl Shell {
         } else {
             self.reveal_timer = None;
         }
+    }
+
+    /// The composer has text and there is a session to send it to.
+    fn can_send(&self, cx: &gpui_kit::App) -> bool {
+        self.live
+            .as_ref()
+            .and_then(|l| l.store.selected())
+            .is_some()
+            && !self.composer.read(cx).value().trim().is_empty()
+    }
+
+    /// Send the composer's text to the open session, clear it and follow the reply
+    /// (`scrollToBottomOnSend`).
+    pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value().trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let Some(session) = live.store.selected().map(str::to_string) else {
+            return;
+        };
+        match live.send(&session, &text) {
+            Ok(()) => {
+                self.composer
+                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.jump_to_latest(cx);
+            }
+            Err(refused) => log::warn!(
+                "send refused: {refused:?} (hydration {:?})",
+                live.store.hydration(&session)
+            ),
+        }
+        cx.notify();
     }
 
     /// "Scroll to bottom": follow the tail again (`resumeToLatest`).
@@ -372,7 +434,13 @@ impl Render for Shell {
                     })
                     .children(jump),
             )
-            .child(composer::render(viewport_width, focused, cx));
+            .child(composer::render(
+                viewport_width,
+                focused,
+                &self.composer,
+                self.can_send(cx),
+                cx,
+            ));
         let body = div()
             .flex()
             .flex_1()
