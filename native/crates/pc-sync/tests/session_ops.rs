@@ -687,3 +687,20 @@ fn an_unconfirmed_steer_stays_a_chip_and_a_hydration_does_not_invent_a_row() {
     assert_eq!(s.queued_chips(SID).items.len(), 0);
     assert_eq!(t(&s).messages().len(), 1);
 }
+
+/// `applyDetailMessageCount`: hydrating a listed session keeps its title when the
+/// detail's record has none (the daemon's live record often omits it).
+#[test]
+fn detail_without_title_keeps_the_listed_title() {
+    let mut s = store();
+    s.apply_list("/work", &list(vec![row(SID, "Listed title", false)]));
+    s.apply_detail(&detail(
+        0,
+        json!([]),
+        json!({"session": {"messageCount": 3}}),
+    ))
+    .expect("detail");
+    let entry = s.catalog().get(SID).expect("row");
+    assert_eq!(entry.title.as_deref(), Some("Listed title"));
+    assert_eq!(entry.message_count, Some(3));
+}

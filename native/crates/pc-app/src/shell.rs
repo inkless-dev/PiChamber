@@ -190,6 +190,11 @@ impl Shell {
             .choices
             .effective(&id, model.as_ref(), thinking.as_ref(), providers);
         let label = match &e.model {
+            // React adopts a session's model only when the catalog lists it
+            // (`tryApplyModelSelection`); `unknown/unknown` stays "Select model".
+            Some(m) if live.providers.is_some() && selection::find(providers, m).is_none() => {
+                "Select model".into()
+            }
             Some(m) if live.providers.is_some() => selection::display_name(providers, m),
             // Until the catalog loads: the footer's id-derived name.
             Some(m) => timeline::model_label(&m.model_id),

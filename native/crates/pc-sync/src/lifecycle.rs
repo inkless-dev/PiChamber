@@ -128,9 +128,18 @@ impl Store {
         let mut changes = Changes::default();
         self.collect(&id, &mut changes);
         let t = &self.transcripts[&id];
+        let known = self.catalog.get(&id).is_some();
         let entry = self.catalog.upsert_stub(&id, &detail.session.directory);
         let before = entry.clone();
-        entry.adopt_session(&detail.session);
+        if known {
+            // `applyDetailMessageCount`: a detail backfills the count only. Its record can
+            // omit the title (the live daemon's), which must not erase the listed one.
+            if detail.session.message_count.is_some() {
+                entry.message_count = detail.session.message_count;
+            }
+        } else {
+            entry.adopt_session(&detail.session);
+        }
         // A fetch cannot undo an in-flight optimistic rename or archive.
         self.ops.overlay(entry);
         entry.lifecycle = t.lifecycle.clone();
