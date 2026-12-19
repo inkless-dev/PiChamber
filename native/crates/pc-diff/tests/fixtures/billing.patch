@@ -1,0 +1,19 @@
+diff --git a/billing.ts b/billing.ts
+index f5ba6c3..ccf1ddb 100644
+--- a/billing.ts
++++ b/billing.ts
+@@ -1,6 +1,7 @@
+ export interface Invoice {
+   id: string;
+   amount: number;
++  paidAt?: string;
+ }
+ 
+ export function total(invoices: Invoice[]): number {
+@@ -8,5 +9,5 @@ export function total(invoices: Invoice[]): number {
+ }
+ 
+ export function formatAmount(amount: number): string {
+-  return `$${amount}`;
++  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(amount);
+ }

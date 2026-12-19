@@ -1,0 +1,14 @@
+diff --git a/settings.ts b/settings.ts
+index ee831cc..91205e1 100644
+--- a/settings.ts
++++ b/settings.ts
+@@ -1,7 +1,7 @@
+ export const defaults = {
+-  theme: 'light',
++  theme: 'system',
+   fontSize: 14,
+-  autosave: false,
++  autosave: true,
+ };
+ 
+ export function loadSettings() {

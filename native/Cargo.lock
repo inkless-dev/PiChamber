@@ -5403,6 +5403,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pc-diff"
+version = "0.1.0"
+dependencies = [
+ "pc-markdown",
+ "similar",
+]
+
+[[package]]
 name = "pc-git"
 version = "0.1.0"
 dependencies = [
