@@ -1,0 +1,1 @@
+{"original":"","modified":"export interface Invoice {\n  id: string;\n  amount: number;\n}\n\nexport function total(invoices: Invoice[]): number {\n  return invoices.reduce((sum, invoice) => sum + invoice.amount, 0);\n}\n\nexport function formatAmount(amount: number): string {\n  return `$${amount}`;\n}\n","isBinary":false}

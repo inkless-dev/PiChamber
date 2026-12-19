@@ -1,0 +1,1 @@
+{"diff":"diff --git a/src/lib/untracked.ts b/src/lib/untracked.ts\nnew file mode 100644\nindex 0000000..ad1d380\n--- /dev/null\n+++ b/src/lib/untracked.ts\n@@ -0,0 +1 @@\n+export const x = 1;\n"}

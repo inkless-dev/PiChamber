@@ -1,0 +1,1 @@
+{"diff":"diff --git a/retry.ts b/retry.ts\nnew file mode 100644\nindex 0000000..f6a1f54\n--- /dev/null\n+++ b/retry.ts\n@@ -0,0 +1,3 @@\n+export function retry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {\n+  return fn().catch((error) => (attempts > 1 ? retry(fn, attempts - 1) : Promise.reject(error)));\n+}\n"}

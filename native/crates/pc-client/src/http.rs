@@ -336,7 +336,11 @@ impl HttpClient {
         }
         let result = match (method, body) {
             (Method::Get, _) => prepare!(agent.get(url)).call(),
-            (Method::Delete, _) => prepare!(agent.delete(url)).call(),
+            // Some DELETE routes (Git branches, remotes, worktrees) read a JSON body.
+            (Method::Delete, Some(b)) => {
+                send(prepare!(agent.delete(url)).force_send_body(), Some(b))
+            }
+            (Method::Delete, None) => prepare!(agent.delete(url)).call(),
             (Method::Post, b) => send(prepare!(agent.post(url)), b),
             (Method::Put, b) => send(prepare!(agent.put(url)), b),
             (Method::Patch, b) => send(prepare!(agent.patch(url)), b),

@@ -1,0 +1,1 @@
+{"current":"main","tracking":"origin/main","ahead":1,"behind":0,"files":[{"path":"a.txt","index":"U","working_dir":"U"}],"isClean":false,"diffStats":{"a.txt":{"insertions":4,"deletions":0}},"mergeInProgress":{"head":"a0463ab","message":"Merge branch 'side'"},"rebaseInProgress":null}

@@ -1,0 +1,1 @@
+{"diff":"diff --git a/settings.ts b/settings.ts\nindex e27a5be..91205e1 100644\n--- a/settings.ts\n+++ b/settings.ts\n@@ -1,7 +1,7 @@\n export const defaults = {\n   theme: 'system',\n   fontSize: 14,\n-  autosave: false,\n+  autosave: true,\n };\n \n export function loadSettings() {\n"}

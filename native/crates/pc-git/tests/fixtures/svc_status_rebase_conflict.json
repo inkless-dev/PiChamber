@@ -1,0 +1,1 @@
+{"current":"HEAD","tracking":null,"ahead":1,"behind":0,"files":[{"path":"a.txt","index":"U","working_dir":"U"}],"isClean":false,"diffStats":{"a.txt":{"insertions":4,"deletions":0}},"mergeInProgress":null,"rebaseInProgress":{"headName":"side","onto":"b788c7b"}}

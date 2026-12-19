@@ -1,0 +1,1 @@
+{"statusPorcelain":"UU a.txt","unmergedFiles":["a.txt"],"diff":"diff --cc a.txt\nindex ba2906d,2299c37..0000000\n--- a/a.txt\n+++ b/a.txt\n@@@ -1,1 -1,1 +1,5 @@@\n++<<<<<<< HEAD\n +main\n++=======\n+ side\n++>>>>>>> side","headInfo":"MERGE_HEAD: a0463ab0598b66425a1394da48809c2985d1145a\nMerge branch 'side'\n\n# Conflicts:\n#\ta.txt","operation":"merge"}

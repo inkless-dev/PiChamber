@@ -5403,6 +5403,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pc-git"
+version = "0.1.0"
+dependencies = [
+ "pc-client",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pc-markdown"
 version = "0.1.0"
 dependencies = [

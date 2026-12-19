@@ -1,0 +1,15 @@
+[package]
+name = "pc-git"
+description = "Git panel data layer: /api/git/* wire models, the blocking GitApi client and the GitStatusModel view-model."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pc-client.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

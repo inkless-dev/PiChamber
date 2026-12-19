@@ -1,0 +1,1 @@
+{"success":true,"pushed":[{"deleted":false,"tag":false,"branch":true,"new":true,"alreadyUpdated":false,"local":"refs/heads/feature/x","remote":"refs/heads/feature/x"}],"repo":"/tmp/opencode/pcgit-capture/work/origin.git","ref":{"local":"refs/remotes/origin/feature/x"}}
