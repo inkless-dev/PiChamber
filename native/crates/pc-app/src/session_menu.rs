@@ -1,8 +1,8 @@
 //! A session row's actions (`SessionNodeContextMenu.tsx`): the right-click menu, inline
 //! rename (`SessionNodeItem`'s rename form) and their calls through `Live`.
 //!
-//! Not yet here: Pin, Snooze, Export Markdown, Open in Mini Chat window, and the
-//! delete confirmation dialog (Delete asks nothing yet).
+//! Not yet here: Pin, Snooze, Export Markdown, Open in Mini Chat window, and Delete
+//! (held back until its confirmation dialog exists).
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
@@ -30,6 +30,8 @@ enum Item {
     Rename,
     CopyId,
     Archive,
+    /// Not offered until the confirmation dialog exists (see the module doc).
+    #[allow(dead_code)]
     Delete,
 }
 
@@ -86,7 +88,7 @@ pub fn render(menu: &RowMenu, cx: &Context<Shell>) -> AnyElement {
         .child(item(Item::CopyId, "file-copy", "Copy session ID"))
         .child(div().mx(px(-4.)).my(px(2.)).h(px(1.)).bg(p.c("border")))
         .child(item(Item::Archive, "inbox-archive", "Archive"))
-        .child(item(Item::Delete, "delete-bin", "Delete"))
+        // Delete stays out until its confirmation dialog exists: it is permanent.
         .into_any_element()
 }
 
