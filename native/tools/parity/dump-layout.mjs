@@ -2,7 +2,8 @@
 // Dump the React UI's computed layout as a spec for native screens.
 //
 // Usage: node native/tools/parity/dump-layout.mjs <url-path> <out.json> [--theme dark|light]
-//          [--selector css] [--wait "text"] [--width 1440 --height 900]
+//          [--selector css] [--wait "text"] [--click "text"] [--width 1440 --height 900]
+// --click clicks the first visible element containing the text (e.g. to expand a tool rail).
 // Writes every visible element under --selector (default: body) with its box, text, font,
 // colours, borders, radius and padding as Chrome computed them, plus a PNG next to the JSON.
 
@@ -23,6 +24,7 @@ const opt = (name, fallback) => {
 const theme = opt('theme', 'dark');
 const selector = opt('selector', 'body');
 const waitText = opt('wait', null);
+const clickText = opt('click', null);
 const width = Number(opt('width', 1440));
 const height = Number(opt('height', 900));
 const base = opt('base', 'http://127.0.0.1:5180');
@@ -36,6 +38,10 @@ const browser = await chromium.launch({ executablePath, args: ['--force-color-pr
 const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, colorScheme: theme });
 await page.goto(base + path, { waitUntil: 'networkidle' });
 if (waitText) await page.getByText(waitText, { exact: false }).first().waitFor({ timeout: 30_000 });
+if (clickText) {
+  await page.getByText(clickText, { exact: false }).first().click();
+  await page.mouse.move(width - 1, height - 1);
+}
 await page.waitForTimeout(800);
 
 const nodes = await page.evaluate((sel) => {
