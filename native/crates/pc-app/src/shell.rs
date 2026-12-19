@@ -2,9 +2,10 @@
 //! (`MainLayout.tsx` desktop arrangement).
 
 use futures::StreamExt;
+use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle,
-    StatefulInteractiveElement, Styled, Window, div, point, px,
+    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
+    Styled, Window, div, list, px,
 };
 use pc_sync::Transcript;
 use pc_ui::Ui;
@@ -27,7 +28,8 @@ pub struct Shell {
     wake: Wake,
     sidebar_open: bool,
     focus: FocusHandle,
-    scroll: ScrollHandle,
+    /// The assistant message under the pointer (its items share one hover).
+    hovered_assistant: Option<String>,
     /// Initial scroll offset (`--scroll`), applied once the transcript has been laid out.
     pending_scroll: Option<f32>,
 }
@@ -61,7 +63,7 @@ impl Shell {
             wake,
             sidebar_open: true,
             focus: cx.focus_handle(),
-            scroll: ScrollHandle::new(),
+            hovered_assistant: None,
             pending_scroll: None,
         }
     }
@@ -94,6 +96,56 @@ impl Shell {
 
     pub fn scroll_to(&mut self, y: f32) {
         self.pending_scroll = Some(y);
+        self.timeline.measure_all = true;
+    }
+
+    /// The open transcript: the store's selected session, or the `--detail` one.
+    fn transcript(&self) -> Option<&Transcript> {
+        match &self.live {
+            Some(live) => live
+                .store
+                .selected()
+                .and_then(|id| live.store.transcript(id)),
+            None => self.transcript.as_ref(),
+        }
+    }
+
+    /// One list item, built only when it is in or near the viewport.
+    fn render_item(
+        &mut self,
+        ix: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (rows, items) = self.timeline.snapshot();
+        let Some(item) = items.get(ix) else {
+            return div().into_any_element();
+        };
+        let dark = Ui::get(cx).palette.dark;
+        let mut logos = timeline::Logos::new();
+        if let Some(provider) = timeline::item_provider(item, &rows)
+            && let Some(image) = self.icons.logo(&provider, dark)
+        {
+            logos.insert(provider, image);
+        }
+        let Some(t) = self.transcript() else {
+            return div().into_any_element();
+        };
+        let c = timeline::ItemCx {
+            rows: &rows,
+            t,
+            logos: &logos,
+            now: now_ms(),
+            viewport_height: f32::from(window.viewport_size().height),
+            hovered: self.hovered_assistant.as_deref(),
+        };
+        // Each item is a layout root; this wrapper gives the column (`mx_auto`) a parent to centre in.
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .child(timeline::render_item(item, &c, cx))
+            .into_any_element()
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
@@ -117,6 +169,21 @@ impl Shell {
     /// Open every turn's activity rail (parity captures).
     pub fn expand_all(&mut self) {
         self.timeline.expand_all = true;
+    }
+
+    /// The pointer entered or left part of an assistant message.
+    pub fn hover_assistant(&mut self, key: &str, hovered: bool, cx: &mut Context<Self>) {
+        let next = if hovered {
+            Some(key.to_string())
+        } else if self.hovered_assistant.as_deref() == Some(key) {
+            None
+        } else {
+            return;
+        };
+        if self.hovered_assistant != next {
+            self.hovered_assistant = next;
+            cx.notify();
+        }
     }
 
     /// Open or close a turn's activity rail.
@@ -147,6 +214,7 @@ impl Render for Shell {
         // The web UI autofocuses the composer when a session opens; the editor (N1.8) will own
         // a real focus handle.
         let focused = true;
+        // Borrow the transcript next to (not through) `self.timeline`.
         let transcript = match &self.live {
             Some(live) => live
                 .store
@@ -154,13 +222,18 @@ impl Render for Shell {
                 .and_then(|id| live.store.transcript(id)),
             None => self.transcript.as_ref(),
         };
-        if let Some(y) = self.pending_scroll
-            && f32::from(self.scroll.max_offset().y) > 0.0
-        {
-            self.scroll.set_offset(point(px(0.), px(-y)));
-            self.pending_scroll = None;
-        } else if self.pending_scroll.is_some() {
-            cx.notify();
+        let has_transcript = transcript.is_some();
+        if let Some(t) = transcript {
+            self.timeline.sync(t);
+        }
+        // `--scroll`: once every row is measured, scroll by pixels.
+        if let Some(y) = self.pending_scroll {
+            if self.timeline.list.is_scrolled_to_end().is_some() {
+                self.timeline.list.scroll_by(px(y));
+                self.pending_scroll = None;
+            } else {
+                cx.notify();
+            }
         }
 
         let chat = div()
@@ -174,22 +247,17 @@ impl Render for Shell {
             .bg(bg)
             .child(
                 div()
-                    .id("timeline")
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .children(transcript.map(|t| {
-                        let rows = self.timeline.rows(t);
-                        let dark = Ui::get(cx).palette.dark;
-                        let mut logos = timeline::Logos::new();
-                        for provider in timeline::providers(&rows) {
-                            if let Some(image) = self.icons.logo(&provider, dark) {
-                                logos.insert(provider, image);
-                            }
-                        }
-                        timeline::render(&rows, t, &logos, now, cx)
-                    })),
+                    .when(has_transcript, |d| {
+                        d.child(
+                            list(self.timeline.list.clone(), cx.processor(Self::render_item))
+                                .flex_1()
+                                .min_h_0(),
+                        )
+                    }),
             )
             .child(composer::render(viewport_width, focused, cx));
         let body = div()

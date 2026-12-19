@@ -10,6 +10,12 @@ use gpui_kit::{
     AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, px,
 };
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use pc_markdown::Block;
+
+use gpui_kit::{FollowMode, ListAlignment, ListState};
 use pc_sync::Transcript;
 use pc_sync::model::Ms;
 use pc_timeline::rows::{AssistantRow, Footer};
@@ -47,8 +53,8 @@ pub fn providers(rows: &[Row]) -> Vec<String> {
     out
 }
 
-/// One session's projection plus its per-turn view state (rail disclosure).
-#[derive(Default)]
+/// One session's projection plus its per-turn view state (rail disclosure), and the virtual
+/// list that draws it: only rows in (and near) the viewport are built each frame.
 pub struct TimelineState {
     cache: TimelineCache,
     pub views: ViewStates,
@@ -56,6 +62,145 @@ pub struct TimelineState {
     version: Option<u64>,
     /// Open every rail (`--expand`, for parity captures).
     pub expand_all: bool,
+    /// The virtual list over `items`.
+    pub list: ListState,
+    /// The drawn rows (closed rails and ungrouped rows dropped), shared with the item renderer.
+    shown: Rc<Vec<Row>>,
+    /// List items: top spacer, rows (assistant text split into Markdown blocks), bottom spacer.
+    items: Rc<Vec<Item>>,
+    /// Parsed Markdown by body-part key, with the text it was parsed from.
+    parsed: HashMap<String, (String, Rc<Vec<Block>>)>,
+    /// (session, transcript version, disclosure generation) `shown` was built for.
+    shown_for: Option<(String, u64, u64)>,
+    /// Bumped whenever a disclosure changes.
+    generation: u64,
+    /// Measure every row on (re)load so pixel offsets are exact (`--scroll` captures).
+    pub measure_all: bool,
+}
+
+/// Rows built beyond the viewport edges, so scrolling never shows unbuilt space.
+const OVERDRAW: f32 = 800.0;
+
+/// One virtual-list item. A long assistant message is many items (one per Markdown block), so
+/// a frame builds and lays out only the blocks near the viewport.
+#[derive(Clone, Debug)]
+pub enum Item {
+    Top,
+    Bottom,
+    /// A whole row by index into the shown rows.
+    Row(usize),
+    /// One block of an assistant row's text part.
+    Block(BlockItem),
+    /// An assistant row's error banner and footer.
+    End(usize),
+}
+
+#[derive(Clone, Debug)]
+pub struct BlockItem {
+    pub row: usize,
+    /// The text part's blocks; `index` is this item's block (`None`: an empty part).
+    pub blocks: Rc<Vec<Block>>,
+    pub index: Option<usize>,
+    /// The row's first text part (later parts sit 8 px below the previous one).
+    pub first_part: bool,
+    /// Settled text is highlighted; streaming text is not.
+    pub settled: bool,
+}
+
+impl BlockItem {
+    fn first(&self) -> bool {
+        self.index.is_none_or(|i| i == 0)
+    }
+
+    fn last(&self) -> bool {
+        self.index.is_none_or(|i| i + 1 == self.blocks.len())
+    }
+
+    fn block(&self) -> Option<&Block> {
+        self.index.and_then(|i| self.blocks.get(i))
+    }
+
+    fn prev_bottom(&self) -> Option<f32> {
+        let i = self.index?.checked_sub(1)?;
+        self.blocks.get(i).map(md_view::bottom_margin)
+    }
+}
+
+/// Whether two items draw the same thing (so the list keeps the old one's measured height).
+fn same_item(a: &Item, old_rows: &[Row], b: &Item, new_rows: &[Row]) -> bool {
+    match (a, b) {
+        (Item::Top, Item::Top) | (Item::Bottom, Item::Bottom) => true,
+        (Item::Row(x), Item::Row(y)) => old_rows.get(*x) == new_rows.get(*y),
+        (Item::End(x), Item::End(y)) => match (old_rows.get(*x), new_rows.get(*y)) {
+            (Some(r), Some(s)) => match (&r.kind, &s.kind) {
+                (RowKind::Assistant(p), RowKind::Assistant(q)) => {
+                    r.key == s.key
+                        && p.error == q.error
+                        && p.footer == q.footer
+                        && p.working == q.working
+                }
+                _ => false,
+            },
+            _ => false,
+        },
+        (Item::Block(x), Item::Block(y)) => {
+            old_rows.get(x.row).map(|r| &r.key) == new_rows.get(y.row).map(|r| &r.key)
+                && x.index == y.index
+                && x.first_part == y.first_part
+                && x.settled == y.settled
+                && x.last() == y.last()
+                && (Rc::ptr_eq(&x.blocks, &y.blocks)
+                    || (x.block() == y.block() && x.prev_bottom() == y.prev_bottom()))
+        }
+        _ => false,
+    }
+}
+
+/// The changed middle between two item lists: `(prefix, old_end, new_end)`.
+fn changed_items(
+    old: &[Item],
+    old_rows: &[Row],
+    new: &[Item],
+    new_rows: &[Row],
+) -> (usize, usize, usize) {
+    let same = |a: &Item, b: &Item| same_item(a, old_rows, b, new_rows);
+    let prefix = old.iter().zip(new).take_while(|(a, b)| same(a, b)).count();
+    let max_suffix = old.len().min(new.len()) - prefix;
+    let suffix = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| same(a, b))
+        .count();
+    (prefix, old.len() - suffix, new.len() - suffix)
+}
+
+impl Default for TimelineState {
+    fn default() -> Self {
+        Self {
+            cache: TimelineCache::default(),
+            views: ViewStates::default(),
+            session: None,
+            version: None,
+            expand_all: false,
+            list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
+            shown: Rc::default(),
+            items: Rc::default(),
+            parsed: HashMap::new(),
+            shown_for: None,
+            generation: 0,
+            measure_all: false,
+        }
+    }
+}
+
+/// Whether a row draws anything.
+fn drawn(row: &Row) -> bool {
+    !matches!(
+        row.kind,
+        RowKind::Rail { open: false, .. } | RowKind::Ungrouped(_)
+    )
 }
 
 impl TimelineState {
@@ -78,6 +223,7 @@ impl TimelineState {
                 for view in self.views.turns.values_mut() {
                     if !view.disclosure.is_expanded() {
                         view.disclosure.toggle();
+                        self.generation += 1;
                     }
                 }
             }
@@ -92,20 +238,150 @@ impl TimelineState {
     pub fn toggle(&mut self, turn_id: &str) {
         if let Some(view) = self.views.turns.get_mut(turn_id) {
             view.disclosure.toggle();
+            self.generation += 1;
         }
+    }
+
+    /// Bring the list up to date with `t`: a new session reloads it (at the bottom, following
+    /// the tail, as the web UI enters a session); a change splices only the rows that differ,
+    /// so measured heights elsewhere and the scroll anchor survive.
+    pub fn sync(&mut self, t: &Transcript) {
+        let stamp = (t.session_id().to_string(), t.version(), self.generation);
+        if self.shown_for.as_ref() == Some(&stamp) {
+            return;
+        }
+        let same_session = self.shown_for.as_ref().map(|s| s.0.as_str()) == Some(t.session_id());
+        let rows: Vec<Row> = self.rows(t).into_iter().filter(drawn).collect();
+        // `rows` may have reset the views (new session); key on the generation after it.
+        let stamp = (stamp.0, stamp.1, self.generation);
+        let items = self.items_for(&rows, t);
+        if same_session {
+            let (start, old_end, new_end) = changed_items(&self.items, &self.shown, &items, &rows);
+            if start != old_end || start != new_end {
+                self.list.splice(start..old_end, new_end - start);
+            }
+        } else {
+            self.list = ListState::new(items.len(), ListAlignment::Top, px(OVERDRAW));
+            if self.measure_all {
+                self.list = self.list.clone().measure_all();
+            } else {
+                self.list.set_follow_mode(FollowMode::Tail);
+            }
+        }
+        self.shown = Rc::new(rows);
+        self.items = Rc::new(items);
+        self.shown_for = Some(stamp);
+    }
+
+    /// Flatten rows into list items, reusing parsed Markdown whose text is unchanged.
+    fn items_for(&mut self, rows: &[Row], t: &Transcript) -> Vec<Item> {
+        let mut parsed = HashMap::with_capacity(self.parsed.len());
+        let mut items = vec![Item::Top];
+        for (ix, row) in rows.iter().enumerate() {
+            let RowKind::Assistant(a) = &row.kind else {
+                items.push(Item::Row(ix));
+                continue;
+            };
+            let settled = a.liveness == pc_timeline::Liveness::Settled;
+            let mut first_part = true;
+            for part in &a.parts {
+                if !matches!(part.kind, BodyKind::Text { .. }) {
+                    continue;
+                }
+                let text = part_text(t, part);
+                let blocks = match self.parsed.remove(&part.key) {
+                    Some((old, blocks)) if old == text => blocks,
+                    _ => Rc::new(pc_markdown::parse(text)),
+                };
+                let item = |index| {
+                    Item::Block(BlockItem {
+                        row: ix,
+                        blocks: Rc::clone(&blocks),
+                        index,
+                        first_part,
+                        settled,
+                    })
+                };
+                if blocks.is_empty() {
+                    items.push(item(None));
+                } else {
+                    items.extend((0..blocks.len()).map(|i| item(Some(i))));
+                }
+                parsed.insert(part.key.clone(), (text.to_string(), blocks));
+                first_part = false;
+            }
+            if a.error.is_some() || a.footer.is_some() {
+                items.push(Item::End(ix));
+            }
+        }
+        items.push(Item::Bottom);
+        self.parsed = parsed;
+        items
+    }
+
+    /// The current rows and items, shared with the item renderer.
+    pub fn snapshot(&self) -> (Rc<Vec<Row>>, Rc<Vec<Item>>) {
+        (Rc::clone(&self.shown), Rc::clone(&self.items))
     }
 }
 
-pub fn render(
-    rows: &[Row],
+/// What an item needs besides itself.
+pub struct ItemCx<'a> {
+    pub rows: &'a [Row],
+    pub t: &'a Transcript,
+    pub logos: &'a Logos,
+    pub now: Ms,
+    pub viewport_height: f32,
+    /// The assistant row under the pointer (its footer actions show).
+    pub hovered: Option<&'a str>,
+}
+
+/// The provider whose logo item `item` shows, if any.
+pub fn item_provider(item: &Item, rows: &[Row]) -> Option<String> {
+    match item {
+        Item::End(ix) => rows
+            .get(*ix)
+            .and_then(|row| providers(std::slice::from_ref(row)).pop()),
+        _ => None,
+    }
+}
+
+/// One list item: the top spacer (16 px under the header), a row, an assistant block or
+/// footer, or the bottom spacer (the column's 24 px plus the web UI's `10vh` desktop runway).
+pub fn render_item(item: &Item, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
+    match item {
+        Item::Top => div().h(px(16.)).into_any_element(),
+        Item::Bottom => div()
+            .h(px(24. + c.viewport_height * 0.1))
+            .into_any_element(),
+        Item::Row(ix) => match c.rows.get(*ix) {
+            Some(row) => render_row(row, c.t, c.logos, c.now, cx),
+            None => div().into_any_element(),
+        },
+        Item::Block(b) => match c.rows.get(b.row) {
+            Some(row) => column()
+                .child(assistant_block(&row.key, b, cx))
+                .into_any_element(),
+            None => div().into_any_element(),
+        },
+        Item::End(ix) => match c.rows.get(*ix).map(|r| (&r.key, &r.kind)) {
+            Some((key, RowKind::Assistant(a))) => column()
+                .child(assistant_end(key, a, c.logos, c.hovered == Some(key), cx))
+                .into_any_element(),
+            _ => div().into_any_element(),
+        },
+    }
+}
+
+fn render_row(
+    row: &Row,
     t: &Transcript,
-    logos: &Logos,
+    _logos: &Logos,
     now: Ms,
     cx: &Context<Shell>,
 ) -> AnyElement {
-    let mut col = div().flex().flex_col().w_full().pt(px(16.)).pb(px(24.));
-    for row in rows {
-        let el: AnyElement = match &row.kind {
+    {
+        match &row.kind {
             RowKind::User {
                 parts, created_at, ..
             } => column()
@@ -116,13 +392,11 @@ pub fn render(
                 .mb(px(4.))
                 .child(header(row, status, *toggle, cx))
                 .into_any_element(),
-            RowKind::Rail { open: false, .. } => continue,
             RowKind::Rail { items, .. } => {
                 column().child(rail(items, t, now, cx)).into_any_element()
             }
-            RowKind::Assistant(a) => column()
-                .child(assistant(&row.key, a, t, logos, cx))
-                .into_any_element(),
+            // Drawn as `Item::Block`s and an `Item::End`.
+            RowKind::Assistant(_) => div().into_any_element(),
             RowKind::Notice(notice) => column()
                 .child(muted_line(format!("{notice:?}"), cx))
                 .into_any_element(),
@@ -132,11 +406,9 @@ pub fn render(
             RowKind::HistoryGate { turn_ids } => column()
                 .child(muted_line(format!("{} earlier turns", turn_ids.len()), cx))
                 .into_any_element(),
-            RowKind::Ungrouped(_) => continue,
-        };
-        col = col.child(el);
+            RowKind::Ungrouped(_) => div().into_any_element(),
+        }
     }
-    col.into_any_element()
 }
 
 fn column() -> gpui_kit::Div {
@@ -591,24 +863,50 @@ fn model_label(model_id: &str) -> String {
         .join(" ")
 }
 
-fn assistant(
+/// One Markdown block of an assistant text part. Parts are `pt-3 pb-1` (`gap-2` apart); blocks
+/// inside collapse margins like siblings (`md_view::render`), the last one's bottom dropped.
+fn assistant_block(key: &str, b: &BlockItem, cx: &Context<Shell>) -> impl IntoElement {
+    let key = key.to_string();
+    let (el, top) = match b.block() {
+        Some(block) => {
+            let (el, top) = md_view::render_block(block, &md_ctx(cx, b.settled, BODY_LH), cx);
+            (Some(el), top)
+        }
+        None => (None, 0.0),
+    };
+    let pad_top = match b.prev_bottom() {
+        Some(prev) => prev.max(top),
+        None => 12.0 + top,
+    };
+    let gap = if b.first() && !b.first_part { 8.0 } else { 0.0 };
+    div()
+        .id(SharedString::from(format!(
+            "blk-{key}-{:p}-{}",
+            Rc::as_ptr(&b.blocks),
+            b.index.unwrap_or(0)
+        )))
+        .w_full()
+        .min_w_0()
+        .mt(px(gap))
+        .pt(px(pad_top))
+        .when(b.last(), |d| d.pb(px(4.)))
+        .children(el)
+        .on_hover(
+            cx.listener(move |this, hovered: &bool, _, cx| {
+                this.hover_assistant(&key, *hovered, cx)
+            }),
+        )
+}
+
+/// An assistant row's error banner and footer.
+fn assistant_end(
     key: &str,
     a: &AssistantRow,
-    t: &Transcript,
     logos: &Logos,
-    cx: &App,
+    hovered: bool,
+    cx: &Context<Shell>,
 ) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
-    let settled = a.liveness == pc_timeline::Liveness::Settled;
-    let mut body = div().flex().flex_col().w_full().gap_2();
-    for part in &a.parts {
-        if let BodyKind::Text { .. } = part.kind {
-            let blocks = pc_markdown::parse(part_text(t, part));
-            body = body.child(div().w_full().min_w_0().pt(px(12.)).pb(px(4.)).child(
-                md_view::render(&blocks, &md_ctx(cx, settled, BODY_LH), false, cx),
-            ));
-        }
-    }
     let banner = a.error.as_ref().map(|e| {
         let (icon, bg, border, fg) = match e.tone {
             BannerTone::Error => (
@@ -647,13 +945,13 @@ fn assistant(
             )
     });
     let group: SharedString = format!("assistant-{key}").into();
+    let hover_key = key.to_string();
     div()
         .id(SharedString::from(format!("row-{key}")))
         .group(group.clone())
         .w_full()
         .flex()
         .flex_col()
-        .child(body)
         .children(banner)
         .when_some(a.footer.as_ref(), |d, f| {
             let logo = f
@@ -662,8 +960,11 @@ fn assistant(
                 .as_ref()
                 .and_then(|m| logos.get(&m.provider_id))
                 .cloned();
-            d.child(footer(key, f, logo, group, cx))
+            d.child(footer(key, f, logo, group, hovered, cx))
         })
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            this.hover_assistant(&hover_key, *hovered, cx)
+        }))
 }
 
 fn footer(
@@ -671,6 +972,7 @@ fn footer(
     f: &Footer,
     logo: Option<std::sync::Arc<gpui_kit::Image>>,
     group: SharedString,
+    hovered: bool,
     cx: &App,
 ) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
@@ -727,7 +1029,8 @@ fn footer(
                 .flex()
                 .items_center()
                 .gap(px(6.))
-                .opacity(0.)
+                // The message is several list items; hovering any of them shows the actions.
+                .opacity(if hovered { 1. } else { 0. })
                 .group_hover(group, |s| s.opacity(1.))
                 .child(round_button(format!("afork-{key}"), "git-branch", 14.))
                 .child(round_button(format!("acopy-{key}"), "file-copy", 14.))
@@ -738,6 +1041,39 @@ fn footer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn blocks(md: &str) -> Vec<Item> {
+        let blocks = Rc::new(pc_markdown::parse(md));
+        let mut items = vec![Item::Top];
+        items.extend((0..blocks.len()).map(|i| {
+            Item::Block(BlockItem {
+                row: 0,
+                blocks: Rc::clone(&blocks),
+                index: Some(i),
+                first_part: true,
+                settled: false,
+            })
+        }));
+        items.push(Item::Bottom);
+        items
+    }
+
+    #[test]
+    fn streaming_splices_only_the_growing_tail() {
+        let old = blocks("One.\n\nTwo");
+        let new = blocks("One.\n\nTwo and more.\n\nThree.");
+        // Top, "One." kept; "Two" replaced by two blocks; Bottom kept.
+        assert_eq!(changed_items(&old, &[], &new, &[]), (2, 3, 4));
+        assert_eq!(changed_items(&new, &[], &new, &[]), (5, 5, 5));
+    }
+
+    #[test]
+    fn margins_change_the_next_block() {
+        // Paragraph → heading changes the gap above the following block, so it is replaced too.
+        let old = blocks("A\n\nB");
+        let new = blocks("# A\n\nB");
+        assert_eq!(changed_items(&old, &[], &new, &[]), (1, 3, 3));
+    }
 
     #[test]
     fn labels() {

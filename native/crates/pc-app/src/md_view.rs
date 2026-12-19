@@ -70,6 +70,37 @@ pub fn render(blocks: &[Block], cx_md: &MdCtx, trim_top: bool, cx: &App) -> AnyE
         .into_any_element()
 }
 
+/// One top-level block for a virtual-list item: its element and top margin. The caller
+/// collapses margins between items with [`bottom_margin`] of the previous block.
+pub fn render_block(b: &Block, m: &MdCtx, cx: &App) -> (AnyElement, f32) {
+    let s = block(b, m, cx);
+    (s.el, s.top)
+}
+
+/// The bottom margin `block` gives a top-level block, without building it.
+pub fn bottom_margin(b: &Block) -> f32 {
+    match b {
+        Block::Paragraph(_) | Block::Html(_) => PARAGRAPH_GAP,
+        Block::Heading { level, .. } => {
+            let (scale, _, mb, _) = heading_metrics(*level);
+            mb * BODY * scale
+        }
+        Block::List { .. } | Block::BlockQuote(_) => 0.0,
+        Block::Code { .. } | Block::Table { .. } => 16.0,
+        Block::Rule => DIVIDER_GAP,
+    }
+}
+
+/// `(scale, margin-top em, margin-bottom em, colour token)` of a heading level.
+fn heading_metrics(level: u8) -> (f32, f32, f32, &'static str) {
+    match level {
+        1 => (1.125, 1.0, 0.5, "markdown-heading1"),
+        2 => (1.0625, 0.875, 0.375, "markdown-heading2"),
+        3 => (1.0, 0.75, 0.25, "markdown-heading3"),
+        _ => (1.0, 0.625, 0.25, "markdown-heading4"),
+    }
+}
+
 /// Siblings with collapsed margins; the first child's top margin is the caller's business.
 fn column(items: Vec<Spaced>) -> impl IntoElement {
     let mut col = div().flex().flex_col().w_full().min_w_0();
@@ -96,12 +127,7 @@ fn block(b: &Block, m: &MdCtx, cx: &App) -> Spaced {
             bottom: PARAGRAPH_GAP,
         },
         Block::Heading { level, content } => {
-            let (scale, mt, mb, token) = match level {
-                1 => (1.125, 1.0, 0.5, "markdown-heading1"),
-                2 => (1.0625, 0.875, 0.375, "markdown-heading2"),
-                3 => (1.0, 0.75, 0.25, "markdown-heading3"),
-                _ => (1.0, 0.625, 0.25, "markdown-heading4"),
-            };
+            let (scale, mt, mb, token) = heading_metrics(*level);
             let size = BODY * scale;
             let fallback = if *level <= 3 { "primary" } else { "foreground" };
             Spaced {
