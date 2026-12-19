@@ -4,12 +4,20 @@
 //! screens match the web UI. Colours come from `pc-theme`.
 
 pub mod assets;
+pub mod button;
 pub mod fonts;
 #[rustfmt::skip]
 mod icons_gen;
 pub mod icon;
 pub mod motion;
+pub mod palette;
+pub mod project_icon;
 pub mod tokens;
+pub mod ui;
 
 pub use assets::Assets;
+pub use button::{IconButton, Tone};
 pub use icon::Icon;
+pub use palette::Palette;
+pub use project_icon::ProjectIcon;
+pub use ui::{Typo, TypoExt, Ui};

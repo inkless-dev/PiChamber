@@ -1,6 +1,8 @@
 //! `Icon` element: a PiChamber icon tinted with a colour, like `<Icon name=".." />` in React.
 
-use gpui_kit::{App, Hsla, IntoElement, RenderOnce, Styled, Window, px, svg};
+use gpui_kit::{
+    App, Hsla, InteractiveElement, IntoElement, RenderOnce, SharedString, Styled, Window, px, svg,
+};
 
 use crate::assets::icon_path;
 
@@ -9,6 +11,7 @@ pub struct Icon {
     name: &'static str,
     size: f32,
     color: Option<Hsla>,
+    group_hover: Option<(SharedString, Hsla)>,
 }
 
 impl Icon {
@@ -18,6 +21,7 @@ impl Icon {
             name,
             size: 16.0,
             color: None,
+            group_hover: None,
         }
     }
 
@@ -31,6 +35,13 @@ impl Icon {
         self.color = Some(color.into());
         self
     }
+
+    /// Colour while the ancestor `.group(group)` is hovered. GPUI's `svg` does not inherit the
+    /// text colour, so a parent's `hover` cannot recolour the icon by itself.
+    pub fn group_hover_color(mut self, group: impl Into<SharedString>, color: Hsla) -> Self {
+        self.group_hover = Some((group.into(), color));
+        self
+    }
 }
 
 impl RenderOnce for Icon {
@@ -39,8 +50,12 @@ impl RenderOnce for Icon {
             .path(icon_path(self.name))
             .size(px(self.size))
             .flex_none();
-        match self.color {
+        let el = match self.color {
             Some(c) => el.text_color(c),
+            None => el,
+        };
+        match self.group_hover {
+            Some((group, c)) => el.group_hover(group, move |s| s.text_color(c)),
             None => el,
         }
     }

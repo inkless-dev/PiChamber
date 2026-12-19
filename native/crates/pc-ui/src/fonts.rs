@@ -53,10 +53,10 @@ pub fn resolve(
     for &name in stack {
         if is_keyword(name) {
             // Chromium only honours these generics; vendor keywords are no-ops off Apple platforms.
-            if matches!(name, "system-ui" | "sans-serif" | "monospace") {
-                if let Some(family) = generic(name) {
-                    return Some(family);
-                }
+            if matches!(name, "system-ui" | "sans-serif" | "monospace")
+                && let Some(family) = generic(name)
+            {
+                return Some(family);
             }
             continue;
         }

@@ -1,0 +1,363 @@
+//! Desktop session sidebar (workspace view): nav row, toolbar, folder list and session cards.
+//! Geometry and colours come from the React layout dump (`tools/parity/dump-layout.mjs`):
+//! `SidebarNav.tsx`, `SidebarHeader.tsx`, `SessionSidebar.tsx`, `SessionNodeItem.tsx`.
+
+use gpui_kit::{
+    BoxShadow, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, point, px,
+};
+use pc_ui::tokens::chrome::{HEADER_HEIGHT, SIDEBAR_WIDTH};
+use pc_ui::{Icon, IconButton, Palette, ProjectIcon, Typo, TypoExt, Ui};
+
+use crate::chrome::drag_region;
+use crate::model::{SessionRow, ShellModel, compact_age};
+use crate::shell::Shell;
+
+const ROW_RADIUS: f32 = 12.0; // rounded-xl
+
+pub fn render(model: &ShellModel, now: f64, cx: &mut Context<Shell>) -> impl IntoElement {
+    let p = Ui::get(cx).palette.clone();
+    div()
+        .id("sidebar")
+        .w(px(SIDEBAR_WIDTH))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .bg(p.c("sidebar"))
+        .text_color(p.c("foreground"))
+        // shadow-[inset_-2px_0_10px_-2px_rgba(0,0,0,0.06)]
+        .shadow(vec![BoxShadow {
+            color: gpui_kit::hsla(0., 0., 0., 0.06),
+            offset: point(px(-2.), px(0.)),
+            blur_radius: px(10.),
+            spread_radius: px(-2.),
+            inset: true,
+        }])
+        .child(nav_row(&p, cx))
+        .child(toolbar())
+        .child(folders(model, &p, cx))
+        .child(session_list(model, now, &p, cx))
+        .child(footer())
+}
+
+/// `SidebarNav`: New session on the left, Hide sessions on the right; the row drags the window.
+fn nav_row(p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement {
+    let (muted, fg) = (p.c("muted-foreground"), p.c("foreground"));
+    drag_region(div().id("sidebar-nav"))
+        .h(px(HEADER_HEIGHT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .pr_3()
+        .child(div().w(px(12.)).h_full().flex_none())
+        .child(
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .id("new-session")
+                        .group("new-session")
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(6.))
+                        .pl_2()
+                        .cursor_pointer()
+                        .text_color(muted)
+                        .hover(move |s| s.text_color(fg))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, _, cx| this.new_session(cx)))
+                        .child(
+                            Icon::new("chat-new")
+                                .color(muted)
+                                .group_hover_color("new-session", fg),
+                        )
+                        .child(div().typo(Typo::UiLabel).truncate().child("New session")),
+                )
+                .child(
+                    IconButton::new("hide-sessions", "layout-left")
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
+                ),
+        )
+}
+
+/// `SidebarHeader`: Add folder / Archive on the left, Search / Select on the right.
+fn toolbar() -> impl IntoElement {
+    let small = |id: &'static str, icon: &'static str| IconButton::new(id, icon).size(24.);
+    div().flex_none().px_2().py_1().child(
+        div()
+            .flex()
+            .min_h(px(32.))
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .px_2()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(small("add-folder", "folder-add"))
+                    .child(small("archive", "archive")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(small("search-sessions", "search"))
+                    .child(small("select-sessions", "checkbox-multiple")),
+            ),
+    )
+}
+
+/// Folder filter: All sessions, one row per project, Add folder.
+fn folders(model: &ShellModel, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement {
+    let mut list = div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(2.))
+        .px_2()
+        .pt_1()
+        .pb_2()
+        .border_b_1()
+        .border_color(p.c("border/40"));
+    list = list.child(
+        nav_item(
+            "all-sessions".into(),
+            model.selected_project.is_none(),
+            p,
+            NavIcon::Named("chat-history"),
+            "All sessions".into(),
+        )
+        .on_click(cx.listener(|this, _, _, cx| this.select_project(None, cx))),
+    );
+    for project in &model.projects {
+        let id = project.id.clone();
+        list = list.child(
+            nav_item(
+                SharedString::from(format!("folder-{}", project.id)),
+                model.selected_project.as_deref() == Some(&project.id),
+                p,
+                NavIcon::Project(project.label.clone()),
+                project.label.clone().into(),
+            )
+            .on_click(cx.listener(move |this, _, _, cx| this.select_project(Some(id.clone()), cx))),
+        );
+    }
+    list.child(nav_item(
+        "add-folder-row".into(),
+        false,
+        p,
+        NavIcon::Named("add"),
+        "Add folder".into(),
+    ))
+}
+
+enum NavIcon {
+    Named(&'static str),
+    Project(String),
+}
+
+/// `rounded-xl px-3 py-2` row with a 16 px icon and a label; selected rows take the selection
+/// fill and foreground text.
+fn nav_item(
+    id: SharedString,
+    selected: bool,
+    p: &Palette,
+    icon: NavIcon,
+    label: SharedString,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let fg = if selected {
+        p.c("foreground")
+    } else {
+        p.c("muted-foreground")
+    };
+    let hover_bg = p.c("interactive-hover");
+    let hover_fg = p.c("foreground");
+    let group = id.clone();
+    let icon = match icon {
+        NavIcon::Named(name) => Icon::new(name)
+            .color(fg)
+            .group_hover_color(group.clone(), hover_fg)
+            .into_any_element(),
+        NavIcon::Project(label) => ProjectIcon::new(label).into_any_element(),
+    };
+    let mut row = div()
+        .id(id)
+        .group(group)
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .h(px(36.))
+        .px_3()
+        .rounded(px(ROW_RADIUS))
+        .cursor_pointer()
+        .text_color(fg)
+        .child(icon)
+        .child(div().min_w_0().truncate().typo(Typo::UiLabel).child(label));
+    if selected {
+        row = row.bg(p.c("interactive-selection"));
+    } else {
+        row = row.hover(move |s| s.bg(hover_bg).text_color(hover_fg));
+    }
+    row
+}
+
+fn session_list(
+    model: &ShellModel,
+    now: f64,
+    p: &Palette,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
+    let rows = model.visible_sessions();
+    let mut list = div().flex().flex_col().gap_1().px_2();
+    for row in rows {
+        let selected = model.selected_session.as_deref() == Some(&row.id);
+        let label = model
+            .project(&row.project_id)
+            .map(|p| p.label.clone())
+            .unwrap_or_default();
+        list = list.child(session_card(row, &label, selected, now, p, cx));
+    }
+    div()
+        .id("session-list")
+        .flex_1()
+        .min_h_0()
+        .overflow_y_scroll()
+        .pt(px(12.))
+        .pb_1()
+        .child(list)
+}
+
+/// `SessionNodeItem`: title (+ sandbox lock) with the compact age at the right, which swaps to
+/// an Archive button on hover; the project icon and name below.
+fn session_card(
+    row: &SessionRow,
+    project_label: &str,
+    selected: bool,
+    now: f64,
+    p: &Palette,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
+    let group: SharedString = format!("card-{}", row.id).into();
+    let id = row.id.clone();
+    let mut title_row = div()
+        .flex()
+        .w_full()
+        .min_w_0()
+        .items_start()
+        .gap(px(6.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .typo(Typo::UiLabel)
+                .when(selected, |d| d.font_weight(FontWeight::MEDIUM))
+                .text_color(p.c("foreground"))
+                .child(row.title.clone()),
+        );
+    if row.sandboxed {
+        title_row = title_row.child(
+            div()
+                .mt(px(2.))
+                .child(Icon::new("lock").size(14.).color(p.c("subtle-foreground"))),
+        );
+    }
+    let age = div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .h_full()
+        .typo(Typo::Micro)
+        .text_color(p.c("subtle-foreground"))
+        .whitespace_nowrap()
+        .group_hover(group.clone(), |s| s.opacity(0.))
+        .child(compact_age(row.updated_ms, now));
+    let archive = div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .bottom_0()
+        .flex()
+        .items_center()
+        .justify_end()
+        .opacity(0.)
+        .group_hover(group.clone(), |s| s.opacity(1.))
+        .child(
+            IconButton::new(SharedString::from(format!("archive-{}", row.id)), "archive")
+                .size(24.)
+                .icon_size(14.),
+        );
+    title_row = title_row.child(
+        div()
+            .relative()
+            .ml(px(4.))
+            .h(px(20.))
+            .min_w(px(24.))
+            .flex_none()
+            .child(age)
+            .child(archive),
+    );
+    let meta = div()
+        .flex()
+        .w_full()
+        .min_w_0()
+        .items_center()
+        .gap_1()
+        .child(ProjectIcon::new(project_label.to_string()).size(12.))
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .typo(Typo::Xs)
+                .text_color(p.c("muted-foreground"))
+                .child(project_label.to_string()),
+        );
+    let hover_bg = p.c("interactive-hover");
+    let mut card = div()
+        .id(SharedString::from(format!("session-{}", row.id)))
+        .group(group)
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .px_3()
+        .py(px(10.))
+        .rounded(px(ROW_RADIUS))
+        .cursor_pointer()
+        .child(title_row)
+        .child(meta)
+        .on_click(cx.listener(move |this, _, _, cx| this.select_session(id.clone(), cx)));
+    card = if selected {
+        card.bg(p.c("interactive-selection"))
+    } else {
+        card.hover(move |s| s.bg(hover_bg))
+    };
+    card
+}
+
+/// Settings, Shortcuts, About.
+fn footer() -> impl IntoElement {
+    div()
+        .h(px(48.))
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_3()
+        .py_2()
+        .child(IconButton::new("settings", "settings-3"))
+        .child(IconButton::new("shortcuts", "command"))
+        .child(IconButton::new("about", "information"))
+}
+
+use gpui_kit::prelude::FluentBuilder as _;

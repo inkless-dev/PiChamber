@@ -60,8 +60,28 @@ impl Spacing {
 
 /// Chrome dimensions from `design-system.css`.
 pub mod chrome {
-    /// `--oc-header-height`.
-    pub const HEADER_HEIGHT: f32 = 56.0;
+    /// `--oc-header-height` on desktop (`h-12`; the 56 px fallback is the mobile header).
+    pub const HEADER_HEIGHT: f32 = 48.0;
+    /// Desktop sidebar width (`aside`, default).
+    pub const SIDEBAR_WIDTH: f32 = 280.0;
+    /// Right panel rail (`nav w-11`).
+    pub const RAIL_WIDTH: f32 = 44.0;
+    /// `.chat-message-column` / `.chat-input-column` max width (`60rem`), padding included.
+    pub const CHAT_COLUMN_MAX: f32 = 960.0;
+
+    /// The chat columns' `padding-inline` for a viewport (window) width: `clamp(0.75rem, 2.5vw,
+    /// 1rem)`, or `clamp(1rem, 2.5vw, 1.5rem)` from 1024 px up.
+    pub fn chat_column_padding(viewport_width: f32, padding_scale: f32) -> f32 {
+        let vw = viewport_width * 0.025;
+        let p = if viewport_width >= 1024.0 {
+            vw.clamp(16.0, 24.0)
+        } else {
+            vw.clamp(12.0, 16.0)
+        };
+        p * padding_scale
+    }
+    /// Electron `MIN_WINDOW_WIDTH` / `MIN_WINDOW_HEIGHT`.
+    pub const MIN_WINDOW: (f32, f32) = (800.0, 520.0);
 }
 
 /// Glass surface parameters (`--oc-glass-*`). GPUI has no backdrop blur; see PLAN.md §11.
