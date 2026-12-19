@@ -22,7 +22,7 @@ use pc_protocol::enums::ThinkingLevel;
 use pc_protocol::model::ModelRef;
 
 pub struct Shell {
-    model: ShellModel,
+    pub(crate) model: ShellModel,
     /// A transcript loaded with `--detail` (no server).
     transcript: Option<Transcript>,
     /// The server connection, when there is one.
@@ -51,6 +51,8 @@ pub struct Shell {
     /// The composer's model and thinking controls.
     pub(crate) controls: crate::model_controls::Controls,
     pub(crate) autocomplete: crate::autocomplete::Autocomplete,
+    pub(crate) row_menu: Option<crate::session_menu::RowMenu>,
+    pub(crate) renaming: Option<crate::session_menu::Renaming>,
 }
 
 impl Shell {
@@ -139,6 +141,8 @@ impl Shell {
             pending_scroll: None,
             controls,
             autocomplete: Default::default(),
+            row_menu: None,
+            renaming: None,
         }
     }
 
@@ -922,6 +926,16 @@ impl Render for Shell {
                 control_list,
                 cx,
             ),
+            (_, crate::model_controls::Open::RowMenu) => crate::model_controls::overlay(
+                &self.controls,
+                None,
+                &[],
+                &|_| None,
+                self.row_menu
+                    .as_ref()
+                    .map(|m| crate::session_menu::render(m, cx)),
+                cx,
+            ),
             (Some(v), _) => {
                 let dark = Ui::get(cx).palette.dark;
                 let providers = self
@@ -1006,7 +1020,7 @@ impl Render for Shell {
             .track_focus(&self.focus)
             .relative()
             .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" {
+                if e.keystroke.key == "escape" && !this.rename_key("escape", window, cx) {
                     this.close_controls(window, cx);
                 }
             }))
@@ -1026,7 +1040,12 @@ impl Render for Shell {
             .text_color(fg)
             .font_family(sans);
         if self.sidebar_open {
-            root = root.child(sidebar::render(&self.model, now, cx));
+            root = root.child(sidebar::render(
+                &self.model,
+                self.renaming.as_ref(),
+                now,
+                cx,
+            ));
         }
         let root = root.child(main).children(overlay);
         chrome::frame(root.into_any_element(), window, cx)

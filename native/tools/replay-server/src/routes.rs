@@ -139,7 +139,31 @@ pub fn handle(shared: &Arc<Shared>, request: Request, stream: &mut TcpStream) ->
                 ("POST", [which @ ("model" | "thinking")]) => {
                     set_selection(shared, index, which, &request, stream)
                 }
-                ("PATCH", []) => write_response(stream, 204, "", b""),
+                // Accepted and logged; the recordings stay as they are.
+                ("PATCH", []) => {
+                    eprintln!(
+                        "rename {id} {}",
+                        request
+                            .json()
+                            .map(|b| b["title"].clone())
+                            .unwrap_or_default()
+                    );
+                    write_response(stream, 204, "", b"")
+                }
+                ("POST", ["archive"]) => {
+                    eprintln!(
+                        "archive {id} {}",
+                        request
+                            .json()
+                            .map(|b| b["archived"].clone())
+                            .unwrap_or_default()
+                    );
+                    write_response(stream, 204, "", b"")
+                }
+                ("DELETE", []) => {
+                    eprintln!("delete {id}");
+                    write_response(stream, 204, "", b"")
+                }
                 _ => write_error(stream, 404, "NOT_FOUND"),
             }
         }

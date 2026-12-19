@@ -97,6 +97,10 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 - **Extension UI data (`pc-ext`).** Declarative blocks, cards, tool views, panels and rail, dialogs and forms, command buttons, tones and icons, notices and open requests. Not wired yet. pc-sync gaps it found: panels are not reduced in `ExtensionState`; statuses and widgets sort by key (React keeps arrival order); no local `dismiss_dialog`.
 - **Replay server `/api/fs/find`.** Walks the folder on disk, case-insensitive subsequence match.
 
+- **Session row actions (`pc-app/src/session_menu.rs`).** Right-click menu on the glass surface at the pointer: Rename (inline field with Save/Cancel, Enter saves, Escape cancels), Copy session ID, Archive, Delete; the row's hover Archive button works too. All optimistic through `pc-sync` session ops, calls on a worker. TODO: Pin, Snooze, Export Markdown, Mini Chat, the delete confirmation dialog, the row's "more" button. Replay server accepts and logs rename, archive and delete.
+- **pc-sync extension state.** Statuses, widgets and panels are insertion-ordered (`OrderedMap`), panels are reduced in pc-sync (`reduce_panel_event`, `panels_from_snapshot`), and `Store::dismiss_dialog` hides an answered dialog locally. pc-ext's `KeyOrder` workaround is no longer needed.
+- **Client-side message queue (`pc-app/src/message_queue.rs`).** React's `messageQueueStore` and queued auto-send: 20/50 limits, claims, delivery attempts, failure labels, refused-send backoff, receipts, chips view model, persistence in React's v2 shape. Not wired yet (the busy-send stopgap above still applies). Wiring needs `Live::send` to take the queue's operation id.
+
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
 - `pichamber-native --server http://127.0.0.1:3902 [--session id]` runs live against a server.

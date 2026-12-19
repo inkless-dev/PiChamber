@@ -24,6 +24,14 @@ use pc_sync::{Changes, Hydration, LoadError, SendOutcome, SendRefused, SendReque
 use crate::model::{Project, SessionRow, ShellModel};
 
 /// Results of HTTP calls, delivered through the inbox.
+/// A session operation in flight, with the ticket its result settles.
+#[derive(Debug)]
+pub enum SessionOp {
+    Rename(pc_sync::RenameTicket),
+    Archive(pc_sync::ArchiveTicket),
+    Delete(pc_sync::DeleteTicket),
+}
+
 #[derive(Debug)]
 pub enum Reply {
     /// A call whose only result is a log line.
@@ -45,6 +53,10 @@ pub enum Reply {
         result: Box<Result<PromptResult, SendError>>,
     },
     Providers(Box<Result<ProviderListResponse, ClientError>>),
+    SessionOp {
+        op: SessionOp,
+        result: Result<(), ClientError>,
+    },
     Mentions {
         token: u64,
         /// `(files, directories)`.
@@ -302,6 +314,43 @@ impl Live {
         });
     }
 
+    /// Rename `id` now; the server call runs on a worker and a refusal rolls it back.
+    pub fn rename_session(&mut self, id: &str, title: &str) {
+        match self.store.begin_rename(id, title) {
+            Ok((ticket, _)) => self.fetch(move |h| Reply::SessionOp {
+                result: h.rename_session(&ticket.session_id, &ticket.title),
+                op: SessionOp::Rename(ticket),
+            }),
+            Err(refused) => log::warn!("rename {id}: {refused:?}"),
+        }
+    }
+
+    /// Archive (or restore) `id` now, like `rename_session`.
+    pub fn archive_session(&mut self, id: &str, archived: bool) {
+        match self.store.begin_archive(id, archived) {
+            Ok((ticket, _)) => self.fetch(move |h| Reply::SessionOp {
+                result: h.archive_session(
+                    &ticket.session_id,
+                    ticket.archived,
+                    ticket.directory.as_deref(),
+                ),
+                op: SessionOp::Archive(ticket),
+            }),
+            Err(refused) => log::warn!("archive {id}: {refused:?}"),
+        }
+    }
+
+    /// Hide `id` now and delete it on a worker; it is tombstoned when the server confirms.
+    pub fn delete_session(&mut self, id: &str) {
+        match self.store.begin_delete(id) {
+            Ok((ticket, _)) => self.fetch(move |h| Reply::SessionOp {
+                result: h.delete_session(&ticket.session_id, ticket.directory.as_deref()),
+                op: SessionOp::Delete(ticket),
+            }),
+            Err(refused) => log::warn!("delete {id}: {refused:?}"),
+        }
+    }
+
     /// Stop the session's running turn on a worker. A failure is logged; the turn keeps
     /// running and the button stays.
     pub fn abort(&mut self, session_id: &str) {
@@ -493,6 +542,20 @@ impl Live {
                 }
             },
             Reply::Nothing => Changes::default(),
+            Reply::SessionOp { op, result } => {
+                let result = result.map_err(|e| {
+                    log::warn!("session operation failed: {e}");
+                    LoadError {
+                        code: e.code().cloned(),
+                        message: e.to_string(),
+                    }
+                });
+                match op {
+                    SessionOp::Rename(t) => self.store.on_rename_result(&t, result),
+                    SessionOp::Archive(t) => self.store.on_archive_result(&t, result),
+                    SessionOp::Delete(t) => self.store.on_delete_result(&t, result),
+                }
+            }
             Reply::Mentions { token, result } => {
                 match result {
                     Ok((files, dirs)) => {

@@ -41,6 +41,8 @@ pub enum Open {
     Thinking,
     /// An extension control's list (`Controls::open_control`).
     Control,
+    /// A session row's menu, at `Controls::menu_at`.
+    RowMenu,
 }
 
 /// `w-[min(380px,calc(100vw-2rem))]`.
@@ -70,6 +72,8 @@ pub struct Controls {
     dragging: bool,
     /// The extension control whose list is open.
     pub open_control: Option<String>,
+    /// Where the row menu opens (the pointer, `ContextMenu` style).
+    pub menu_at: gpui_kit::Point<Pixels>,
     /// Where each list-opening control pill was last painted.
     pub control_anchors:
         std::cell::RefCell<std::collections::HashMap<String, Rc<Cell<Bounds<Pixels>>>>>,
@@ -90,6 +94,7 @@ impl Controls {
             placed: Cell::new(None),
             dragging: false,
             open_control: None,
+            menu_at: gpui_kit::Point::default(),
             control_anchors: Default::default(),
         }
     }
@@ -223,6 +228,7 @@ pub fn overlay(
                 gpui_kit::Anchor::BottomLeft,
             )
         }
+        Open::RowMenu => (control_list?, controls.menu_at, gpui_kit::Anchor::TopLeft),
         Open::Model => {
             let view = view?;
             let b = controls.model_anchor.get();
@@ -741,6 +747,7 @@ impl Shell {
         }
         self.controls.open = Open::None;
         self.controls.open_control = None;
+        self.row_menu = None;
         self.controls.dragging = false;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();

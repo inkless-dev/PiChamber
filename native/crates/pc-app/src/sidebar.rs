@@ -15,7 +15,12 @@ use crate::shell::Shell;
 
 const ROW_RADIUS: f32 = 12.0; // rounded-xl
 
-pub fn render(model: &ShellModel, now: f64, cx: &mut Context<Shell>) -> impl IntoElement {
+pub fn render(
+    model: &ShellModel,
+    renaming: Option<&crate::session_menu::Renaming>,
+    now: f64,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
     let p = Ui::get(cx).palette.clone();
     div()
         .id("sidebar")
@@ -38,7 +43,7 @@ pub fn render(model: &ShellModel, now: f64, cx: &mut Context<Shell>) -> impl Int
         .child(nav_row(&p, cx))
         .child(toolbar())
         .child(folders(model, &p, cx))
-        .child(session_list(model, now, &p, cx))
+        .child(session_list(model, renaming, now, &p, cx))
         .child(footer())
 }
 
@@ -214,6 +219,7 @@ fn nav_item(
 
 fn session_list(
     model: &ShellModel,
+    renaming: Option<&crate::session_menu::Renaming>,
     now: f64,
     p: &Palette,
     cx: &mut Context<Shell>,
@@ -225,7 +231,10 @@ fn session_list(
         let project = model.project(&row.project_id);
         let label = project.map(|p| p.label.clone()).unwrap_or_default();
         let icon = project.and_then(|p| p.icon.clone());
-        list = list.child(session_card(row, &label, icon, selected, now, p, cx));
+        let renaming = renaming.filter(|r| r.session == row.id);
+        list = list.child(session_card(
+            row, &label, icon, selected, renaming, now, p, cx,
+        ));
     }
     div()
         .id("session-list")
@@ -239,11 +248,13 @@ fn session_list(
 
 /// `SessionNodeItem`: title (+ sandbox lock) with the compact age at the right, which swaps to
 /// an Archive button on hover; the project icon and name below.
+#[allow(clippy::too_many_arguments)]
 fn session_card(
     row: &SessionRow,
     project_label: &str,
     project_icon: Option<pc_ui::IconImage>,
     selected: bool,
+    renaming: Option<&crate::session_menu::Renaming>,
     now: f64,
     p: &Palette,
     cx: &mut Context<Shell>,
@@ -293,11 +304,16 @@ fn session_card(
         .justify_end()
         .opacity(0.)
         .group_hover(group.clone(), |s| s.opacity(1.))
-        .child(
+        .child({
+            let (shell, id) = (cx.entity().downgrade(), row.id.clone());
             IconButton::new(SharedString::from(format!("archive-{}", row.id)), "archive")
                 .size(24.)
-                .icon_size(14.),
-        );
+                .icon_size(14.)
+                .on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    let _ = shell.update(cx, |this, cx| this.archive_session(&id, cx));
+                })
+        });
     title_row = title_row.child(
         div()
             .relative()
@@ -338,9 +354,17 @@ fn session_card(
         .py(px(10.))
         .rounded(px(ROW_RADIUS))
         .cursor_pointer()
-        .child(title_row)
-        .child(meta)
-        .on_click(cx.listener(move |this, _, _, cx| this.select_session(id.clone(), cx)));
+        .when_some(renaming, |d, r| {
+            d.child(crate::session_menu::rename_form(r, cx))
+        })
+        .when(renaming.is_none(), |d| d.child(title_row).child(meta))
+        .on_click(cx.listener(move |this, _, _, cx| this.select_session(id.clone(), cx)))
+        .on_mouse_down(gpui_kit::MouseButton::Right, {
+            let id = row.id.clone();
+            cx.listener(move |this, e: &gpui_kit::MouseDownEvent, _, cx| {
+                this.open_row_menu(id.clone(), e.position, cx)
+            })
+        });
     card = if selected {
         card.bg(p.c("interactive-selection"))
     } else {

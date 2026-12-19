@@ -3,7 +3,7 @@
 //
 // Usage: node native/tools/parity/dump-layout.mjs <url-path> <out.json> [--theme dark|light]
 //          [--selector css] [--wait "text"] [--click "text"] [--width 1440 --height 900]
-//          [--type "text"]
+//          [--type "text"] [--context-click "text"]
 // --click clicks the first visible element containing the text (e.g. to expand a tool rail);
 // --click-selector clicks the first element matching a CSS selector.
 // --type focuses the composer editor and types the text (e.g. "/" for the command popup).
@@ -30,6 +30,7 @@ const waitText = opt('wait', null);
 const clickText = opt('click', null);
 const clickSelector = opt('click-selector', null);
 const typeText = opt('type', null);
+const contextText = opt('context-click', null);
 const width = Number(opt('width', 1440));
 const height = Number(opt('height', 900));
 const base = opt('base', 'http://127.0.0.1:5180');
@@ -50,6 +51,10 @@ if (clickSelector) {
 if (clickText) {
   await page.getByText(clickText, { exact: false }).first().click();
   await page.mouse.move(width - 1, height - 1);
+}
+if (contextText) {
+  await page.getByText(contextText, { exact: false }).first().click({ button: 'right' });
+  await page.waitForTimeout(400);
 }
 if (typeText) {
   await page.locator('[contenteditable="true"], textarea').first().click();
