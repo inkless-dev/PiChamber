@@ -451,9 +451,60 @@ impl Shell {
             && !self.composer.read(cx).value().trim().is_empty()
     }
 
+    /// The open session's lifecycle, if it is resident.
+    fn lifecycle(&self) -> Option<pc_sync::Lifecycle> {
+        let live = self.live.as_ref()?;
+        let id = live.store.selected()?;
+        Some(live.store.transcript(id)?.lifecycle().clone())
+    }
+
+    fn action(&self, cx: &gpui_kit::App) -> composer::Action {
+        composer::Action {
+            can_send: self.can_send(cx),
+            can_abort: self.lifecycle().is_some_and(|l| pc_sync::can_abort(&l)),
+        }
+    }
+
+    /// Stop the running turn. Nothing changes locally: `session.interrupted` settles it.
+    pub fn abort(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.selected_session() else {
+            return;
+        };
+        if let Some(live) = self.live.as_mut() {
+            live.abort(&session);
+        }
+        cx.notify();
+    }
+
+    /// The follow-up button while a turn runs (`handleQueueMessage`).
+    pub fn queue_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit_as(Some(pc_sync::queued_drain_kind()), window, cx);
+    }
+
     /// Send the composer's text to the open session, clear it and follow the reply
     /// (`scrollToBottomOnSend`).
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.submit_as(None, window, cx);
+    }
+
+    /// `handlePrimaryAction` with `kind: None`; a forced kind otherwise.
+    ///
+    /// Stopgap until React's client-side queue (`messageQueueStore`) is ported: a message
+    /// that React would hold in that queue goes to the server as a `followUp` now, and the
+    /// server queues it instead.
+    fn submit_as(
+        &mut self,
+        kind: Option<pc_protocol::enums::SendKind>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let kind = kind.unwrap_or_else(|| {
+            let lifecycle = self.lifecycle().unwrap_or_default();
+            match pc_sync::route_submit(&lifecycle, pc_sync::FollowUpBehavior::default()) {
+                pc_sync::SendRoute::Send(kind) => kind,
+                pc_sync::SendRoute::HoldInClientQueue => pc_sync::queued_drain_kind(),
+            }
+        });
         let text = self.composer.read(cx).value().trim().to_string();
         if text.is_empty() {
             return;
@@ -471,7 +522,7 @@ impl Shell {
                 .choices
                 .effective(&session, model.as_ref(), thinking.as_ref(), providers);
         let commit = selection::commits(&effective, model.as_ref(), thinking.as_ref());
-        match live.send(&session, &text, commit) {
+        match live.send(&session, &text, kind, commit) {
             Ok(()) => {
                 self.composer
                     .update(cx, |state, cx| state.set_value("", window, cx));
@@ -727,7 +778,7 @@ impl Render for Shell {
                 viewport_width,
                 focused,
                 &self.composer,
-                self.can_send(cx),
+                self.action(cx),
                 triggers,
                 cx,
             ));

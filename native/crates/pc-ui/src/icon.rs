@@ -12,6 +12,7 @@ pub struct Icon {
     size: f32,
     color: Option<Hsla>,
     group_hover: Option<(SharedString, Hsla)>,
+    rotate_deg: f32,
 }
 
 impl Icon {
@@ -22,6 +23,7 @@ impl Icon {
             size: 16.0,
             color: None,
             group_hover: None,
+            rotate_deg: 0.0,
         }
     }
 
@@ -33,6 +35,12 @@ impl Icon {
 
     pub fn color(mut self, color: impl Into<Hsla>) -> Self {
         self.color = Some(color.into());
+        self
+    }
+
+    /// Rotate clockwise by `degrees` (`-rotate-90` is `-90.0`).
+    pub fn rotate(mut self, degrees: f32) -> Self {
+        self.rotate_deg = degrees;
         self
     }
 
@@ -50,6 +58,13 @@ impl RenderOnce for Icon {
             .path(icon_path(self.name))
             .size(px(self.size))
             .flex_none();
+        let el = if self.rotate_deg == 0.0 {
+            el
+        } else {
+            el.with_transformation(gpui_kit::Transformation::rotate(gpui_kit::radians(
+                self.rotate_deg.to_radians(),
+            )))
+        };
         let el = match self.color {
             Some(c) => el.text_color(c),
             None => el,

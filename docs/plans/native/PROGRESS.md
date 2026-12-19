@@ -89,6 +89,8 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 - **Composer data (`pc-app/src/composer_data/`, `pc-client/src/api_composer.rs`).** `/` and `@` trigger detection, command ranking, mention search and rows, attachment cards and raw-body upload. Not wired to the UI yet. Not ported: HEIC/HAR/ipynb/office conversions (refused as unsupported), Fuse long-pattern chunking.
 - **Replay server `--extra-controls FILE`.** Appends controls to every session, for testing menus and long cycles the recordings lack.
 
+- **Busy composer.** Send fills with `primary-base` when ready; a running agent turn shows Stop (`POST /abort`, nothing local) and the follow-up button above it. Stopgap: React's client-side queue (`messageQueueStore`, the default `queue` behaviour) is not ported yet, so a message sent while busy goes to the server as `followUp` and the server queues it.
+
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
 - `pichamber-native --server http://127.0.0.1:3902 [--session id]` runs live against a server.

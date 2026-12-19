@@ -31,12 +31,24 @@ impl AssetSource for Assets {
     }
 }
 
+/// Icons React draws from its own components rather than the sprite (`StopIcon`).
+const EXTRA_ICONS: &[(&str, &[u8])] = &[(
+    "stop-duotone",
+    include_bytes!("../assets/icons-extra/stop-duotone.svg"),
+)];
+
 /// SVG bytes for a PiChamber icon name (the `IconName` strings used by the React UI).
 pub fn icon_svg(name: &str) -> Option<&'static [u8]> {
     ICONS
         .binary_search_by(|(n, _)| n.cmp(&name))
         .ok()
         .map(|i| ICONS[i].1)
+        .or_else(|| {
+            EXTRA_ICONS
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, b)| *b)
+        })
 }
 
 /// Asset path for an icon name.
@@ -54,6 +66,7 @@ mod tests {
         assert!(icon_svg("add").is_some());
         assert!(icon_svg("send-plane-2").is_some());
         assert!(icon_svg("not-an-icon").is_none());
+        assert!(icon_svg("stop-duotone").is_some());
         let svg = Assets.load("pc-icons/terminal.svg").unwrap().unwrap();
         assert!(svg.starts_with(b"<svg"));
     }

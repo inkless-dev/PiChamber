@@ -52,7 +52,7 @@ pub fn render(
     viewport_width: f32,
     focused: bool,
     editor_state: &Entity<TextareaState>,
-    can_send: bool,
+    action: Action,
     // The model and thinking triggers (`model_controls::triggers`); `None` without a session.
     triggers: Option<gpui_kit::AnyElement>,
     cx: &Context<Shell>,
@@ -150,21 +150,7 @@ pub fn render(
                 )
                 .child(model),
         )
-        .child(
-            div()
-                .id("send")
-                .opacity(if can_send { 1.0 } else { 0.3 })
-                .when(can_send, |d| {
-                    d.cursor_pointer()
-                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
-                })
-                .child(
-                    IconButton::new("send-icon", "send-plane-2")
-                        .size(24.)
-                        .tone(Tone::Foreground)
-                        .radius(0.),
-                ),
-        );
+        .child(action_buttons(action, cx));
     let card = div()
         .flex()
         .flex_col()
@@ -182,4 +168,78 @@ pub fn render(
             .px(px(pad))
             .child(card),
     )
+}
+
+/// What the composer's primary control can do (`ComposerActionButtons` props).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Action {
+    /// A session is open and the draft has text.
+    pub can_send: bool,
+    /// `canAbort`: an agent turn is running.
+    pub can_abort: bool,
+}
+
+/// `ComposerActionButtons`: idle sends; a running turn shows Stop, plus the follow-up
+/// button above it while the draft has text. Buttons are `size-6`.
+fn action_buttons(action: Action, cx: &Context<Shell>) -> gpui_kit::AnyElement {
+    let p = &Ui::get(cx).palette;
+    let button = |id: &'static str| {
+        div()
+            .id(id)
+            .size(px(24.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+    };
+    if !action.can_abort {
+        // Ready to send, it fills like the other finishing actions; otherwise a faint glyph.
+        let ready = action.can_send;
+        let (bg, hover) = (p.c("primary-base"), p.c("primary-hover"));
+        return button("send")
+            .when(ready, |d| {
+                d.rounded_full()
+                    .bg(bg)
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+                    .child(
+                        Icon::new("send-plane-2")
+                            .size(14.)
+                            .color(p.c("primary-foreground")),
+                    )
+            })
+            .when(!ready, |d| {
+                d.opacity(0.3)
+                    .child(Icon::new("send-plane-2").size(16.).color(p.c("foreground")))
+            })
+            .into_any_element();
+    }
+    let error = p.c("status-error");
+    div()
+        .relative()
+        .when(action.can_send, |d| {
+            // `absolute bottom-full left-1/2 -translate-x-1/2 mb-1`
+            d.child(
+                button("follow-up")
+                    .absolute()
+                    .bottom(px(28.))
+                    .left_0()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.queue_follow_up(window, cx)))
+                    .child(
+                        Icon::new("send-plane-2")
+                            .size(16.)
+                            .rotate(-90.)
+                            .color(p.c("primary")),
+                    ),
+            )
+        })
+        .child(
+            button("stop")
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| this.abort(cx)))
+                .child(Icon::new("stop-duotone").size(20.).color(error)),
+        )
+        .into_any_element()
 }

@@ -625,6 +625,7 @@ fn set_selection(
 }
 
 fn abort(shared: &Shared, index: usize, stream: &mut TcpStream) -> io::Result<()> {
+    eprintln!("abort {}", shared.scenarios[index].session_id);
     let done = {
         let mut state = shared.lock();
         state.sessions[index].run.as_mut().and_then(|run| {

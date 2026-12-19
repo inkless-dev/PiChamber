@@ -26,6 +26,8 @@ use crate::model::{Project, SessionRow, ShellModel};
 /// Results of HTTP calls, delivered through the inbox.
 #[derive(Debug)]
 pub enum Reply {
+    /// A call whose only result is a log line.
+    Nothing,
     Runtime(Result<RuntimeHealth, ClientError>),
     /// UI settings carry the sidebar's projects (`projects: [{id, path, label}]`).
     Settings(Result<UiSettings, ClientError>),
@@ -207,13 +209,14 @@ impl Live {
         &mut self,
         session_id: &str,
         text: &str,
+        kind: pc_protocol::enums::SendKind,
         commit: (Option<ModelRef>, Option<ThinkingLevel>),
     ) -> Result<(), SendRefused> {
         let operation_id = uuid::Uuid::new_v4().to_string();
         let (input, _changes) = self.store.begin_send(SendRequest {
             session_id: session_id.to_string(),
             text: text.to_string(),
-            kind: pc_protocol::enums::SendKind::Prompt,
+            kind,
             operation_id: operation_id.clone(),
         })?;
         let directory = self
@@ -243,6 +246,18 @@ impl Live {
             }
         });
         Ok(())
+    }
+
+    /// Stop the session's running turn on a worker. A failure is logged; the turn keeps
+    /// running and the button stays.
+    pub fn abort(&mut self, session_id: &str) {
+        let id = session_id.to_string();
+        self.fetch(move |h| {
+            if let Err(e) = h.abort(&id) {
+                log::warn!("abort {id}: {e}");
+            }
+            Reply::Nothing
+        });
     }
 
     /// Load what the open session's composer row needs: its folder's plugins and its own
@@ -423,6 +438,7 @@ impl Live {
                     Changes::default()
                 }
             },
+            Reply::Nothing => Changes::default(),
             Reply::Plugins { directory, result } => {
                 match *result {
                     Ok(list) => {
