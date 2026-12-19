@@ -297,6 +297,18 @@ None are planned for stage 1. Candidates if needed later:
 - **`PROGRESS.md`:** updated at the end of every ticket with the state, decisions, the next ticket and blockers. This is the restart point after any context reset.
 - **Repo rules:** PiChamber's `AGENTS.md` and project skills apply to anything touched outside `native/`.
 
+## 10a. Reference sources and licensing
+
+The native client stays **MIT**, like PiChamber.
+
+| Source | License | How we use it |
+| --- | --- | --- |
+| `gpui`, `gpui-component` | Apache-2.0 | Dependencies; copying and adapting code is fine, with attribution kept in `THIRD_PARTY_NOTICES.md` |
+| OpenCode `packages/desktop` (Rune) | MIT | Port logic freely (pacer, streaming Markdown, scroll follow, diff and code view, terminal); keep attribution |
+| Zed app crates (`git_ui`, `buffer_diff`, `editor`, `terminal_view`, `markdown`, `agent_ui`, …) | **GPL-3.0-or-later** | **Reference only.** Study behaviour, UX and architecture, then write our own implementation. Never copy or line-by-line translate code. |
+
+When Zed informs a design, the commit message or code comment names the behaviour that was referenced, not code.
+
 ## 11. Risks
 
 | Risk | Mitigation |
