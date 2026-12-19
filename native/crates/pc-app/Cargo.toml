@@ -15,6 +15,7 @@ gpui-kit.workspace = true
 pc-ui.workspace = true
 pc-markdown.workspace = true
 pc-sync.workspace = true
+pc-stream.workspace = true
 pc-protocol.workspace = true
 serde_json.workspace = true
 chrono.workspace = true

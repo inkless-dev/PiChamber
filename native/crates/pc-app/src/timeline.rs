@@ -27,6 +27,7 @@ use pc_timeline::{
 use pc_ui::{Icon, IconButton, RichRun, RichText, Typo, TypoExt, Ui};
 
 use crate::md_view::{self, MdCtx};
+use crate::reveal::{Input as RevealInput, Reveal, Schedule};
 use crate::shell::Shell;
 
 /// `max-w-[960px]` of `.chat-message-column`.
@@ -70,8 +71,16 @@ pub struct TimelineState {
     items: Rc<Vec<Item>>,
     /// Parsed Markdown by body-part key, with the text it was parsed from.
     parsed: HashMap<String, (String, Rc<Vec<Block>>)>,
-    /// (session, transcript version, disclosure generation) `shown` was built for.
-    shown_for: Option<(String, u64, u64)>,
+    /// (session, transcript version, disclosure generation, reveal generation) `items` were
+    /// built for.
+    shown_for: Option<(String, u64, u64, u64)>,
+    /// The latest projection and what it was built for; `shown` lags it until items rebuild.
+    projected: Rc<Vec<Row>>,
+    projected_for: Option<(String, u64, u64)>,
+    /// Some row is still streaming.
+    streaming: bool,
+    /// Paced reveal and word fade of streaming text.
+    pub reveal: Reveal,
     /// Bumped whenever a disclosure changes.
     generation: u64,
     /// Measure every row on (re)load so pixel offsets are exact (`--scroll` captures).
@@ -98,6 +107,8 @@ pub enum Item {
 #[derive(Clone, Debug)]
 pub struct BlockItem {
     pub row: usize,
+    /// The body part's key (its reveal ink).
+    pub part: Rc<str>,
     /// The text part's blocks; `index` is this item's block (`None`: an empty part).
     pub blocks: Rc<Vec<Block>>,
     pub index: Option<usize>,
@@ -189,10 +200,44 @@ impl Default for TimelineState {
             items: Rc::default(),
             parsed: HashMap::new(),
             shown_for: None,
+            projected: Rc::default(),
+            projected_for: None,
+            streaming: false,
+            reveal: Reveal::default(),
             generation: 0,
             measure_all: false,
         }
     }
+}
+
+/// The text parts the reveal steps this frame: those of streaming rows (the last part is live,
+/// earlier ones were superseded) and any part still pacing or fading after its row settled.
+fn reveal_inputs<'a>(rows: &'a [Row], t: &'a Transcript, reveal: &Reveal) -> Vec<RevealInput<'a>> {
+    let mut out = Vec::new();
+    for row in rows {
+        let RowKind::Assistant(a) = &row.kind else {
+            continue;
+        };
+        let streaming = a.liveness == pc_timeline::Liveness::Streaming;
+        let texts: Vec<&BodyPart> = a
+            .parts
+            .iter()
+            .filter(|p| matches!(p.kind, BodyKind::Text { .. }))
+            .collect();
+        for (i, part) in texts.iter().enumerate() {
+            let last = i + 1 == texts.len();
+            if !streaming && !reveal.tracks(&part.key) {
+                continue;
+            }
+            out.push(RevealInput {
+                key: &part.key,
+                text: part_text(t, part),
+                live: streaming && last,
+                superseded: streaming && !last,
+            });
+        }
+    }
+    out
 }
 
 /// Whether a row draws anything.
@@ -245,15 +290,38 @@ impl TimelineState {
     /// Bring the list up to date with `t`: a new session reloads it (at the bottom, following
     /// the tail, as the web UI enters a session); a change splices only the rows that differ,
     /// so measured heights elsewhere and the scroll anchor survive.
-    pub fn sync(&mut self, t: &Transcript) {
-        let stamp = (t.session_id().to_string(), t.version(), self.generation);
+    ///
+    /// Also steps the streaming reveal; the returned schedule says when to draw again.
+    /// `instant`: reveal everything (the user is away from the tail).
+    pub fn sync(&mut self, t: &Transcript, instant: bool) -> Schedule {
+        let base = (t.session_id().to_string(), t.version(), self.generation);
+        if self.projected_for.as_ref() != Some(&base) {
+            let rows: Vec<Row> = self.rows(t).into_iter().filter(drawn).collect();
+            self.streaming = rows.iter().any(|r| {
+                matches!(&r.kind, RowKind::Assistant(a) if a.liveness == pc_timeline::Liveness::Streaming)
+            });
+            self.projected = Rc::new(rows);
+            // `rows` may have reset the views (new session); key on the generation after it.
+            self.projected_for = Some((base.0.clone(), base.1, self.generation));
+        }
+        let schedule = if self.streaming || self.reveal.active() {
+            let rows = Rc::clone(&self.projected);
+            self.reveal
+                .step(reveal_inputs(&rows, t, &self.reveal), instant)
+        } else {
+            Schedule::default()
+        };
+        let stamp = (
+            base.0,
+            base.1,
+            self.projected_for.as_ref().map_or(0, |p| p.2),
+            self.reveal.generation,
+        );
         if self.shown_for.as_ref() == Some(&stamp) {
-            return;
+            return schedule;
         }
         let same_session = self.shown_for.as_ref().map(|s| s.0.as_str()) == Some(t.session_id());
-        let rows: Vec<Row> = self.rows(t).into_iter().filter(drawn).collect();
-        // `rows` may have reset the views (new session); key on the generation after it.
-        let stamp = (stamp.0, stamp.1, self.generation);
+        let rows = (*self.projected).clone();
         let items = self.items_for(&rows, t);
         if same_session {
             let (start, old_end, new_end) = changed_items(&self.items, &self.shown, &items, &rows);
@@ -271,6 +339,7 @@ impl TimelineState {
         self.shown = Rc::new(rows);
         self.items = Rc::new(items);
         self.shown_for = Some(stamp);
+        schedule
     }
 
     /// Flatten rows into list items, reusing parsed Markdown whose text is unchanged.
@@ -288,14 +357,18 @@ impl TimelineState {
                 if !matches!(part.kind, BodyKind::Text { .. }) {
                     continue;
                 }
-                let text = part_text(t, part);
+                let full = part_text(t, part);
+                let shown = self.reveal.shown(&part.key, full.len());
+                let text = full.get(..shown).unwrap_or(full);
                 let blocks = match self.parsed.remove(&part.key) {
                     Some((old, blocks)) if old == text => blocks,
                     _ => Rc::new(pc_markdown::parse(text)),
                 };
+                let part_key: Rc<str> = Rc::from(part.key.as_str());
                 let item = |index| {
                     Item::Block(BlockItem {
                         row: ix,
+                        part: Rc::clone(&part_key),
                         blocks: Rc::clone(&blocks),
                         index,
                         first_part,
@@ -334,6 +407,7 @@ pub struct ItemCx<'a> {
     pub viewport_height: f32,
     /// The assistant row under the pointer (its footer actions show).
     pub hovered: Option<&'a str>,
+    pub reveal: &'a Reveal,
 }
 
 /// The provider whose logo item `item` shows, if any.
@@ -360,7 +434,7 @@ pub fn render_item(item: &Item, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
         },
         Item::Block(b) => match c.rows.get(b.row) {
             Some(row) => column()
-                .child(assistant_block(&row.key, b, cx))
+                .child(assistant_block(&row.key, b, &c.reveal.ink(&b.part), cx))
                 .into_any_element(),
             None => div().into_any_element(),
         },
@@ -865,11 +939,18 @@ fn model_label(model_id: &str) -> String {
 
 /// One Markdown block of an assistant text part. Parts are `pt-3 pb-1` (`gap-2` apart); blocks
 /// inside collapse margins like siblings (`md_view::render`), the last one's bottom dropped.
-fn assistant_block(key: &str, b: &BlockItem, cx: &Context<Shell>) -> impl IntoElement {
+fn assistant_block(
+    key: &str,
+    b: &BlockItem,
+    ink: &[(std::ops::Range<usize>, f32)],
+    cx: &Context<Shell>,
+) -> impl IntoElement {
     let key = key.to_string();
     let (el, top) = match b.block() {
         Some(block) => {
-            let (el, top) = md_view::render_block(block, &md_ctx(cx, b.settled, BODY_LH), cx);
+            let mut m = md_ctx(cx, b.settled, BODY_LH);
+            m.ink = ink;
+            let (el, top) = md_view::render_block(block, &m, cx);
             (Some(el), top)
         }
         None => (None, 0.0),
@@ -1048,6 +1129,7 @@ mod tests {
         items.extend((0..blocks.len()).map(|i| {
             Item::Block(BlockItem {
                 row: 0,
+                part: Rc::from("p"),
                 blocks: Rc::clone(&blocks),
                 index: Some(i),
                 first_part: true,

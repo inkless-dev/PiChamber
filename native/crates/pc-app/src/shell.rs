@@ -32,6 +32,8 @@ pub struct Shell {
     hovered_assistant: Option<String>,
     /// The "Scroll to bottom" button's fade (`transition-all duration-150`).
     jump: pc_ui::motion::Toggle,
+    /// Wakes the reveal at the next word boundary (dropping it cancels).
+    reveal_timer: Option<gpui_kit::Task<()>>,
     /// Initial scroll offset (`--scroll`), applied once the transcript has been laid out.
     pending_scroll: Option<f32>,
 }
@@ -67,6 +69,7 @@ impl Shell {
             focus: cx.focus_handle(),
             hovered_assistant: None,
             jump: pc_ui::motion::Toggle::new(false, pc_ui::motion::tween::FAST),
+            reveal_timer: None,
             pending_scroll: None,
         }
     }
@@ -141,6 +144,7 @@ impl Shell {
             now: now_ms(),
             viewport_height: f32::from(window.viewport_size().height),
             hovered: self.hovered_assistant.as_deref(),
+            reveal: &self.timeline.reveal,
         };
         // Each item is a layout root; this wrapper gives the column (`mx_auto`) a parent to centre in.
         div()
@@ -172,6 +176,28 @@ impl Shell {
     /// Open every turn's activity rail (parity captures).
     pub fn expand_all(&mut self) {
         self.timeline.expand_all = true;
+    }
+
+    /// Draw again when the reveal needs it: every frame while words fade, otherwise one timer
+    /// for the next word boundary (no redraws for sub-word progress).
+    fn schedule_reveal(
+        &mut self,
+        schedule: crate::reveal::Schedule,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if schedule.animate {
+            window.request_animation_frame();
+            self.reveal_timer = None;
+        } else if let Some(secs) = schedule.wake {
+            let delay = std::time::Duration::from_secs_f64(secs.max(0.0));
+            self.reveal_timer = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            }));
+        } else {
+            self.reveal_timer = None;
+        }
     }
 
     /// "Scroll to bottom": follow the tail again (`resumeToLatest`).
@@ -306,7 +332,9 @@ impl Render for Shell {
         };
         let has_transcript = transcript.is_some();
         if let Some(t) = transcript {
-            self.timeline.sync(t);
+            let instant = self.jump.is_on();
+            let schedule = self.timeline.sync(t, instant);
+            self.schedule_reveal(schedule, window, cx);
         }
         // `--scroll`: once every row is measured, scroll by pixels.
         if let Some(y) = self.pending_scroll {

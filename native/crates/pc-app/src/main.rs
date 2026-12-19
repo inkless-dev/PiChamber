@@ -21,6 +21,7 @@ mod live;
 mod md_view;
 mod model;
 mod rail;
+mod reveal;
 mod shell;
 mod sidebar;
 mod timeline;
