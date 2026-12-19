@@ -1,0 +1,375 @@
+{
+  "runtime": {
+    "protocolVersion": 1,
+    "state": "ready",
+    "capabilities": [
+      "events.streamEpoch",
+      "runtime.claim",
+      "runtime.shutdown",
+      "projects.list",
+      "projects.select",
+      "sessions.list",
+      "sessions.create",
+      "sessions.open",
+      "sessions.messages",
+      "sessions.readPersisted",
+      "sessions.rename",
+      "sessions.delete",
+      "sessions.tree",
+      "sessions.navigate",
+      "sessions.fork",
+      "sessions.clone",
+      "sessions.prompt",
+      "sessions.steer",
+      "sessions.followUp",
+      "sessions.sendReceipt",
+      "sessions.pendingInput",
+      "sessions.abort",
+      "sessions.setModel",
+      "sessions.setThinking",
+      "sessions.discardDraft",
+      "sessions.compact",
+      "sessions.bash",
+      "sessions.abortBash",
+      "sessions.release",
+      "engines.list",
+      "providers.list",
+      "providers.refresh",
+      "providers.config.get",
+      "providers.models.set",
+      "providers.models.add",
+      "providers.status",
+      "providers.hosts",
+      "providers.oauth.refresh",
+      "providers.login",
+      "providers.login.respond",
+      "providers.login.status",
+      "providers.logout",
+      "settings.get",
+      "settings.set",
+      "resources.list",
+      "resources.update",
+      "resources.prompts.create",
+      "resources.prompts.update",
+      "resources.prompts.delete",
+      "extensions.list",
+      "extensions.respond",
+      "extensions.control",
+      "extensions.command",
+      "extensions.draft",
+      "extensions.palette",
+      "extensions.config.list",
+      "extensions.config.set",
+      "extensions.packages.remove",
+      "extensions.packages.install",
+      "extensions.packages.update",
+      "openUrl.publish",
+      "archive.publish",
+      "plugins.configure",
+      "extensions.custom.input",
+      "extensions.custom.viewport",
+      "extensions.custom.close",
+      "extensions.custom.focus",
+      "extensions.custom.reveal",
+      "extensions.custom.refresh"
+    ],
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235"
+  },
+  "create": {
+    "session": {
+      "id": "01a28f40-b6f1-7381-b584-82c0b594417b",
+      "directory": "/root/pcdemo/folders/native-fixtures",
+      "title": "fixture thinking",
+      "createdAt": 1797699712753,
+      "updatedAt": 1797699712753,
+      "messageCount": 0,
+      "model": {
+        "providerId": "fixtures",
+        "modelId": "fixture-model"
+      },
+      "thinking": "medium"
+    },
+    "messages": [],
+    "lastSequence": 452,
+    "isStreaming": false,
+    "lifecycle": "idle",
+    "serverNow": 1797699712792,
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235",
+    "extensionControls": [
+      {
+        "id": "mode",
+        "kind": "cycle",
+        "label": "Mode",
+        "description": "Model and thinking presets",
+        "options": [
+          {
+            "value": "economy",
+            "label": "Economy",
+            "command": "demo-mode economy"
+          },
+          {
+            "value": "balance",
+            "label": "Balance",
+            "command": "demo-mode balance"
+          },
+          {
+            "value": "premium",
+            "label": "Premium",
+            "command": "demo-mode premium"
+          }
+        ],
+        "value": "balance"
+      },
+      {
+        "id": "plan",
+        "kind": "toggle",
+        "label": "Plan",
+        "description": "Read-only planning before edits",
+        "command": "demo-plan",
+        "value": false
+      }
+    ],
+    "extensionPanels": [],
+    "inputState": {
+      "pending": null
+    },
+    "bashExecutions": []
+  },
+  "prompt": {
+    "accepted": true,
+    "messageId": "feaf5a64-6e97-4b85-aa84-45602162f9f7"
+  },
+  "detail": {
+    "session": {
+      "id": "01a28f40-b6f1-7381-b584-82c0b594417b",
+      "directory": "/root/pcdemo/folders/native-fixtures",
+      "title": "fixture thinking",
+      "createdAt": 1797699712753,
+      "updatedAt": 1797699712753,
+      "messageCount": 2,
+      "model": {
+        "providerId": "fixtures",
+        "modelId": "fixture-model"
+      },
+      "thinking": "medium"
+    },
+    "messages": [
+      {
+        "message": {
+          "id": "ea694c7a",
+          "sessionId": "01a28f40-b6f1-7381-b584-82c0b594417b",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "user",
+          "createdAt": 1797699712804,
+          "text": "thinking Why does the settings test fail?"
+        },
+        "parts": []
+      },
+      {
+        "message": {
+          "id": "1b28ce29",
+          "sessionId": "01a28f40-b6f1-7381-b584-82c0b594417b",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699713855,
+          "parentId": "ea694c7a",
+          "text": "The test still expects `autosave: false`, but the default changed to `true`. Update the expectation or revert the default.",
+          "thinking": "The user wants to know why the settings test fails. Let me look at the expectation in settings.test.js and compare it with the default in settings.ts. The test expects autosave to be false, but the default was flipped to true in the last commit. So either the test or the default is wrong. I should check the commit message to see which one was intended before suggesting a fix.",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "usage": {
+            "input": 0,
+            "output": 126,
+            "cacheRead": 0,
+            "cacheWrite": 2468,
+            "totalTokens": 2594,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "thinking",
+            "id": "1b28ce29:thinking:0",
+            "index": 0,
+            "text": "The user wants to know why the settings test fails. Let me look at the expectation in settings.test.js and compare it with the default in settings.ts. The test expects autosave to be false, but the default was flipped to true in the last commit. So either the test or the default is wrong. I should check the commit message to see which one was intended before suggesting a fix."
+          },
+          {
+            "type": "text",
+            "id": "1b28ce29:text:1",
+            "index": 1,
+            "text": "The test still expects `autosave: false`, but the default changed to `true`. Update the expectation or revert the default."
+          }
+        ]
+      }
+    ],
+    "lastSequence": 491,
+    "isStreaming": false,
+    "lifecycle": "idle",
+    "serverNow": 1797699714271,
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235",
+    "extensionControls": [
+      {
+        "id": "mode",
+        "kind": "cycle",
+        "label": "Mode",
+        "description": "Model and thinking presets",
+        "options": [
+          {
+            "value": "economy",
+            "label": "Economy",
+            "command": "demo-mode economy"
+          },
+          {
+            "value": "balance",
+            "label": "Balance",
+            "command": "demo-mode balance"
+          },
+          {
+            "value": "premium",
+            "label": "Premium",
+            "command": "demo-mode premium"
+          }
+        ],
+        "value": "balance"
+      },
+      {
+        "id": "plan",
+        "kind": "toggle",
+        "label": "Plan",
+        "description": "Read-only planning before edits",
+        "command": "demo-plan",
+        "value": false
+      }
+    ],
+    "extensionPanels": [],
+    "inputState": {
+      "pending": null
+    },
+    "bashExecutions": []
+  },
+  "messages": {
+    "session": {
+      "id": "01a28f40-b6f1-7381-b584-82c0b594417b",
+      "directory": "/root/pcdemo/folders/native-fixtures",
+      "title": "fixture thinking",
+      "createdAt": 1797699712753,
+      "updatedAt": 1797699712753,
+      "messageCount": 2,
+      "model": {
+        "providerId": "fixtures",
+        "modelId": "fixture-model"
+      },
+      "thinking": "medium"
+    },
+    "messages": [
+      {
+        "message": {
+          "id": "ea694c7a",
+          "sessionId": "01a28f40-b6f1-7381-b584-82c0b594417b",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "user",
+          "createdAt": 1797699712804,
+          "text": "thinking Why does the settings test fail?"
+        },
+        "parts": []
+      },
+      {
+        "message": {
+          "id": "1b28ce29",
+          "sessionId": "01a28f40-b6f1-7381-b584-82c0b594417b",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699713855,
+          "parentId": "ea694c7a",
+          "text": "The test still expects `autosave: false`, but the default changed to `true`. Update the expectation or revert the default.",
+          "thinking": "The user wants to know why the settings test fails. Let me look at the expectation in settings.test.js and compare it with the default in settings.ts. The test expects autosave to be false, but the default was flipped to true in the last commit. So either the test or the default is wrong. I should check the commit message to see which one was intended before suggesting a fix.",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "usage": {
+            "input": 0,
+            "output": 126,
+            "cacheRead": 0,
+            "cacheWrite": 2468,
+            "totalTokens": 2594,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "thinking",
+            "id": "1b28ce29:thinking:0",
+            "index": 0,
+            "text": "The user wants to know why the settings test fails. Let me look at the expectation in settings.test.js and compare it with the default in settings.ts. The test expects autosave to be false, but the default was flipped to true in the last commit. So either the test or the default is wrong. I should check the commit message to see which one was intended before suggesting a fix."
+          },
+          {
+            "type": "text",
+            "id": "1b28ce29:text:1",
+            "index": 1,
+            "text": "The test still expects `autosave: false`, but the default changed to `true`. Update the expectation or revert the default."
+          }
+        ]
+      }
+    ],
+    "hasMoreBefore": false,
+    "lastSequence": 493,
+    "isStreaming": false,
+    "lifecycle": "idle",
+    "serverNow": 1797699714285,
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235",
+    "extensionControls": [
+      {
+        "id": "mode",
+        "kind": "cycle",
+        "label": "Mode",
+        "description": "Model and thinking presets",
+        "options": [
+          {
+            "value": "economy",
+            "label": "Economy",
+            "command": "demo-mode economy"
+          },
+          {
+            "value": "balance",
+            "label": "Balance",
+            "command": "demo-mode balance"
+          },
+          {
+            "value": "premium",
+            "label": "Premium",
+            "command": "demo-mode premium"
+          }
+        ],
+        "value": "balance"
+      },
+      {
+        "id": "plan",
+        "kind": "toggle",
+        "label": "Plan",
+        "description": "Read-only planning before edits",
+        "command": "demo-plan",
+        "value": false
+      }
+    ],
+    "extensionPanels": [],
+    "inputState": {
+      "pending": null
+    },
+    "bashExecutions": []
+  }
+}

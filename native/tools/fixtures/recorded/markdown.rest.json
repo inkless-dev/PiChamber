@@ -1,0 +1,363 @@
+{
+  "runtime": {
+    "protocolVersion": 1,
+    "state": "ready",
+    "capabilities": [
+      "events.streamEpoch",
+      "runtime.claim",
+      "runtime.shutdown",
+      "projects.list",
+      "projects.select",
+      "sessions.list",
+      "sessions.create",
+      "sessions.open",
+      "sessions.messages",
+      "sessions.readPersisted",
+      "sessions.rename",
+      "sessions.delete",
+      "sessions.tree",
+      "sessions.navigate",
+      "sessions.fork",
+      "sessions.clone",
+      "sessions.prompt",
+      "sessions.steer",
+      "sessions.followUp",
+      "sessions.sendReceipt",
+      "sessions.pendingInput",
+      "sessions.abort",
+      "sessions.setModel",
+      "sessions.setThinking",
+      "sessions.discardDraft",
+      "sessions.compact",
+      "sessions.bash",
+      "sessions.abortBash",
+      "sessions.release",
+      "engines.list",
+      "providers.list",
+      "providers.refresh",
+      "providers.config.get",
+      "providers.models.set",
+      "providers.models.add",
+      "providers.status",
+      "providers.hosts",
+      "providers.oauth.refresh",
+      "providers.login",
+      "providers.login.respond",
+      "providers.login.status",
+      "providers.logout",
+      "settings.get",
+      "settings.set",
+      "resources.list",
+      "resources.update",
+      "resources.prompts.create",
+      "resources.prompts.update",
+      "resources.prompts.delete",
+      "extensions.list",
+      "extensions.respond",
+      "extensions.control",
+      "extensions.command",
+      "extensions.draft",
+      "extensions.palette",
+      "extensions.config.list",
+      "extensions.config.set",
+      "extensions.packages.remove",
+      "extensions.packages.install",
+      "extensions.packages.update",
+      "openUrl.publish",
+      "archive.publish",
+      "plugins.configure",
+      "extensions.custom.input",
+      "extensions.custom.viewport",
+      "extensions.custom.close",
+      "extensions.custom.focus",
+      "extensions.custom.reveal",
+      "extensions.custom.refresh"
+    ],
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235"
+  },
+  "create": {
+    "session": {
+      "id": "01a28f40-894a-7381-b584-82bd449aeb28",
+      "directory": "/root/pcdemo/folders/native-fixtures",
+      "title": "fixture markdown",
+      "createdAt": 1797699701066,
+      "updatedAt": 1797699701066,
+      "messageCount": 0,
+      "model": {
+        "providerId": "fixtures",
+        "modelId": "fixture-model"
+      },
+      "thinking": "medium"
+    },
+    "messages": [],
+    "lastSequence": 349,
+    "isStreaming": false,
+    "lifecycle": "idle",
+    "serverNow": 1797699701108,
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235",
+    "extensionControls": [
+      {
+        "id": "mode",
+        "kind": "cycle",
+        "label": "Mode",
+        "description": "Model and thinking presets",
+        "options": [
+          {
+            "value": "economy",
+            "label": "Economy",
+            "command": "demo-mode economy"
+          },
+          {
+            "value": "balance",
+            "label": "Balance",
+            "command": "demo-mode balance"
+          },
+          {
+            "value": "premium",
+            "label": "Premium",
+            "command": "demo-mode premium"
+          }
+        ],
+        "value": "balance"
+      },
+      {
+        "id": "plan",
+        "kind": "toggle",
+        "label": "Plan",
+        "description": "Read-only planning before edits",
+        "command": "demo-plan",
+        "value": false
+      }
+    ],
+    "extensionPanels": [],
+    "inputState": {
+      "pending": null
+    },
+    "bashExecutions": []
+  },
+  "prompt": {
+    "accepted": true,
+    "messageId": "2a25db2e-6a4e-4db0-81ff-5aacae6e6497"
+  },
+  "detail": {
+    "session": {
+      "id": "01a28f40-894a-7381-b584-82bd449aeb28",
+      "directory": "/root/pcdemo/folders/native-fixtures",
+      "title": "fixture markdown",
+      "createdAt": 1797699701066,
+      "updatedAt": 1797699701066,
+      "messageCount": 2,
+      "model": {
+        "providerId": "fixtures",
+        "modelId": "fixture-model"
+      },
+      "thinking": "medium"
+    },
+    "messages": [
+      {
+        "message": {
+          "id": "475a90ce",
+          "sessionId": "01a28f40-894a-7381-b584-82bd449aeb28",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "user",
+          "createdAt": 1797699701132,
+          "text": "markdown Summarise the billing client review."
+        },
+        "parts": []
+      },
+      {
+        "message": {
+          "id": "f1408ac7",
+          "sessionId": "01a28f40-894a-7381-b584-82bd449aeb28",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699703870,
+          "parentId": "475a90ce",
+          "text": "# Release checklist\n\nHere's what I found after reading the **billing client** and the retry helper.\n\n## Summary\n\n- The retry loop uses `setTimeout` with a fixed delay, so bursts of 429s pile up.\n- `fetchInvoice` swallows network errors and returns `null`.\n- Tests cover the happy path only.\n\n> Backoff should grow exponentially and stop after a cap, otherwise a bad deploy can hammer the API.\n\n### Proposed change\n\n```ts\nexport async function withBackoff<T>(fn: () => Promise<T>, { retries = 5, base = 200 } = {}): Promise<T> {\n  for (let attempt = 0; ; attempt++) {\n    try {\n      return await fn();\n    } catch (error) {\n      if (attempt >= retries) throw error;\n      const delay = Math.min(base * 2 ** attempt, 5_000) * (0.5 + Math.random());\n      await new Promise((resolve) => setTimeout(resolve, delay));\n    }\n  }\n}\n```\n\n| Case | Before | After |\n| --- | --- | --- |\n| 429 burst | 50 retries/s | ≤ 5 retries, capped |\n| Network error | returns `null` | throws after retries |\n| Success | unchanged | unchanged |\n\n1. Replace the fixed delay with `withBackoff`.\n2. Throw instead of returning `null`.\n3. Add tests for the 429 and network-error cases.\n\n```bash\nbun test billing --watch\n```\n\nSee [the retry docs](https://example.com/retry) for the policy. That's everything; want me to make the change?",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "usage": {
+            "input": 0,
+            "output": 327,
+            "cacheRead": 0,
+            "cacheWrite": 2469,
+            "totalTokens": 2796,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "f1408ac7:text:0",
+            "index": 0,
+            "text": "# Release checklist\n\nHere's what I found after reading the **billing client** and the retry helper.\n\n## Summary\n\n- The retry loop uses `setTimeout` with a fixed delay, so bursts of 429s pile up.\n- `fetchInvoice` swallows network errors and returns `null`.\n- Tests cover the happy path only.\n\n> Backoff should grow exponentially and stop after a cap, otherwise a bad deploy can hammer the API.\n\n### Proposed change\n\n```ts\nexport async function withBackoff<T>(fn: () => Promise<T>, { retries = 5, base = 200 } = {}): Promise<T> {\n  for (let attempt = 0; ; attempt++) {\n    try {\n      return await fn();\n    } catch (error) {\n      if (attempt >= retries) throw error;\n      const delay = Math.min(base * 2 ** attempt, 5_000) * (0.5 + Math.random());\n      await new Promise((resolve) => setTimeout(resolve, delay));\n    }\n  }\n}\n```\n\n| Case | Before | After |\n| --- | --- | --- |\n| 429 burst | 50 retries/s | ≤ 5 retries, capped |\n| Network error | returns `null` | throws after retries |\n| Success | unchanged | unchanged |\n\n1. Replace the fixed delay with `withBackoff`.\n2. Throw instead of returning `null`.\n3. Add tests for the 429 and network-error cases.\n\n```bash\nbun test billing --watch\n```\n\nSee [the retry docs](https://example.com/retry) for the policy. That's everything; want me to make the change?"
+          }
+        ]
+      }
+    ],
+    "lastSequence": 440,
+    "isStreaming": false,
+    "lifecycle": "idle",
+    "serverNow": 1797699704284,
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235",
+    "extensionControls": [
+      {
+        "id": "mode",
+        "kind": "cycle",
+        "label": "Mode",
+        "description": "Model and thinking presets",
+        "options": [
+          {
+            "value": "economy",
+            "label": "Economy",
+            "command": "demo-mode economy"
+          },
+          {
+            "value": "balance",
+            "label": "Balance",
+            "command": "demo-mode balance"
+          },
+          {
+            "value": "premium",
+            "label": "Premium",
+            "command": "demo-mode premium"
+          }
+        ],
+        "value": "balance"
+      },
+      {
+        "id": "plan",
+        "kind": "toggle",
+        "label": "Plan",
+        "description": "Read-only planning before edits",
+        "command": "demo-plan",
+        "value": false
+      }
+    ],
+    "extensionPanels": [],
+    "inputState": {
+      "pending": null
+    },
+    "bashExecutions": []
+  },
+  "messages": {
+    "session": {
+      "id": "01a28f40-894a-7381-b584-82bd449aeb28",
+      "directory": "/root/pcdemo/folders/native-fixtures",
+      "title": "fixture markdown",
+      "createdAt": 1797699701066,
+      "updatedAt": 1797699701066,
+      "messageCount": 2,
+      "model": {
+        "providerId": "fixtures",
+        "modelId": "fixture-model"
+      },
+      "thinking": "medium"
+    },
+    "messages": [
+      {
+        "message": {
+          "id": "475a90ce",
+          "sessionId": "01a28f40-894a-7381-b584-82bd449aeb28",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "user",
+          "createdAt": 1797699701132,
+          "text": "markdown Summarise the billing client review."
+        },
+        "parts": []
+      },
+      {
+        "message": {
+          "id": "f1408ac7",
+          "sessionId": "01a28f40-894a-7381-b584-82bd449aeb28",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699703870,
+          "parentId": "475a90ce",
+          "text": "# Release checklist\n\nHere's what I found after reading the **billing client** and the retry helper.\n\n## Summary\n\n- The retry loop uses `setTimeout` with a fixed delay, so bursts of 429s pile up.\n- `fetchInvoice` swallows network errors and returns `null`.\n- Tests cover the happy path only.\n\n> Backoff should grow exponentially and stop after a cap, otherwise a bad deploy can hammer the API.\n\n### Proposed change\n\n```ts\nexport async function withBackoff<T>(fn: () => Promise<T>, { retries = 5, base = 200 } = {}): Promise<T> {\n  for (let attempt = 0; ; attempt++) {\n    try {\n      return await fn();\n    } catch (error) {\n      if (attempt >= retries) throw error;\n      const delay = Math.min(base * 2 ** attempt, 5_000) * (0.5 + Math.random());\n      await new Promise((resolve) => setTimeout(resolve, delay));\n    }\n  }\n}\n```\n\n| Case | Before | After |\n| --- | --- | --- |\n| 429 burst | 50 retries/s | ≤ 5 retries, capped |\n| Network error | returns `null` | throws after retries |\n| Success | unchanged | unchanged |\n\n1. Replace the fixed delay with `withBackoff`.\n2. Throw instead of returning `null`.\n3. Add tests for the 429 and network-error cases.\n\n```bash\nbun test billing --watch\n```\n\nSee [the retry docs](https://example.com/retry) for the policy. That's everything; want me to make the change?",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "usage": {
+            "input": 0,
+            "output": 327,
+            "cacheRead": 0,
+            "cacheWrite": 2469,
+            "totalTokens": 2796,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "f1408ac7:text:0",
+            "index": 0,
+            "text": "# Release checklist\n\nHere's what I found after reading the **billing client** and the retry helper.\n\n## Summary\n\n- The retry loop uses `setTimeout` with a fixed delay, so bursts of 429s pile up.\n- `fetchInvoice` swallows network errors and returns `null`.\n- Tests cover the happy path only.\n\n> Backoff should grow exponentially and stop after a cap, otherwise a bad deploy can hammer the API.\n\n### Proposed change\n\n```ts\nexport async function withBackoff<T>(fn: () => Promise<T>, { retries = 5, base = 200 } = {}): Promise<T> {\n  for (let attempt = 0; ; attempt++) {\n    try {\n      return await fn();\n    } catch (error) {\n      if (attempt >= retries) throw error;\n      const delay = Math.min(base * 2 ** attempt, 5_000) * (0.5 + Math.random());\n      await new Promise((resolve) => setTimeout(resolve, delay));\n    }\n  }\n}\n```\n\n| Case | Before | After |\n| --- | --- | --- |\n| 429 burst | 50 retries/s | ≤ 5 retries, capped |\n| Network error | returns `null` | throws after retries |\n| Success | unchanged | unchanged |\n\n1. Replace the fixed delay with `withBackoff`.\n2. Throw instead of returning `null`.\n3. Add tests for the 429 and network-error cases.\n\n```bash\nbun test billing --watch\n```\n\nSee [the retry docs](https://example.com/retry) for the policy. That's everything; want me to make the change?"
+          }
+        ]
+      }
+    ],
+    "hasMoreBefore": false,
+    "lastSequence": 442,
+    "isStreaming": false,
+    "lifecycle": "idle",
+    "serverNow": 1797699704292,
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235",
+    "extensionControls": [
+      {
+        "id": "mode",
+        "kind": "cycle",
+        "label": "Mode",
+        "description": "Model and thinking presets",
+        "options": [
+          {
+            "value": "economy",
+            "label": "Economy",
+            "command": "demo-mode economy"
+          },
+          {
+            "value": "balance",
+            "label": "Balance",
+            "command": "demo-mode balance"
+          },
+          {
+            "value": "premium",
+            "label": "Premium",
+            "command": "demo-mode premium"
+          }
+        ],
+        "value": "balance"
+      },
+      {
+        "id": "plan",
+        "kind": "toggle",
+        "label": "Plan",
+        "description": "Read-only planning before edits",
+        "command": "demo-plan",
+        "value": false
+      }
+    ],
+    "extensionPanels": [],
+    "inputState": {
+      "pending": null
+    },
+    "bashExecutions": []
+  }
+}

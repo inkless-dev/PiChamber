@@ -1,0 +1,623 @@
+{
+  "runtime": {
+    "protocolVersion": 1,
+    "state": "ready",
+    "capabilities": [
+      "events.streamEpoch",
+      "runtime.claim",
+      "runtime.shutdown",
+      "projects.list",
+      "projects.select",
+      "sessions.list",
+      "sessions.create",
+      "sessions.open",
+      "sessions.messages",
+      "sessions.readPersisted",
+      "sessions.rename",
+      "sessions.delete",
+      "sessions.tree",
+      "sessions.navigate",
+      "sessions.fork",
+      "sessions.clone",
+      "sessions.prompt",
+      "sessions.steer",
+      "sessions.followUp",
+      "sessions.sendReceipt",
+      "sessions.pendingInput",
+      "sessions.abort",
+      "sessions.setModel",
+      "sessions.setThinking",
+      "sessions.discardDraft",
+      "sessions.compact",
+      "sessions.bash",
+      "sessions.abortBash",
+      "sessions.release",
+      "engines.list",
+      "providers.list",
+      "providers.refresh",
+      "providers.config.get",
+      "providers.models.set",
+      "providers.models.add",
+      "providers.status",
+      "providers.hosts",
+      "providers.oauth.refresh",
+      "providers.login",
+      "providers.login.respond",
+      "providers.login.status",
+      "providers.logout",
+      "settings.get",
+      "settings.set",
+      "resources.list",
+      "resources.update",
+      "resources.prompts.create",
+      "resources.prompts.update",
+      "resources.prompts.delete",
+      "extensions.list",
+      "extensions.respond",
+      "extensions.control",
+      "extensions.command",
+      "extensions.draft",
+      "extensions.palette",
+      "extensions.config.list",
+      "extensions.config.set",
+      "extensions.packages.remove",
+      "extensions.packages.install",
+      "extensions.packages.update",
+      "openUrl.publish",
+      "archive.publish",
+      "plugins.configure",
+      "extensions.custom.input",
+      "extensions.custom.viewport",
+      "extensions.custom.close",
+      "extensions.custom.focus",
+      "extensions.custom.reveal",
+      "extensions.custom.refresh"
+    ],
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235"
+  },
+  "create": {
+    "session": {
+      "id": "01a28f42-5b77-7381-b584-82cd928f5858",
+      "directory": "/root/pcdemo/folders/native-fixtures",
+      "title": "fixture error",
+      "createdAt": 1797699820407,
+      "updatedAt": 1797699820407,
+      "messageCount": 0,
+      "model": {
+        "providerId": "fixtures",
+        "modelId": "fixture-model"
+      },
+      "thinking": "medium"
+    },
+    "messages": [],
+    "lastSequence": 3372,
+    "isStreaming": false,
+    "lifecycle": "idle",
+    "serverNow": 1797699820450,
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235",
+    "extensionControls": [
+      {
+        "id": "mode",
+        "kind": "cycle",
+        "label": "Mode",
+        "description": "Model and thinking presets",
+        "options": [
+          {
+            "value": "economy",
+            "label": "Economy",
+            "command": "demo-mode economy"
+          },
+          {
+            "value": "balance",
+            "label": "Balance",
+            "command": "demo-mode balance"
+          },
+          {
+            "value": "premium",
+            "label": "Premium",
+            "command": "demo-mode premium"
+          }
+        ],
+        "value": "balance"
+      },
+      {
+        "id": "plan",
+        "kind": "toggle",
+        "label": "Plan",
+        "description": "Read-only planning before edits",
+        "command": "demo-plan",
+        "value": false
+      }
+    ],
+    "extensionPanels": [],
+    "inputState": {
+      "pending": null
+    },
+    "bashExecutions": []
+  },
+  "prompt": {
+    "accepted": true,
+    "messageId": "33356972-2a6b-420f-977c-81d8d85ed3ed"
+  },
+  "detail": {
+    "session": {
+      "id": "01a28f42-5b77-7381-b584-82cd928f5858",
+      "directory": "/root/pcdemo/folders/native-fixtures",
+      "title": "fixture error",
+      "createdAt": 1797699820407,
+      "updatedAt": 1797699820407,
+      "messageCount": 5,
+      "model": {
+        "providerId": "fixtures",
+        "modelId": "fixture-model"
+      },
+      "thinking": "medium"
+    },
+    "messages": [
+      {
+        "message": {
+          "id": "b277e698",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "user",
+          "createdAt": 1797699820461,
+          "text": "error Try something that fails."
+        },
+        "parts": []
+      },
+      {
+        "message": {
+          "id": "f4752cc2",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699820556,
+          "parentId": "b277e698",
+          "text": "Partial answer before the provider failed",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "error": {
+            "code": "ASSISTANT_ERROR",
+            "message": "Provider returned 529: overloaded"
+          },
+          "usage": {
+            "input": 0,
+            "output": 11,
+            "cacheRead": 0,
+            "cacheWrite": 2466,
+            "totalTokens": 2477,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "f4752cc2:text:0",
+            "index": 0,
+            "text": "Partial answer before the provider failed"
+          }
+        ]
+      },
+      {
+        "message": {
+          "id": "be822615",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699822664,
+          "parentId": "b277e698",
+          "text": "Partial answer before the provider failed",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "error": {
+            "code": "ASSISTANT_ERROR",
+            "message": "Provider returned 529: overloaded"
+          },
+          "usage": {
+            "input": 0,
+            "output": 11,
+            "cacheRead": 2466,
+            "cacheWrite": 0,
+            "totalTokens": 2477,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "be822615:text:0",
+            "index": 0,
+            "text": "Partial answer before the provider failed"
+          }
+        ]
+      },
+      {
+        "message": {
+          "id": "e8b307cd",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699826761,
+          "parentId": "b277e698",
+          "text": "Partial answer before the provider failed",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "error": {
+            "code": "ASSISTANT_ERROR",
+            "message": "Provider returned 529: overloaded"
+          },
+          "usage": {
+            "input": 0,
+            "output": 11,
+            "cacheRead": 2466,
+            "cacheWrite": 0,
+            "totalTokens": 2477,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "e8b307cd:text:0",
+            "index": 0,
+            "text": "Partial answer before the provider failed"
+          }
+        ]
+      },
+      {
+        "message": {
+          "id": "63a50247",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699834865,
+          "parentId": "b277e698",
+          "text": "Partial answer before the provider failed",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "error": {
+            "code": "ASSISTANT_ERROR",
+            "message": "Provider returned 529: overloaded"
+          },
+          "usage": {
+            "input": 0,
+            "output": 11,
+            "cacheRead": 2466,
+            "cacheWrite": 0,
+            "totalTokens": 2477,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "63a50247:text:0",
+            "index": 0,
+            "text": "Partial answer before the provider failed"
+          }
+        ]
+      }
+    ],
+    "lastSequence": 3406,
+    "isStreaming": false,
+    "lifecycle": "idle",
+    "serverNow": 1797699835274,
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235",
+    "extensionControls": [
+      {
+        "id": "mode",
+        "kind": "cycle",
+        "label": "Mode",
+        "description": "Model and thinking presets",
+        "options": [
+          {
+            "value": "economy",
+            "label": "Economy",
+            "command": "demo-mode economy"
+          },
+          {
+            "value": "balance",
+            "label": "Balance",
+            "command": "demo-mode balance"
+          },
+          {
+            "value": "premium",
+            "label": "Premium",
+            "command": "demo-mode premium"
+          }
+        ],
+        "value": "balance"
+      },
+      {
+        "id": "plan",
+        "kind": "toggle",
+        "label": "Plan",
+        "description": "Read-only planning before edits",
+        "command": "demo-plan",
+        "value": false
+      }
+    ],
+    "extensionPanels": [],
+    "inputState": {
+      "pending": null
+    },
+    "bashExecutions": []
+  },
+  "messages": {
+    "session": {
+      "id": "01a28f42-5b77-7381-b584-82cd928f5858",
+      "directory": "/root/pcdemo/folders/native-fixtures",
+      "title": "fixture error",
+      "createdAt": 1797699820407,
+      "updatedAt": 1797699820407,
+      "messageCount": 5,
+      "model": {
+        "providerId": "fixtures",
+        "modelId": "fixture-model"
+      },
+      "thinking": "medium"
+    },
+    "messages": [
+      {
+        "message": {
+          "id": "b277e698",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "user",
+          "createdAt": 1797699820461,
+          "text": "error Try something that fails."
+        },
+        "parts": []
+      },
+      {
+        "message": {
+          "id": "f4752cc2",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699820556,
+          "parentId": "b277e698",
+          "text": "Partial answer before the provider failed",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "error": {
+            "code": "ASSISTANT_ERROR",
+            "message": "Provider returned 529: overloaded"
+          },
+          "usage": {
+            "input": 0,
+            "output": 11,
+            "cacheRead": 0,
+            "cacheWrite": 2466,
+            "totalTokens": 2477,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "f4752cc2:text:0",
+            "index": 0,
+            "text": "Partial answer before the provider failed"
+          }
+        ]
+      },
+      {
+        "message": {
+          "id": "be822615",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699822664,
+          "parentId": "b277e698",
+          "text": "Partial answer before the provider failed",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "error": {
+            "code": "ASSISTANT_ERROR",
+            "message": "Provider returned 529: overloaded"
+          },
+          "usage": {
+            "input": 0,
+            "output": 11,
+            "cacheRead": 2466,
+            "cacheWrite": 0,
+            "totalTokens": 2477,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "be822615:text:0",
+            "index": 0,
+            "text": "Partial answer before the provider failed"
+          }
+        ]
+      },
+      {
+        "message": {
+          "id": "e8b307cd",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699826761,
+          "parentId": "b277e698",
+          "text": "Partial answer before the provider failed",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "error": {
+            "code": "ASSISTANT_ERROR",
+            "message": "Provider returned 529: overloaded"
+          },
+          "usage": {
+            "input": 0,
+            "output": 11,
+            "cacheRead": 2466,
+            "cacheWrite": 0,
+            "totalTokens": 2477,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "e8b307cd:text:0",
+            "index": 0,
+            "text": "Partial answer before the provider failed"
+          }
+        ]
+      },
+      {
+        "message": {
+          "id": "63a50247",
+          "sessionId": "01a28f42-5b77-7381-b584-82cd928f5858",
+          "directory": "/root/pcdemo/folders/native-fixtures",
+          "role": "assistant",
+          "createdAt": 1797699834865,
+          "parentId": "b277e698",
+          "text": "Partial answer before the provider failed",
+          "thinking": "",
+          "model": {
+            "providerId": "fixtures",
+            "modelId": "fixture-model"
+          },
+          "error": {
+            "code": "ASSISTANT_ERROR",
+            "message": "Provider returned 529: overloaded"
+          },
+          "usage": {
+            "input": 0,
+            "output": 11,
+            "cacheRead": 2466,
+            "cacheWrite": 0,
+            "totalTokens": 2477,
+            "cost": {
+              "input": 0,
+              "output": 0,
+              "cacheRead": 0,
+              "cacheWrite": 0,
+              "total": 0
+            }
+          }
+        },
+        "parts": [
+          {
+            "type": "text",
+            "id": "63a50247:text:0",
+            "index": 0,
+            "text": "Partial answer before the provider failed"
+          }
+        ]
+      }
+    ],
+    "hasMoreBefore": false,
+    "lastSequence": 3408,
+    "isStreaming": false,
+    "lifecycle": "idle",
+    "serverNow": 1797699835284,
+    "streamEpoch": "fe539f54e1074d95ab6554ca94032235",
+    "extensionControls": [
+      {
+        "id": "mode",
+        "kind": "cycle",
+        "label": "Mode",
+        "description": "Model and thinking presets",
+        "options": [
+          {
+            "value": "economy",
+            "label": "Economy",
+            "command": "demo-mode economy"
+          },
+          {
+            "value": "balance",
+            "label": "Balance",
+            "command": "demo-mode balance"
+          },
+          {
+            "value": "premium",
+            "label": "Premium",
+            "command": "demo-mode premium"
+          }
+        ],
+        "value": "balance"
+      },
+      {
+        "id": "plan",
+        "kind": "toggle",
+        "label": "Plan",
+        "description": "Read-only planning before edits",
+        "command": "demo-plan",
+        "value": false
+      }
+    ],
+    "extensionPanels": [],
+    "inputState": {
+      "pending": null
+    },
+    "bashExecutions": []
+  }
+}
