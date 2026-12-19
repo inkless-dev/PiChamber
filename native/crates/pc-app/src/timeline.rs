@@ -568,7 +568,8 @@ fn user_row(
         .px(px(20.))
         .pt(px(12.))
         .pb(px(16.))
-        .bg(p.c("surface-elevated"))
+        // `var(--chat-user-message-bg)`: the theme's own, else `surface.elevated`.
+        .bg(p.c("chat-user-message-bg"))
         .border_1()
         .border_color(p.c("primary/5"))
         .rounded_tl(px(12.))
