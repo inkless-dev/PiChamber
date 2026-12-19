@@ -5307,8 +5307,10 @@ dependencies = [
  "anyhow",
  "chrono",
  "env_logger",
+ "futures",
  "gpui-kit",
  "log",
+ "pc-client",
  "pc-markdown",
  "pc-protocol",
  "pc-sync",
@@ -5372,6 +5374,15 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pc-timeline"
+version = "0.1.0"
+dependencies = [
+ "pc-protocol",
+ "pc-sync",
  "serde_json",
 ]
 
@@ -6130,6 +6141,15 @@ name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+
+[[package]]
+name = "replay-server"
+version = "0.1.0"
+dependencies = [
+ "pc-client",
+ "pc-protocol",
+ "serde_json",
+]
 
 [[package]]
 name = "reqwest"

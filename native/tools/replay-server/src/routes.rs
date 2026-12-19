@@ -1,0 +1,502 @@
+//! Route handlers. Status codes and error codes follow
+//! `packages/web/server/lib/pi/routes.js` (`writeDaemonError`).
+
+use std::io::{self, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+use crate::http::{Request, write_error, write_json, write_response, write_sse_head};
+use crate::hub::{Run, Shared, Subscribe, now_ms};
+
+const API_VERSION: &str = concat!("0.0.0-replay+", env!("CARGO_PKG_VERSION"));
+const MESSAGE_PAGE_DEFAULT: usize = 50;
+const MESSAGE_PAGE_MAX: usize = 100;
+const ABORT_WAIT: Duration = Duration::from_secs(5);
+
+pub fn handle(shared: &Arc<Shared>, request: Request, stream: &mut TcpStream) -> io::Result<()> {
+    let segments: Vec<&str> = request.segments.iter().map(String::as_str).collect();
+    let method = request.method.as_str();
+    match (method, segments.as_slice()) {
+        ("GET", ["health"]) => write_json(stream, 200, &health(true)),
+        ("GET", ["api", "version"]) => write_json(stream, 200, &health(false)),
+        ("GET", ["auth", "session"]) => write_json(
+            stream,
+            200,
+            &json!({ "authenticated": true, "disabled": true }),
+        ),
+        ("GET", ["api", "pi", "runtime"]) => write_json(
+            stream,
+            200,
+            &json!({
+                "protocolVersion": pc_protocol::PROTOCOL_VERSION,
+                "state": "ready",
+                "capabilities": [pc_protocol::STREAM_EPOCH_CAPABILITY],
+                "streamEpoch": shared.epoch,
+            }),
+        ),
+        ("GET", ["api", "pi", "projects"]) => {
+            let mut directories: Vec<&str> = shared
+                .scenarios
+                .iter()
+                .map(|s| s.directory.as_str())
+                .collect();
+            directories.dedup();
+            let projects: Vec<Value> = directories
+                .iter()
+                .enumerate()
+                .map(|(i, d)| json!({ "directory": d, "selected": i == 0 }))
+                .collect();
+            write_json(stream, 200, &json!({ "projects": projects }))
+        }
+        ("POST", ["api", "pi", "projects", "select"]) => {
+            let directory = request
+                .json()
+                .and_then(|b| b["directory"].as_str().map(str::to_owned));
+            match directory {
+                Some(d) => write_json(stream, 200, &json!({ "directory": d })),
+                None => write_error(stream, 400, "INVALID_ARGUMENT"),
+            }
+        }
+        ("GET", ["api", "pi", "providers"]) => write_json(stream, 200, &providers(shared)),
+        ("GET", ["api", "pi", "engines"]) => write_json(stream, 200, &json!({ "engines": [] })),
+        ("GET", ["api", "pi", "commands"]) => {
+            let mut body = json!({ "commands": [] });
+            if let Some(directory) = request.query("directory") {
+                body["directory"] = directory.into();
+            }
+            write_json(stream, 200, &body)
+        }
+        ("GET", ["api", "pi", "ui-settings"]) => {
+            let settings = shared.lock().ui_settings.clone();
+            write_json(stream, 200, &Value::Object(settings))
+        }
+        ("PUT", ["api", "pi", "ui-settings"]) => match request.json() {
+            Some(Value::Object(settings)) => {
+                shared.lock().ui_settings = settings.clone();
+                write_json(stream, 200, &Value::Object(settings))
+            }
+            _ => write_error(stream, 400, "INVALID_ARGUMENT"),
+        },
+        ("GET", ["api", "pi", "events"]) => events(shared, &request, stream),
+        ("GET", ["api", "pi", "sessions"]) => sessions(shared, &request, stream),
+        ("GET", ["api", "pi", "sessions", "pending-input"]) => {
+            let state = shared.lock();
+            write_json(
+                stream,
+                200,
+                &json!({ "sessions": [], "sequence": state.sequence, "streamEpoch": shared.epoch }),
+            )
+        }
+        (_, ["api", "pi", "sessions", id, rest @ ..]) => {
+            let Some(index) = shared.session_index(id) else {
+                return write_error(stream, 404, "INVALID_SESSION");
+            };
+            match (method, rest) {
+                ("GET", [] | ["snapshot"]) => write_json(stream, 200, &detail(shared, index)),
+                ("GET", ["messages"]) => messages(shared, index, &request, stream),
+                ("POST", ["prompt"]) => send(shared, index, "prompt", &request, stream),
+                ("POST", ["steer"]) => send(shared, index, "steer", &request, stream),
+                ("POST", ["follow-up"]) => send(shared, index, "followUp", &request, stream),
+                ("POST", ["send-receipt"]) => send_receipt(shared, index, &request, stream),
+                ("POST", ["abort"]) => abort(shared, index, stream),
+                ("POST", ["model" | "thinking"]) | ("PATCH", []) => {
+                    write_response(stream, 204, "", b"")
+                }
+                _ => write_error(stream, 404, "NOT_FOUND"),
+            }
+        }
+        _ => write_error(stream, 404, "NOT_FOUND"),
+    }
+}
+
+fn health(with_timestamp: bool) -> Value {
+    let mut body = json!({
+        "status": "ok",
+        "pichamberVersion": API_VERSION,
+        "runtime": "replay",
+        "deploymentKind": "host",
+        "serverPlatform": std::env::consts::OS,
+        "serverId": "replay-server",
+        "compatibility": {
+            "apiVersion": 1,
+            "minClientApiVersion": 1,
+            "capabilities": ["api.health.v1", "realtime.sse.v1"],
+        },
+    });
+    if with_timestamp {
+        body["timestamp"] = iso8601(now_ms()).into();
+        body["pi"] = json!({ "state": "ready" });
+        body["apiOnly"] = true.into();
+    } else {
+        body["startedAt"] = iso8601(now_ms()).into();
+    }
+    body
+}
+
+fn providers(shared: &Shared) -> Value {
+    let model = shared
+        .scenarios
+        .first()
+        .and_then(|s| s.create["session"].get("model"))
+        .cloned()
+        .unwrap_or_else(|| json!({ "providerId": "fixtures", "modelId": "fixture-model" }));
+    json!({
+        "providers": [{
+            "id": model["providerId"],
+            "label": "Fixtures",
+            "authenticated": true,
+            "models": [{ "id": model["modelId"], "providerId": model["providerId"], "label": "Fixture model" }],
+        }],
+        "default": model,
+    })
+}
+
+/// `GET /api/pi/events`: query validation as in routes.js, then the
+/// subscription (backlog, an immediate heartbeat, live frames, heartbeats).
+fn events(shared: &Shared, request: &Request, stream: &mut TcpStream) -> io::Result<()> {
+    let from_sequence = match request.query("fromSequence") {
+        None => None,
+        Some(raw) => match raw.parse::<u64>() {
+            // Number.isSafeInteger.
+            Ok(n) if n < (1 << 53) => Some(n),
+            _ => return write_error(stream, 400, "INVALID_ARGUMENT"),
+        },
+    };
+    let stream_epoch = match request.query("streamEpoch") {
+        None => None,
+        Some(e) if !e.is_empty() && e.len() <= 128 => Some(e.to_owned()),
+        Some(_) => return write_error(stream, 400, "INVALID_ARGUMENT"),
+    };
+    let has_epoch_capability = request
+        .query
+        .iter()
+        .filter(|(k, _)| k == "capabilities")
+        .flat_map(|(_, v)| v.split(','))
+        .any(|c| c.trim() == pc_protocol::STREAM_EPOCH_CAPABILITY);
+    if from_sequence.is_some() && (!has_epoch_capability || stream_epoch.is_none()) {
+        return write_error(stream, 400, "DAEMON_PROTOCOL_MISMATCH");
+    }
+    if request.has_query("cursor") && !has_epoch_capability {
+        return write_error(stream, 400, "DAEMON_PROTOCOL_MISMATCH");
+    }
+    let session = request
+        .query("sessionId")
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    // fromSequence requires an epoch (checked above), so zip is exact.
+    let resume = from_sequence.zip(stream_epoch);
+
+    write_sse_head(stream)?;
+    let subscription = shared.subscribe(Subscribe { session, resume });
+    let id = subscription.id;
+    let result = (|| -> io::Result<()> {
+        for line in &subscription.backlog {
+            write_frame(stream, line)?;
+        }
+        write_heartbeat(stream)?;
+        loop {
+            if shared.shutdown.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            match subscription.rx.recv_timeout(shared.heartbeat) {
+                Ok(line) => write_frame(stream, &line)?,
+                Err(RecvTimeoutError::Timeout) => write_heartbeat(stream)?,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
+    })();
+    shared.lock().unsubscribe(id);
+    result
+}
+
+fn write_frame(stream: &mut TcpStream, line: &str) -> io::Result<()> {
+    stream.write_all(format!("data: {line}\n\n").as_bytes())?;
+    stream.flush()
+}
+
+fn write_heartbeat(stream: &mut TcpStream) -> io::Result<()> {
+    stream.write_all(b"event: heartbeat\ndata: {}\n\n")?;
+    stream.flush()
+}
+
+fn sessions(shared: &Shared, request: &Request, stream: &mut TcpStream) -> io::Result<()> {
+    if request.query("directory") == Some("") {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    }
+    let state = shared.lock();
+    let items: Vec<Value> = shared
+        .scenarios
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| request.query("directory").is_none_or(|d| d == s.directory))
+        .map(|(index, _)| {
+            let session = shared.base_body(&state, index)["session"].clone();
+            let running = state.sessions[index].run.is_some();
+            json!({
+                "updatedAt": session["updatedAt"],
+                "session": session,
+                "live": {
+                    "lifecycle": if running { "busy" } else { "idle" },
+                    "sequence": state.sequence,
+                    "serverNow": now_ms(),
+                },
+                "inputState": { "pending": null, "sequence": state.sequence },
+            })
+        })
+        .collect();
+    let body = json!({ "sessions": items, "streamEpoch": shared.epoch });
+    drop(state);
+    write_json(stream, 200, &body)
+}
+
+/// Recorded detail for the current phase, restamped for this server:
+/// before any completed replay the `create` body, after it the recorded
+/// `detail`. While a replay runs, the body is the state as of the sequence
+/// before it began (the client gets the turn from the stream).
+fn detail(shared: &Shared, index: usize) -> Value {
+    let state = shared.lock();
+    let mut body = shared.base_body(&state, index).clone();
+    stamp(shared, &state, index, &mut body);
+    body
+}
+
+fn stamp(shared: &Shared, state: &crate::hub::State, index: usize, body: &mut Value) {
+    let run = state.sessions[index].run.as_ref();
+    body["lastSequence"] = match run {
+        Some(run) => run.base_sequence.saturating_sub(1),
+        None => state.sequence,
+    }
+    .into();
+    body["isStreaming"] = run.is_some().into();
+    body["lifecycle"] = if run.is_some() { "busy" } else { "idle" }.into();
+    body["streamEpoch"] = shared.epoch.as_str().into();
+    body["serverNow"] = now_ms().into();
+}
+
+/// `GET .../messages?before=&limit=`: newest page ending before `before`.
+fn messages(
+    shared: &Shared,
+    index: usize,
+    request: &Request,
+    stream: &mut TcpStream,
+) -> io::Result<()> {
+    let limit = match request.query("limit") {
+        None => MESSAGE_PAGE_DEFAULT,
+        Some(raw) => match raw.parse::<usize>() {
+            Ok(n) if (1..=MESSAGE_PAGE_MAX).contains(&n) => n,
+            _ => return write_error(stream, 400, "INVALID_ARGUMENT"),
+        },
+    };
+    let state = shared.lock();
+    let mut body = if state.sessions[index].replayed {
+        shared.scenarios[index].messages.clone()
+    } else {
+        shared.scenarios[index].create.clone()
+    };
+    stamp(shared, &state, index, &mut body);
+    drop(state);
+    let all = body["messages"].as_array().cloned().unwrap_or_default();
+    let end = match request.query("before") {
+        None => all.len(),
+        Some(before) => match all.iter().position(|m| m["message"]["id"] == before) {
+            Some(end) if !before.is_empty() => end,
+            _ => return write_error(stream, 400, "INVALID_ARGUMENT"),
+        },
+    };
+    let start = end.saturating_sub(limit);
+    body["messages"] = Value::Array(all[start..end].to_vec());
+    body["hasMoreBefore"] = (start > 0).into();
+    match all.get(start).filter(|_| start > 0) {
+        Some(first) => body["beforeCursor"] = first["message"]["id"].clone(),
+        None => {
+            if let Some(fields) = body.as_object_mut() {
+                fields.remove("beforeCursor");
+            }
+        }
+    }
+    write_json(stream, 200, &body)
+}
+
+fn is_valid_operation_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    (1..=128).contains(&bytes.len())
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(b))
+}
+
+fn is_valid_epoch(epoch: &Value) -> bool {
+    epoch
+        .as_str()
+        .is_some_and(|e| !e.is_empty() && e.len() <= 128)
+}
+
+/// Prompt, steer or follow-up: validate like routes.js, dedupe by
+/// `operationId`, then start the scenario replay and answer 202.
+fn send(
+    shared: &Arc<Shared>,
+    index: usize,
+    kind: &str,
+    request: &Request,
+    stream: &mut TcpStream,
+) -> io::Result<()> {
+    let Some(body) = request.json().filter(Value::is_object) else {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    };
+    let operation_id = &body["operationId"];
+    let message_id = &body["messageId"];
+    if !is_valid_epoch(&body["streamEpoch"])
+        || !(operation_id.is_null() || operation_id.as_str().is_some_and(is_valid_operation_id))
+        || !(message_id.is_null()
+            || message_id
+                .as_str()
+                .is_some_and(|m| (1..=512).contains(&m.len())))
+    {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    }
+    if body["streamEpoch"] != shared.epoch.as_str() {
+        return write_error(stream, 409, "STALE_STREAM_EPOCH");
+    }
+    let mut state = shared.lock();
+    let receipt_key = operation_id
+        .as_str()
+        .map(|op| (index, kind.to_owned(), op.to_owned()));
+    if let Some(existing) = receipt_key.as_ref().and_then(|k| state.receipts.get(k)) {
+        let reply = json!({ "accepted": true, "messageId": existing, "deduplicated": true });
+        drop(state);
+        return write_json(stream, 202, &reply);
+    }
+    if state.sessions[index].run.is_some() {
+        drop(state);
+        return write_error(stream, 400, "SESSION_BUSY");
+    }
+    let message_id = message_id.as_str().map(str::to_owned).unwrap_or_else(|| {
+        format!(
+            "replay-{}-{}",
+            shared.scenarios[index].name,
+            state.sequence + 1
+        )
+    });
+    if let Some(key) = receipt_key {
+        state.receipts.insert(key, message_id.clone());
+    }
+    let (abort_tx, abort_rx) = channel();
+    let (done_tx, done_rx) = channel();
+    state.sessions[index].run = Some(Run {
+        abort: abort_tx,
+        done: Some(done_rx),
+        base_sequence: state.sequence + 1,
+    });
+    drop(state);
+    let worker = Arc::clone(shared);
+    std::thread::Builder::new()
+        .name(format!("replay-{}", shared.scenarios[index].name))
+        .spawn(move || crate::replay::run(worker, index, abort_rx, done_tx))?;
+    write_json(
+        stream,
+        202,
+        &json!({ "accepted": true, "messageId": message_id }),
+    )
+}
+
+fn send_receipt(
+    shared: &Shared,
+    index: usize,
+    request: &Request,
+    stream: &mut TcpStream,
+) -> io::Result<()> {
+    let Some(body) = request.json().filter(Value::is_object) else {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    };
+    let kind = body["kind"].as_str().unwrap_or_default();
+    let operation_id = body["operationId"].as_str().unwrap_or_default();
+    let epoch = &body["streamEpoch"];
+    if !["prompt", "steer", "followUp"].contains(&kind)
+        || !is_valid_operation_id(operation_id)
+        || !(epoch.is_null() || is_valid_epoch(epoch))
+    {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    }
+    // A missing or other epoch cannot prove acceptance in this lifetime.
+    let receipt = (epoch == shared.epoch.as_str())
+        .then(|| {
+            shared
+                .lock()
+                .receipts
+                .get(&(index, kind.to_owned(), operation_id.to_owned()))
+                .cloned()
+        })
+        .flatten();
+    let reply = match receipt {
+        Some(message_id) => json!({
+            "status": "accepted",
+            "receipt": { "accepted": true, "messageId": message_id },
+        }),
+        None => json!({ "status": "unknown" }),
+    };
+    write_json(stream, 200, &reply)
+}
+
+/// Stop the in-flight replay; it publishes the interrupt frames itself.
+/// Answers 204 once they are out (or after a bounded wait).
+fn abort(shared: &Shared, index: usize, stream: &mut TcpStream) -> io::Result<()> {
+    let done = {
+        let mut state = shared.lock();
+        state.sessions[index].run.as_mut().and_then(|run| {
+            let _ = run.abort.send(());
+            run.done.take()
+        })
+    };
+    if let Some(done) = done {
+        let _ = done.recv_timeout(ABORT_WAIT);
+    }
+    write_response(stream, 204, "", b"")
+}
+
+/// `YYYY-MM-DDTHH:MM:SS.mmmZ` (civil-from-days, H. Hinnant).
+fn iso8601(ms: u64) -> String {
+    let secs = ms / 1000;
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        rem / 3600,
+        rem % 3600 / 60,
+        rem % 60,
+        ms % 1000
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_dates() {
+        assert_eq!(iso8601(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso8601(1_797_699_701_066), "2026-12-19T17:01:41.066Z");
+    }
+
+    #[test]
+    fn operation_ids() {
+        assert!(is_valid_operation_id("a1-b2:c.d_e"));
+        assert!(!is_valid_operation_id("-a"));
+        assert!(!is_valid_operation_id(""));
+        assert!(!is_valid_operation_id(&"a".repeat(129)));
+    }
+}

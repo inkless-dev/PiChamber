@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "tools/pixdiff"]
+members = ["crates/*", "tools/pixdiff", "tools/replay-server"]
 
 [workspace.package]
 version = "0.1.0"
@@ -24,6 +24,7 @@ pc-stream = { path = "crates/pc-stream" }
 pc-theme = { path = "crates/pc-theme" }
 pc-ui = { path = "crates/pc-ui" }
 pc-markdown = { path = "crates/pc-markdown" }
+pc-timeline = { path = "crates/pc-timeline" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
