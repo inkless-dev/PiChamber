@@ -165,9 +165,10 @@ pub(crate) fn apply_event(t: &mut Transcript, event: &Event, sequence: u64, now:
             }
         }
         Event::ExtensionDialogDismiss(p) => {
-            let before = t.ext.dialogs.len();
-            t.ext.dialogs.retain(|d| d.request_id != p.request_id);
-            if t.ext.dialogs.len() != before {
+            t.dismiss_dialog(&p.request_id);
+        }
+        Event::ExtensionPanel(p) => {
+            if crate::panels::reduce_panel_event(&mut t.ext.panels, p) {
                 t.mark_meta();
             }
         }
@@ -204,15 +205,14 @@ pub(crate) fn apply_event(t: &mut Transcript, event: &Event, sequence: u64, now:
             }
             t.mark_meta();
         }
-        // Catalog-only, cursor-only, or owned by later tickets (panels and
-        // custom frames are pc-ui state; the editor op is composer state).
+        // Catalog-only, cursor-only, or owned by later tickets (custom frames
+        // are pc-ui state; the editor op is composer state).
         Event::SessionUpdated(_)
         | Event::SessionInput(_)
         | Event::SessionDeleted(_)
         | Event::SessionMoved(_)
         | Event::SessionOpenUrl(_)
         | Event::SessionArchive(_)
-        | Event::ExtensionPanel(_)
         | Event::ExtensionEditor(_)
         | Event::ExtensionCustomFrame(_)
         | Event::Unknown { .. }
@@ -319,6 +319,9 @@ pub(crate) fn apply_live_extras(t: &mut Transcript, extras: &LiveExtras) {
     }
     if let Some(widgets) = &extras.extension_widgets {
         ext.widgets = widgets.iter().map(|w| (w.key.clone(), w.clone())).collect();
+    }
+    if let Some(panels) = &extras.extension_panels {
+        ext.panels = crate::panels::panels_from_snapshot(panels);
     }
     if let Some(dialogs) = &extras.extension_dialogs {
         ext.dialogs.clone_from(dialogs);

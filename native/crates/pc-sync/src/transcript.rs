@@ -8,13 +8,16 @@
 //! store turns that into [`crate::SessionChange`] and bumps `version` /
 //! `summary_version`.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
-use pc_protocol::extension::{ComposerControl, DialogPayload, ExtensionWidget, ExtensionWorking};
+use pc_protocol::extension::{
+    ComposerControl, DialogPayload, ExtensionWidget, ExtensionWorking, PanelPayload,
+};
 use pc_protocol::model::{BashExecution, CompactionInfo, ModelRef, QueueDepths};
 use pc_protocol::{NotifyLevel, ThinkingLevel};
 
 use crate::model::{Lifecycle, Message, Ms};
+use crate::ordered::OrderedMap;
 
 /// Newest live notices kept per session (`MAX_EXTENSION_NOTICE_ITEMS`).
 pub const MAX_NOTICES: usize = 50;
@@ -42,11 +45,17 @@ pub struct ExtensionError {
 /// Live extension state carried beside the transcript.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ExtensionState {
-    pub statuses: BTreeMap<String, String>,
+    /// In arrival order (`Map` insertion order in React): an update keeps its
+    /// place, a new key goes last, a clear removes it.
+    pub statuses: OrderedMap<String>,
     /// In the server's order (`Map` insertion order in React): an update keeps its place,
     /// a new control goes last.
     pub controls: Vec<ComposerControl>,
-    pub widgets: BTreeMap<String, ExtensionWidget>,
+    /// In arrival order, like `statuses`.
+    pub widgets: OrderedMap<ExtensionWidget>,
+    /// Live rail panels by id, in arrival order, as the wire sent them
+    /// (`parseExtensionPanel` runs in pc-ext when a view reads them).
+    pub panels: OrderedMap<PanelPayload>,
     pub dialogs: Vec<DialogPayload>,
     pub notices: VecDeque<Notice>,
     pub errors: VecDeque<ExtensionError>,
@@ -181,6 +190,17 @@ impl Transcript {
     }
     pub fn extensions(&self) -> &ExtensionState {
         &self.ext
+    }
+    /// Remove a dialog this client answered (`dismissExtensionDialog`), without
+    /// waiting for the daemon's dismiss event. Returns whether it was queued.
+    pub fn dismiss_dialog(&mut self, request_id: &str) -> bool {
+        let before = self.ext.dialogs.len();
+        self.ext.dialogs.retain(|d| d.request_id != request_id);
+        let removed = self.ext.dialogs.len() != before;
+        if removed {
+            self.mark_meta();
+        }
+        removed
     }
     /// Bumps on every change.
     pub fn version(&self) -> u64 {

@@ -434,6 +434,30 @@ impl Store {
         changes
     }
 
+    /// Drop a dialog this client answered, as React does after a successful
+    /// `/extensions/respond`, without waiting for the daemon's
+    /// `extension.dialog.dismiss` (which is then a no-op). Only that request
+    /// id goes: a re-sent dialog under a new id still shows. A session that is
+    /// not resident or has no such dialog changes nothing.
+    pub fn dismiss_dialog(&mut self, session_id: &str, request_id: &str) -> Changes {
+        let mut changes = Changes::default();
+        let Some(t) = self.transcripts.get_mut(session_id) else {
+            return changes;
+        };
+        if t.dismiss_dialog(request_id)
+            && let Some(pending) = t.take_pending()
+        {
+            changes.sessions.push(SessionChange {
+                session_id: session_id.to_owned(),
+                dirty_from: pending.dirty_from,
+                text_only: !pending.structural,
+                version: t.version(),
+                summary_version: t.summary_version(),
+            });
+        }
+        changes
+    }
+
     /// Sequence, epoch, draft and tombstone gate. Advances the cursor.
     fn accept(&mut self, h: &Header<'_>) -> Result<(), Outcome> {
         if h.draft {

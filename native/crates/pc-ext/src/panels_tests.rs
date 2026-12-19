@@ -430,3 +430,16 @@ fn a_tool_view_page_may_open_any_panel_the_session_runs() {
     assert_eq!(tool_view_page_open("crew", None, true, false), None);
     assert_eq!(tool_view_page_open("crew", None, false, true), None);
 }
+
+#[test]
+fn a_store_reads_the_panels_pc_sync_keeps() {
+    let mut raw = pc_sync::OrderedMap::new();
+    for (id, title) in [("zeta", "Z"), ("alpha", "A")] {
+        raw.insert(
+            id.to_owned(),
+            serde_json::from_value(json!({ "id": id, "title": title })).unwrap(),
+        );
+    }
+    let store = PanelStore::from_payloads(&raw);
+    assert_eq!(ids(&store), ["zeta", "alpha"]);
+}

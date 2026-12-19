@@ -6,7 +6,7 @@ mod common;
 
 use common::*;
 use pc_sync::{Lifecycle, Outcome, PartBody, Role};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[test]
 fn rejects_out_of_order_events_without_applying_them() {
@@ -630,4 +630,306 @@ fn extension_controls_keep_the_server_order() {
         .map(|c| c.id.as_str())
         .collect();
     assert_eq!(ids, ["zeta", "mid"]);
+}
+
+#[test]
+fn extension_statuses_and_widgets_keep_arrival_order() {
+    let mut s = store();
+    let status = |key: &str, text: Option<&str>| match text {
+        Some(text) => json!({"key": key, "text": text}),
+        None => json!({"key": key}),
+    };
+    let widget = |key: &str, lines: Value| json!({"key": key, "lines": lines});
+    apply(
+        &mut s,
+        &[
+            ev("extension.status", 1, status("zeta", Some("1"))),
+            ev("extension.status", 2, status("alpha", Some("2"))),
+            // An update keeps its place; a clear removes; a new key goes last.
+            ev("extension.status", 3, status("zeta", Some("3"))),
+            ev("extension.status", 4, status("mid", Some("4"))),
+            ev("extension.status", 5, status("alpha", None)),
+            ev("extension.status", 6, status("alpha", Some("5"))),
+            ev("extension.widget", 7, widget("w-z", json!(["a"]))),
+            ev("extension.widget", 8, widget("w-a", json!(["b"]))),
+            ev("extension.widget", 9, widget("w-z", json!(["c"]))),
+            ev("extension.widget", 10, widget("w-m", json!(["d"]))),
+            ev("extension.widget", 11, widget("w-a", json!([]))),
+        ],
+    );
+    let ext = t(&s).extensions();
+    assert_eq!(
+        ext.statuses.keys().collect::<Vec<_>>(),
+        ["zeta", "mid", "alpha"]
+    );
+    assert_eq!(ext.statuses.get("zeta").map(String::as_str), Some("3"));
+    assert_eq!(ext.widgets.keys().collect::<Vec<_>>(), ["w-z", "w-m"]);
+    assert_eq!(ext.widgets.get("w-z").unwrap().lines, ["c"]);
+}
+
+#[test]
+fn snapshot_statuses_and_widgets_keep_the_snapshot_order() {
+    let mut s = store();
+    apply(
+        &mut s,
+        &[ev(
+            "session.snapshot",
+            1,
+            json!({"snapshot": {
+                "sessionId": SID, "directory": "/work", "lastSequence": 1, "lifecycle": "idle", "isStreaming": false,
+                "extensionStatuses": [{"key": "z", "text": "1"}, {"key": "a", "text": "2"}],
+                "extensionWidgets": [
+                    {"key": "y", "lines": ["1"]}, {"key": "b", "lines": ["2"]}
+                ],
+            }}),
+        )],
+    );
+    let ext = t(&s).extensions();
+    assert_eq!(ext.statuses.keys().collect::<Vec<_>>(), ["z", "a"]);
+    assert_eq!(ext.widgets.keys().collect::<Vec<_>>(), ["y", "b"]);
+}
+
+fn panel(id: &str, title: &str, body: Value) -> Value {
+    json!({"id": id, "title": title, "body": body})
+}
+
+fn panel_ids(s: &pc_sync::Store) -> Vec<String> {
+    t(s).extensions().panels.keys().map(str::to_owned).collect()
+}
+
+#[test]
+fn extension_panels_set_replace_keep_their_place_and_remove() {
+    let mut s = store();
+    let changes = s.apply_event(&ev(
+        "extension.panel",
+        1,
+        json!({"panel": panel("zeta", "Z", json!({"blocks": []}))}),
+    ));
+    // The UI redraws: the session's summary version moved.
+    let change = changes.session(SID).expect("session change");
+    assert!(!change.text_only);
+    apply(
+        &mut s,
+        &[
+            ev(
+                "extension.panel",
+                2,
+                json!({"panel": panel("alpha", "A", json!({}))}),
+            ),
+            ev(
+                "extension.panel",
+                3,
+                json!({"panel": panel("zeta", "Z2", json!({}))}),
+            ),
+        ],
+    );
+    assert_eq!(panel_ids(&s), ["zeta", "alpha"]);
+    assert_eq!(t(&s).extensions().panels.get("zeta").unwrap().title, "Z2");
+    // An identical event is no change.
+    let again = s.apply_event(&ev(
+        "extension.panel",
+        4,
+        json!({"panel": panel("zeta", "Z2", json!({}))}),
+    ));
+    assert!(again.sessions.is_empty());
+    // An invalid id or blank title never lands.
+    apply(
+        &mut s,
+        &[
+            ev(
+                "extension.panel",
+                5,
+                json!({"panel": panel("Bad Id", "x", json!({}))}),
+            ),
+            ev(
+                "extension.panel",
+                6,
+                json!({"panel": panel("ok", " \u{a0} ", json!({}))}),
+            ),
+        ],
+    );
+    assert_eq!(panel_ids(&s), ["zeta", "alpha"]);
+    // Removal, and removing what is gone.
+    let removed = s.apply_event(&ev(
+        "extension.panel",
+        7,
+        json!({"id": "zeta", "removed": true}),
+    ));
+    assert!(removed.session(SID).is_some());
+    let gone = s.apply_event(&ev(
+        "extension.panel",
+        8,
+        json!({"id": "zeta", "removed": true}),
+    ));
+    assert!(gone.sessions.is_empty());
+    assert_eq!(panel_ids(&s), ["alpha"]);
+}
+
+#[test]
+fn extension_panel_keep_body_and_keep_html_follow_react() {
+    let mut s = store();
+    apply(
+        &mut s,
+        &[ev(
+            "extension.panel",
+            1,
+            json!({"panel": panel("crew", "Crew", json!({"blocks": [{"type": "text"}], "data": {"n": 1}}))}),
+        )],
+    );
+    // Header only: the body stays.
+    apply(
+        &mut s,
+        &[ev(
+            "extension.panel",
+            2,
+            json!({"panel": {"id": "crew", "title": "Crew 2", "badge": "3"}, "keepBody": true}),
+        )],
+    );
+    let kept = t(&s).extensions().panels.get("crew").unwrap().clone();
+    assert_eq!(kept.title, "Crew 2");
+    let body = kept.body.expect("body kept");
+    assert_eq!(body.blocks.as_ref().map(Vec::len), Some(1));
+    assert_eq!(body.data, Some(json!({"n": 1})));
+
+    // keepHtml with no page here: dropped.
+    let dropped = s.apply_event(&ev(
+        "extension.panel",
+        3,
+        json!({"panel": panel("crew", "Crew 3", json!({"data": {"n": 2}})), "keepHtml": true}),
+    ));
+    assert!(dropped.sessions.is_empty());
+    assert_eq!(
+        t(&s).extensions().panels.get("crew").unwrap().title,
+        "Crew 2"
+    );
+
+    // A page, then new data over the kept page.
+    apply(
+        &mut s,
+        &[
+            ev(
+                "extension.panel",
+                4,
+                json!({"panel": panel("crew", "Crew", json!({"html": "<p>hi</p>", "data": {"n": 1}}))}),
+            ),
+            ev(
+                "extension.panel",
+                5,
+                json!({"panel": panel("crew", "Crew", json!({"data": {"n": 2}})), "keepHtml": true}),
+            ),
+        ],
+    );
+    let body = t(&s)
+        .extensions()
+        .panels
+        .get("crew")
+        .unwrap()
+        .body
+        .clone()
+        .unwrap();
+    assert_eq!(body.html.as_deref(), Some("<p>hi</p>"));
+    assert_eq!(body.data, Some(json!({"n": 2})));
+    assert!(body.blocks.is_none());
+
+    // keepBody with no previous panel: the header stands alone.
+    apply(
+        &mut s,
+        &[ev(
+            "extension.panel",
+            6,
+            json!({"panel": {"id": "new", "title": "New"}, "keepBody": true}),
+        )],
+    );
+    assert_eq!(panel_ids(&s), ["crew", "new"]);
+}
+
+#[test]
+fn a_snapshot_replaces_panels_and_an_absent_list_keeps_them() {
+    let mut s = store();
+    apply(
+        &mut s,
+        &[
+            ev(
+                "extension.panel",
+                1,
+                json!({"panel": panel("old", "Old", json!({}))}),
+            ),
+            ev(
+                "session.snapshot",
+                2,
+                json!({"snapshot": {
+                    "sessionId": SID, "directory": "/work", "lastSequence": 1, "lifecycle": "idle", "isStreaming": false,
+                    "extensionPanels": [
+                        panel("b", "B", json!({})), panel("a", "A", json!({})),
+                        panel("BAD", "x", json!({})), panel("b", "B2", json!({})),
+                    ],
+                }}),
+            ),
+        ],
+    );
+    assert_eq!(panel_ids(&s), ["b", "a"]);
+    assert_eq!(t(&s).extensions().panels.get("b").unwrap().title, "B2");
+    // No list: untouched.
+    apply(
+        &mut s,
+        &[ev(
+            "session.snapshot",
+            3,
+            json!({"snapshot": {"sessionId": SID, "directory": "/work", "lastSequence": 1, "lifecycle": "idle", "isStreaming": false}}),
+        )],
+    );
+    assert_eq!(panel_ids(&s), ["b", "a"]);
+    // An empty list is the whole set.
+    apply(
+        &mut s,
+        &[ev(
+            "session.snapshot",
+            4,
+            json!({"snapshot": {"sessionId": SID, "directory": "/work", "lastSequence": 1, "lifecycle": "idle", "isStreaming": false, "extensionPanels": []}}),
+        )],
+    );
+    assert!(panel_ids(&s).is_empty());
+}
+
+fn dialog(request_id: &str) -> Value {
+    json!({"requestId": request_id, "method": "confirm", "title": "Sure?"})
+}
+
+fn dialog_ids(s: &pc_sync::Store) -> Vec<String> {
+    t(s).extensions()
+        .dialogs
+        .iter()
+        .map(|d| d.request_id.clone())
+        .collect()
+}
+
+#[test]
+fn dismissing_an_answered_dialog_locally_survives_the_daemons_dismiss() {
+    let mut s = store();
+    apply(
+        &mut s,
+        &[
+            ev("extension.dialog", 1, dialog("r1")),
+            ev("extension.dialog", 2, dialog("r2")),
+        ],
+    );
+    let changes = s.dismiss_dialog(SID, "r1");
+    let change = changes.session(SID).expect("session change");
+    assert!(!change.text_only);
+    assert_eq!(dialog_ids(&s), ["r2"]);
+    // Dismissing again, an unknown id or an unknown session changes nothing.
+    assert!(s.dismiss_dialog(SID, "r1").is_empty());
+    assert!(s.dismiss_dialog(SID, "nope").is_empty());
+    assert!(s.dismiss_dialog("other", "r2").is_empty());
+    // The daemon's own dismiss later is a no-op.
+    let late = s.apply_event(&ev(
+        "extension.dialog.dismiss",
+        3,
+        json!({"requestId": "r1", "reason": "answered"}),
+    ));
+    assert!(late.sessions.is_empty());
+    assert_eq!(dialog_ids(&s), ["r2"]);
+    // A re-sent dialog under a new request id still shows.
+    apply(&mut s, &[ev("extension.dialog", 4, dialog("r1b"))]);
+    assert_eq!(dialog_ids(&s), ["r2", "r1b"]);
 }

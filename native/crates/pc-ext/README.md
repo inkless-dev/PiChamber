@@ -10,8 +10,8 @@ Wire types are reused, not redefined: `pc_protocol::extension` (dialogs, panels,
 controls, widgets) and `pc_protocol::payloads` (events). Live per-session
 extension state that pc-sync stores (`Transcript::extensions()`: statuses,
 controls, widgets, dialogs, notices, errors, title, working) is read from
-there. Panels are **not** stored by pc-sync (its reducer ignores
-`extension.panel`); [`PanelStore`] is that missing half.
+there. pc-sync also reduces `extension.panel` (`extensions().panels`, wire
+payloads, in arrival order); [`PanelStore`] parses them into the block model.
 
 ## What it mirrors
 
@@ -62,7 +62,7 @@ needs a `value` of at most 64), form key 128 / value 8,000, command args 4,096
   with unusable props are dropped silently.
 - `Section::collapsed` means "foldable and starting folded": React folds only
   when `props.collapsed === true`.
-- Panel events: `keepBody`, `keepHtml` and `removed` follow `reduceExtensionPanel`
+- Panel events (reduced in pc-sync, `pc_sync::reduce_panel_event`): `keepBody`, `keepHtml` and `removed` follow `reduceExtensionPanel`
   line for line, including dropping `keepHtml` data for a page this client
   never got. A snapshot's panel list (even empty) is the whole set; an absent
   list leaves the panels.
@@ -75,9 +75,8 @@ needs a `value` of at most 64), form key 128 / value 8,000, command args 4,096
 - A reply to a dialog that is no longer on screen never touches the one that
   is (ticket check). React's `finally` would clear the new dialog's sending
   flag; this is intentionally stricter.
-- Statuses and widgets: pc-sync keeps them in a `BTreeMap` (key order); React
-  draws arrival order. `feeds::KeyOrder` restores it until pc-sync stores them
-  in order.
+- Statuses and widgets: pc-sync stores them in arrival order (`OrderedMap`),
+  as React's `Map` iterates, so `feeds::KeyOrder` is no longer needed.
 
 ## Not ported
 

@@ -15,7 +15,9 @@ mod events;
 pub mod hydrate;
 pub mod lifecycle;
 pub mod model;
+pub mod ordered;
 pub mod outbox;
+pub mod panels;
 mod reducer;
 pub mod routing;
 pub mod session_ops;
@@ -31,7 +33,9 @@ pub use model::{
     AppendEpoch, Delivery, ExtensionInfo, FileRef, Lifecycle, Message, MessageError, Ms, Part,
     PartBody, PartKind, Role, StreamText, TextChange, ToolCall,
 };
+pub use ordered::OrderedMap;
 pub use outbox::{OutboxEntry, SendOutcome, SendRefused, SendRequest, SendState};
+pub use panels::{is_admissible as is_admissible_panel, panels_from_snapshot, reduce_panel_event};
 pub use reducer::{USER_RECONCILE_WINDOW_MS, is_synthetic_user_id};
 pub use routing::{
     FollowUpBehavior, SendRoute, can_abort, queued_drain_kind, route_submit, send_now_kind,

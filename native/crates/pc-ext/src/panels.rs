@@ -1,18 +1,21 @@
-//! A session's live extension panels and how they open: the reducer rules
-//! of `reduceExtensionPanel` / `extensionPanelsFromSnapshot`, `panelState.ts`
+//! A session's live extension panels and how they open: `panelState.ts`
 //! (selection), `ExtensionPanelSurface.tsx` (what a panel tab shows),
 //! `ExtensionPanelOpener.tsx` and the open rules of `ExtensionToolView.tsx`.
 //!
-//! pc-sync does not store panels (its reducer leaves `extension.panel` to
-//! this crate), so [`PanelStore`] is the panel half of the session's
-//! extension state. Keep one per session next to its `Transcript`, feed it
-//! every `extension.panel` event and the panel list of every snapshot
-//! (`LiveExtras::extension_panels`), and drop it with the session.
+//! The reducer rules (`reduceExtensionPanel`, `extensionPanelsFromSnapshot`:
+//! `keepBody`, `keepHtml`, `removed`, snapshot replacement) live in pc-sync,
+//! which keeps the wire panels in `Transcript::extensions().panels`.
+//! [`PanelStore`] parses those (`parseExtensionPanel`) into the block model
+//! views draw. Build one with [`PanelStore::from_payloads`] from the
+//! transcript's panels when its `version` moves, or keep one and feed it
+//! events with [`PanelStore::apply_event`] / [`PanelStore::apply_snapshot`]
+//! (the same pc-sync reducer underneath).
 
 use std::collections::BTreeMap;
 
 use pc_protocol::extension::PanelPayload;
 use pc_protocol::payloads::PanelEventPayload;
+use pc_sync::OrderedMap;
 
 use crate::blocks::{Item, find_item};
 use crate::rail::extension_rail_id;
@@ -22,12 +25,23 @@ use crate::surface::{ExtensionPanel, ExtensionToolView, parse_panel};
 /// `Map`'s insertion order: an update keeps its place, a new panel goes last).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PanelStore {
+    raw: OrderedMap<PanelPayload>,
     panels: Vec<ExtensionPanel>,
 }
 
 impl PanelStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The parsed view of pc-sync's stored panels.
+    pub fn from_payloads(raw: &OrderedMap<PanelPayload>) -> Self {
+        let mut store = Self {
+            raw: raw.clone(),
+            panels: Vec::new(),
+        };
+        store.reparse();
+        store
     }
 
     pub fn panels(&self) -> &[ExtensionPanel] {
@@ -46,83 +60,26 @@ impl PanelStore {
         self.panels.is_empty()
     }
 
-    /// `extensionPanelsFromSnapshot`: a snapshot's panel list (even empty)
-    /// is the whole set; `None` (no field: an older server) leaves the
-    /// panels as they are. Entries that do not parse are dropped; a repeated
-    /// id keeps its first position and the last content. Returns whether
-    /// anything changed.
-    pub fn apply_snapshot(&mut self, list: Option<&[PanelPayload]>) -> bool {
-        let Some(list) = list else { return false };
-        let mut next: Vec<ExtensionPanel> = Vec::new();
-        for raw in list {
-            let Some(panel) = parse_panel(raw) else {
-                continue;
-            };
-            match next.iter_mut().find(|p| p.id == panel.id) {
-                Some(slot) => *slot = panel,
-                None => next.push(panel),
-            }
-        }
+    fn reparse(&mut self) -> bool {
+        let next: Vec<ExtensionPanel> = self.raw.values().filter_map(parse_panel).collect();
         let changed = next != self.panels;
         self.panels = next;
         changed
     }
 
-    /// `reduceExtensionPanel`: one `extension.panel` event.
-    ///
-    /// - `removed: true` with an `id`: the panel goes.
-    /// - `keepBody` (header only): the body this client has stays (blocks,
-    ///   page and data); without a previous panel the header stands alone.
-    /// - `keepHtml` (new `data` only): the page this client has stays, with
-    ///   no blocks. Without the page (this client missed it) there is
-    ///   nothing to draw the data with: the event is dropped and the next
-    ///   snapshot fixes it.
-    /// - otherwise the whole panel is replaced.
-    ///
-    /// Returns whether the store changed.
+    /// `extensionPanelsFromSnapshot`: a snapshot's panel list (even empty)
+    /// is the whole set; `None` (no field: an older server) leaves the
+    /// panels as they are. Returns whether anything changed.
+    pub fn apply_snapshot(&mut self, list: Option<&[PanelPayload]>) -> bool {
+        let Some(list) = list else { return false };
+        self.raw = pc_sync::panels_from_snapshot(list);
+        self.reparse()
+    }
+
+    /// `reduceExtensionPanel`: one `extension.panel` event (pc-sync's
+    /// reducer). Returns whether the parsed panels changed.
     pub fn apply_event(&mut self, payload: &PanelEventPayload) -> bool {
-        if payload.removed == Some(true) {
-            let Some(id) = payload.id.as_deref() else {
-                return false;
-            };
-            let before = self.panels.len();
-            self.panels.retain(|p| p.id != id);
-            return self.panels.len() != before;
-        }
-        let Some(parsed) = payload.panel.as_ref().and_then(parse_panel) else {
-            return false;
-        };
-        let previous = self.get(&parsed.id).cloned();
-        let mut panel = parsed;
-        if payload.keep_body == Some(true)
-            && let Some(previous) = &previous
-        {
-            // A header-only event parses with no page or data of its own.
-            panel.blocks.clone_from(&previous.blocks);
-            if previous.html.is_some() {
-                panel.html.clone_from(&previous.html);
-            }
-            if previous.data.is_some() {
-                panel.data.clone_from(&previous.data);
-            }
-        } else if payload.keep_html == Some(true) {
-            let Some(html) = previous.as_ref().and_then(|p| p.html.clone()) else {
-                return false;
-            };
-            panel.blocks = Vec::new();
-            panel.html = Some(html);
-        }
-        match self.panels.iter_mut().find(|p| p.id == panel.id) {
-            Some(slot) if *slot == panel => false,
-            Some(slot) => {
-                *slot = panel;
-                true
-            }
-            None => {
-                self.panels.push(panel);
-                true
-            }
-        }
+        pc_sync::reduce_panel_event(&mut self.raw, payload) && self.reparse()
     }
 }
 

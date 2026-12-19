@@ -11,10 +11,9 @@
 //! expire: they are live-only transcript rows that last as long as the
 //! session's live state does.
 //!
-//! One thing it does differently is order: React keeps statuses and widgets
-//! in a `Map`, so they draw in the order each key first arrived, while
-//! pc-sync's `BTreeMap` sorts them by key. [`KeyOrder`] restores the arrival
-//! order until pc-sync stores them in order.
+//! Order matches too: pc-sync stores statuses and widgets in arrival order
+//! (`OrderedMap`), like React's `Map`. [`KeyOrder`], which restored that order
+//! over the old key-sorted map, is no longer needed.
 
 use std::collections::BTreeMap;
 
