@@ -1,0 +1,16 @@
+[package]
+name = "pc-files"
+description = "Files panel data layer: /api/fs/* wire models, the blocking FilesApi client, the tree and editor-buffer models."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pc-protocol.workspace = true
+pc-client.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

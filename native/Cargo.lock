@@ -5444,6 +5444,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "pc-ext"
+version = "0.1.0"
+dependencies = [
+ "pc-client",
+ "pc-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pc-files"
+version = "0.1.0"
+dependencies = [
+ "pc-client",
+ "pc-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pc-git"
 version = "0.1.0"
 dependencies = [
