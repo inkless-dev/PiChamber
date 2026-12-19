@@ -86,7 +86,7 @@ UI thread: drain(budget) -> pc-sync reducer -> transcript store (versioned) -> v
 
 ### 4.3 Server lifecycle
 - **Local mode**
-  - Spawn the bundled Node runtime with `packages/web/bin/cli.js serve --port 0` and a private run directory.
+  - Spawn the bundled Node runtime with `packages/web/bin/cli.js serve --foreground --port <free> --quiet` and a private run directory. The CLI rejects `--port 0`, so the client picks a free loopback port and reads the CLI token from `<data>/run/pichamber-<port>.json`.
   - Read the run file for the port and the local CLI token, then connect over loopback.
   - Supervise and restart it with backoff. On quit, stop it cleanly.
 - **Remote mode**
@@ -212,7 +212,7 @@ These are distilled from [`reference/opencode.md`](reference/opencode.md) (MIT s
 ### 6.2 Visual parity
 - **React reference:** run `scripts/screenshots.mjs`-style demo data and capture each screen at fixed sizes (1280×800 and 1600×1000) in two themes (default dark and default light).
 - **Native capture:** load the same data in the native app (replay mode), size the window the same, and capture with `xwd` on display `:0`.
-- **Compare:** a per-screen pixel diff with a heatmap. The threshold is a mean ΔE under about 2, plus manual review of any hot region. Fonts must match exactly; bundle the same font files.
+- **Compare:** a per-screen pixel diff with a heatmap. The threshold is a mean ΔE under about 2, plus manual review of any hot region. Fonts must match exactly. PiChamber uses system font stacks, so the native client resolves the same CSS stacks on each platform (fontconfig on Linux; Segoe UI, Cascadia Mono and Consolas on Windows) rather than bundling fonts. The diff uses luminance because Chrome renders grayscale anti-aliasing and GPUI renders sub-pixel.
 
 ### 6.3 Smoothness budgets
 These are measured on Linux software rendering here. The release gate is a re-check on the user's hardware.
@@ -348,7 +348,7 @@ Motion constants live in one `pc-ui::motion::Knobs` struct, overridable through 
 ## 9. Server changes (keep minimal, keep upstreamable)
 
 None are planned for stage 1. Candidates if needed later:
-- a run-file field the native app can read for the port and token in `--port 0` mode, if one doesn't already exist
+- nothing for the run file: `<data>/run/pichamber-<port>.json` already carries the CLI token, and the client chooses the port
 - a server-pushed notification event, if deriving notifications client-side proves insufficient
 
 ## 10. Working process

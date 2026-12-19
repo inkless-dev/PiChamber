@@ -30,28 +30,45 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 | Ticket | State | Notes |
 | --- | --- | --- |
 | N0.1 workspace | done | gpui-kit 1.0.0 (GPUI 0.3.0); first build 7 min |
-| N0.2 CI + check.sh | done | first run `native-v0.0.1` in progress |
+| N0.2 CI + check.sh | done | `native-v0.0.1` passed on Linux and Windows |
 | N0.3 reference env | done | Bun, Chromium, seed, dev server, reference shots |
 | N0.4 recorder | done | 5 scenarios recorded |
 | N0.5 pc-theme | done | 42 presets match the TS generator exactly (golden) |
 | N0.6 pc-ui primitives | done | tokens, font-stack resolver, motion curves and springs, 201 icons |
 | N1.1 pc-protocol | done | 43 events typed; all recorded traffic decodes |
-| N1.4 pc-stream pacer | partial | pacer and snapping ported and replay-tested; ingest budget and coalescing live in pc-client's inbox (N1.2); incremental Markdown still to do |
-| N1.2 pc-client | in progress (subagent) | |
-| N1.3 pc-sync | in progress (subagent) | |
-| N1.5 app shell | next (lead) | |
+| N1.2 pc-client | done | REST, SSE supervisor, coalescing inbox, local server spawn, keyring; 46 tests + live |
+| N1.3 pc-sync | done | reducer, hydration, epochs, outbox, eviction; 98 tests |
+| N1.4 pc-stream pacer | partial | pacer ported; not yet driving the live tail |
+| N1.5 app shell | done | frameless chrome, sidebar, header, rail, static composer; 0.2–1.9% luminance diff per region |
+| N1.6 sidebar | partial | live data from ui-settings projects and session lists; no virtualization, favicons pending (subagent) |
+| N1.7 timeline | partial | `pc-timeline` view model done (121 tests); Markdown renderer and user/assistant rows match React within ~1–2%; tools, thinking, errors, virtualization still to do |
+| N1.8 composer | not started | static frame only |
+| N1.9 replay/bench | partial | `tools/replay-server` done; bench harness to do |
+| N1.10 parity pass | ongoing | |
+| N2.10 pc-terminal core | in progress (subagent) | started early; no UI |
 
 ## Findings
 - **Fonts.** PiChamber uses system stacks. Chrome on Linux resolves `system-ui` through fontconfig (DejaVu Sans here). GPUI's `.SystemUIFont` is IBM Plex Sans on Linux, so pc-ui walks the CSS stack itself.
 - **Delta cadence.** Server deltas arrive every 17–57 ms. Plain concatenation equals the `message.end` text in every recording.
+- **Delta overlap heuristic.** React's `applyAssistantTextDelta` accepts a 1-character overlap, which drops real bytes mid-stream (`"foo *"` + `"*bold"`). pc-sync requires 8 bytes of evidence; see its README.
 - **Pacer on the 50 KB recording.** Visible updates go from 44% of frames to 86%, and the p95 pause between updates drops from 67 ms to 33 ms.
-- **User message IDs.** The server echoes the user message as `user-<uuid>-<n>`, not the client `messageId`. pc-sync must reconcile the two.
+- **User message IDs.** The server echoes the user message as `user-<uuid>-<n>`, not the client `messageId`. pc-sync reconciles the two.
 - **Themes.** There are 42 theme files, not 44.
+- **CLI port.** `serve --port 0` is rejected; the client picks a free port.
+- **Text layout.** GPUI's `StyledText` can't mix font sizes, and the web UI puts 13 px inline code in 14 px prose. `pc-ui::RichText` shapes runs separately, wraps like Chrome and aligns every run to one baseline per line.
+- **Syntax scopes.** Syntect's bash grammar scopes differ from Shiki's; `pc-markdown` maps them (`variable.function`, arguments, options) to Shiki's colours.
+
+## Tools
+- `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
+- `pichamber-native --server http://127.0.0.1:3902 [--session id]` runs live against a server.
+- `tools/replay-server` serves the recorded fixtures as a fake API (`cargo run -p replay-server -- --port 4900`).
+- `pixdiff … --native-dy <n>` compares a scrolled native capture with a taller reference.
 
 ## Next
-1. N1.5 app shell: window, titlebar, layout frames, theme wiring, sidebar and header chrome matching the reference shots.
-2. Review and commit pc-client and pc-sync when the subagents report.
-3. Incremental Markdown (`pc-markdown`) and the timeline.
+1. Timeline rows from `pc-timeline`: tools rail, thinking, header status, error banners, then virtualization and the follow state machine.
+2. Pacer and word fade on the live tail; drive it with replay-server.
+3. Composer editor and sending through the outbox.
+4. Local server mode as the default; favicons and provider logos once the asset service lands.
 
 ## Log
 - **2026-12-19.**
@@ -59,3 +76,7 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
   - Stage 0 foundations, plus pc-theme, pc-protocol and the pc-stream pacer.
   - Recorded fixtures with the real server and fake provider.
   - CI `native-v0.0.1` triggered.
+- **2026-12-19 (later).**
+  - pc-client, pc-sync, pc-markdown, pc-timeline and replay-server committed.
+  - Markdown and transcript rendering, matching React within ~1–2% per region.
+  - Live mode against the dev server.
