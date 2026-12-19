@@ -29,3 +29,10 @@ keyring = { version = "3", optional = true, features = ["sync-secret-service", "
 
 [lints]
 workspace = true
+
+# Tie the local server's lifetime to the app's (already in the lock via other crates).
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading"] }

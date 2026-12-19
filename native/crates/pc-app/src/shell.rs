@@ -38,6 +38,11 @@ pub struct Shell {
     reveal_timer: Option<gpui_kit::Task<()>>,
     /// The composer's editor.
     composer: Entity<TextareaState>,
+    /// The supervised local server (local mode).
+    local: Option<crate::local_server::Local>,
+    /// A session to open once the local server is up.
+    pending_session: Option<String>,
+    _quit: Option<gpui_kit::Subscription>,
     /// Initial scroll offset (`--scroll`), applied once the transcript has been laid out.
     pending_scroll: Option<f32>,
 }
@@ -96,20 +101,73 @@ impl Shell {
             jump: pc_ui::motion::Toggle::new(false, pc_ui::motion::tween::FAST),
             reveal_timer: None,
             composer,
+            local: None,
+            pending_session: None,
+            _quit: None,
             pending_scroll: None,
         }
     }
 
     /// Connect to a server; the store then drives the sidebar and the transcript.
-    pub fn connect(&mut self, base: &str) {
+    pub fn connect(&mut self, base: &str, token: Option<pc_client::Secret>) {
         let wake = self.wake.clone();
-        let live = Live::connect(base, None, Box::new(move || wake()));
+        let live = Live::connect(base, token, Box::new(move || wake()));
         self.model = live.shell_model(&self.model);
         self.live = Some(live);
     }
 
+    /// Local mode: supervise a `pichamber serve` child and connect to each start of it.
+    /// `session`: open this session once connected.
+    pub fn start_local(
+        &mut self,
+        config: pc_client::LocalServerConfig,
+        session: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let wake = self.wake.clone();
+        self.local = Some(crate::local_server::Local::start(config, move || wake()));
+        // Nothing selected until the server's sessions arrive (not the demo model's).
+        self.model.selected_session = None;
+        self.pending_session = session;
+        // Stop the child before the process exits (graceful shutdown, then signals).
+        self._quit = Some(cx.on_app_quit(|this, _| {
+            if let Some(local) = this.local.as_mut() {
+                local.stop();
+            }
+            async {}
+        }));
+    }
+
+    /// Apply local-server events: each (re)start has a new port and token.
+    fn pump_local(&mut self) {
+        let Some(local) = self.local.as_ref() else {
+            return;
+        };
+        let mut started = None;
+        while let Ok(event) = local.events.try_recv() {
+            if let pc_client::LocalEvent::Started {
+                base_url, token, ..
+            } = event
+            {
+                started = Some((base_url, token));
+            }
+        }
+        if let Some((base, token)) = started {
+            let reopen = self
+                .pending_session
+                .take()
+                .or_else(|| self.model.selected_session.clone());
+            self.connect(&base, token);
+            if let (Some(id), Some(live)) = (reopen, self.live.as_mut()) {
+                live.open_session(Some(&id));
+                self.model.selected_session = Some(id);
+            }
+        }
+    }
+
     /// Drain one frame's slice of the inbox before drawing.
     fn pump(&mut self, window: &mut Window) {
+        self.pump_local();
         let Some(live) = self.live.as_mut() else {
             return;
         };

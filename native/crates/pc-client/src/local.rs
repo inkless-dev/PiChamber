@@ -144,6 +144,9 @@ pub fn parse_port_line(line: &str) -> Option<u16> {
 /// A running local server.
 pub struct LocalServer {
     child: Child,
+    /// Kills the server when the app's last handle closes (the app exits or crashes).
+    #[cfg(windows)]
+    _job: Option<Job>,
     pub port: u16,
     pub base_url: String,
     pub token: Option<Secret>,
@@ -186,7 +189,29 @@ impl LocalServer {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
+        #[cfg(target_os = "linux")]
+        #[allow(unsafe_code)]
+        {
+            use std::os::unix::process::CommandExt;
+            // SAFETY: only async-signal-safe calls between fork and exec.
+            unsafe {
+                command.pre_exec(|| {
+                    // SIGTERM (graceful) when the spawning thread's process dies, even by SIGKILL,
+                    // so a crashed or killed app never leaves a server behind.
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    // The parent may already be gone (raced before prctl).
+                    if libc::getppid() == 1 {
+                        return Err(std::io::Error::other("parent exited"));
+                    }
+                    Ok(())
+                });
+            }
+        }
         let mut child = command.spawn().context("spawning the PiChamber server")?;
+        #[cfg(windows)]
+        let job = kill_on_close_job(&child);
         let (port_tx, port_rx) = channel();
         let stdout = child.stdout.take().expect("piped stdout");
         std::thread::spawn(move || {
@@ -214,6 +239,8 @@ impl LocalServer {
         let deadline = Instant::now() + config.start_timeout;
         let mut server = Self {
             child,
+            #[cfg(windows)]
+            _job: job,
             port: 0,
             base_url: String::new(),
             token: None,
@@ -523,5 +550,57 @@ mod tests {
             ]
         );
         assert_ne!(pick_free_port().unwrap(), 0);
+    }
+}
+
+/// A Windows job object with `KILL_ON_JOB_CLOSE`; closing it ends every process in it.
+#[cfg(windows)]
+pub(crate) struct Job(windows_sys::Win32::Foundation::HANDLE);
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+// SAFETY: a job handle may be used and closed from any thread.
+unsafe impl Send for Job {}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+impl Drop for Job {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from CreateJobObjectW and is closed once.
+        unsafe {
+            windows_sys::Win32::Foundation::CloseHandle(self.0);
+        }
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn kill_on_close_job(child: &Child) -> Option<Job> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+    // SAFETY: plain Win32 calls on handles we own; the struct is zero-initialisable.
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if job.is_null() {
+            return None;
+        }
+        let job = Job(job);
+        let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = SetInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            (&raw const info).cast(),
+            std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+        );
+        if ok == 0 || AssignProcessToJobObject(job.0, child.as_raw_handle() as _) == 0 {
+            log::warn!("could not tie the local server to the app's lifetime");
+            return None;
+        }
+        Some(job)
     }
 }

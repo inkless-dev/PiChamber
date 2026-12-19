@@ -18,6 +18,7 @@ mod frame_log;
 mod header;
 mod icons;
 mod live;
+mod local_server;
 mod md_view;
 mod model;
 mod rail;
@@ -119,6 +120,7 @@ fn main() {
         let scroll = args.scroll;
         let expand = args.expand;
         let (server, session) = (args.server.clone(), args.session.clone());
+        let has_detail = args.detail.is_some();
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -137,9 +139,15 @@ fn main() {
                     let mut shell =
                         shell::Shell::new(model::ShellModel::demo(), transcript, window, cx);
                     if let Some(base) = server.as_deref() {
-                        shell.connect(base);
+                        shell.connect(base, None);
                         if let Some(id) = session.clone() {
                             shell.select_session(id, cx);
+                        }
+                    } else if !has_detail {
+                        // Local mode, the default.
+                        match local_server::config() {
+                            Ok(config) => shell.start_local(config, session.clone(), cx),
+                            Err(e) => log::error!("local server: {e:#}"),
                         }
                     }
                     if expand {
