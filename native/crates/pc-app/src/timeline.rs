@@ -13,7 +13,9 @@ use gpui_kit::{
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use pc_markdown::Block;
+use std::sync::Arc;
+
+use pc_markdown::{Block, IncrementalParse};
 
 use gpui_kit::{FollowMode, ListAlignment, ListState};
 use pc_sync::Transcript;
@@ -69,8 +71,9 @@ pub struct TimelineState {
     shown: Rc<Vec<Row>>,
     /// List items: top spacer, rows (assistant text split into Markdown blocks), bottom spacer.
     items: Rc<Vec<Item>>,
-    /// Parsed Markdown by body-part key, with the text it was parsed from.
-    parsed: HashMap<String, (String, Rc<Vec<Block>>)>,
+    /// Incrementally parsed Markdown by body-part key (streaming re-parses only the tail), and
+    /// the block list last handed to items.
+    parsed: HashMap<String, (IncrementalParse, Blocks)>,
     /// (session, transcript version, disclosure generation, reveal generation) `items` were
     /// built for.
     shown_for: Option<(String, u64, u64, u64)>,
@@ -86,6 +89,9 @@ pub struct TimelineState {
     /// Measure every row on (re)load so pixel offsets are exact (`--scroll` captures).
     pub measure_all: bool,
 }
+
+/// A text part's top-level blocks, shared by its list items.
+pub type Blocks = Rc<Vec<Arc<Block>>>;
 
 /// Rows built beyond the viewport edges, so scrolling never shows unbuilt space.
 const OVERDRAW: f32 = 800.0;
@@ -110,7 +116,7 @@ pub struct BlockItem {
     /// The body part's key (its reveal ink).
     pub part: Rc<str>,
     /// The text part's blocks; `index` is this item's block (`None`: an empty part).
-    pub blocks: Rc<Vec<Block>>,
+    pub blocks: Blocks,
     pub index: Option<usize>,
     /// The row's first text part (later parts sit 8 px below the previous one).
     pub first_part: bool,
@@ -128,12 +134,12 @@ impl BlockItem {
     }
 
     fn block(&self) -> Option<&Block> {
-        self.index.and_then(|i| self.blocks.get(i))
+        self.index.and_then(|i| self.blocks.get(i)).map(|b| &**b)
     }
 
     fn prev_bottom(&self) -> Option<f32> {
         let i = self.index?.checked_sub(1)?;
-        self.blocks.get(i).map(md_view::bottom_margin)
+        self.blocks.get(i).map(|b| md_view::bottom_margin(b))
     }
 }
 
@@ -160,8 +166,19 @@ fn same_item(a: &Item, old_rows: &[Row], b: &Item, new_rows: &[Row]) -> bool {
                 && x.first_part == y.first_part
                 && x.settled == y.settled
                 && x.last() == y.last()
-                && (Rc::ptr_eq(&x.blocks, &y.blocks)
-                    || (x.block() == y.block() && x.prev_bottom() == y.prev_bottom()))
+                && (Rc::ptr_eq(&x.blocks, &y.blocks) || {
+                    // Kept blocks are the same `Arc`s; compare contents only otherwise.
+                    let same =
+                        |b: &BlockItem, i: Option<usize>| i.and_then(|i| b.blocks.get(i)).cloned();
+                    let prev = |i: Option<usize>| i.and_then(|i| i.checked_sub(1));
+                    let eq = |a: Option<Arc<Block>>, b: Option<Arc<Block>>| match (a, b) {
+                        (Some(a), Some(b)) => Arc::ptr_eq(&a, &b) || a == b,
+                        (None, None) => true,
+                        _ => false,
+                    };
+                    eq(same(x, x.index), same(y, y.index))
+                        && eq(same(x, prev(x.index)), same(y, prev(y.index)))
+                })
         }
         _ => false,
     }
@@ -360,9 +377,11 @@ impl TimelineState {
                 let full = part_text(t, part);
                 let shown = self.reveal.shown(&part.key, full.len());
                 let text = full.get(..shown).unwrap_or(full);
-                let blocks = match self.parsed.remove(&part.key) {
-                    Some((old, blocks)) if old == text => blocks,
-                    _ => Rc::new(pc_markdown::parse(text)),
+                let (mut inc, prev) = self.parsed.remove(&part.key).unwrap_or_default();
+                let blocks = if inc.text() == text && !prev.is_empty() {
+                    prev
+                } else {
+                    Rc::new(inc.update(text).to_vec())
                 };
                 let part_key: Rc<str> = Rc::from(part.key.as_str());
                 let item = |index| {
@@ -380,7 +399,7 @@ impl TimelineState {
                 } else {
                     items.extend((0..blocks.len()).map(|i| item(Some(i))));
                 }
-                parsed.insert(part.key.clone(), (text.to_string(), blocks));
+                parsed.insert(part.key.clone(), (inc, blocks));
                 first_part = false;
             }
             if a.error.is_some() || a.footer.is_some() {
@@ -1124,7 +1143,8 @@ mod tests {
     use super::*;
 
     fn blocks(md: &str) -> Vec<Item> {
-        let blocks = Rc::new(pc_markdown::parse(md));
+        let blocks: Rc<Vec<Arc<Block>>> =
+            Rc::new(pc_markdown::parse(md).into_iter().map(Arc::new).collect());
         let mut items = vec![Item::Top];
         items.extend((0..blocks.len()).map(|i| {
             Item::Block(BlockItem {

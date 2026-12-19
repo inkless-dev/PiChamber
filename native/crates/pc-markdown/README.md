@@ -1,7 +1,72 @@
 # pc-markdown
 
-Markdown for the native transcript: the streaming block split (`stream`), the render tree (`ast`)
-and code highlighting (`highlight`). Pure Rust apart from Oniguruma (below); no GPUI.
+Markdown for the native transcript: the streaming block split (`stream`), the render tree (`ast`),
+its incremental re-parse (`incremental`) and code highlighting (`highlight`). Pure Rust apart from
+Oniguruma (below); no GPUI.
+
+## Incremental parse
+
+`parse(text)` builds the whole `Vec<Block>` every time. While a message streams, that cost grows
+with the message. `IncrementalParse` keeps the previous text and blocks. When the new text extends
+the old one, it parses again only from a safe restart block. Its result always equals
+`parse(new_text)`.
+
+| API | Use |
+| --- | --- |
+| `IncrementalParse::new()` | One per streaming source (one per message part). |
+| `update(text) -> &[Arc<Block>]` | Replace the text and return its blocks. Appends parse only the tail. Any other change parses everything. The same text returns the cached blocks. |
+| `blocks()`, `text()` | The current result and its source. |
+| `kept()` | Leading blocks the last update reused without parsing. |
+| `parsed_from()` | Byte offset the last update parsed from (0 = full parse). |
+
+Blocks are `Arc<Block>`. A kept block is the same `Arc` as before. So is a re-parsed block that
+comes out equal to the block it replaces. Callers can test `Arc::ptr_eq` before `==` when they
+diff blocks. `Inline::src` offsets in re-parsed blocks are shifted, so they are relative to the
+whole text, as with `parse`.
+
+### Restart rule
+
+Appending text can only extend the last line, which has no line ending yet, and add lines after
+it. Every earlier line keeps its content and its line ending. A trailing `\r` does not count as an
+ending yet, because an appended `\n` would make it part of `\r\n`. CommonMark decides block
+structure line by line. pulldown-cmark looks at most one line ahead: a table header needs a valid
+delimiter row on the next line. So the update restarts at the **last top-level block that starts
+before the last two lines**. In other words, its first line is followed by at least one more line
+that has an ending.
+
+- Everything before that block was closed by lines that have endings. With the one-line
+  lookahead, those lines already decided the result.
+- At that line, the parser holds no open containers, as at the start of a document. Parsing
+  `text[start..]` alone gives the same blocks as the full parse, offset by `start`. The restart
+  offset is always a line start, so tabs and indentation are measured the same way.
+- Link reference definitions are global: a definition later in the text changes `[x]` links in
+  earlier blocks, and the restarted tail would not see definitions in the kept head. When
+  pulldown-cmark finds any definition, in the tail or in a full parse, `IncrementalParse` parses
+  the whole text from then on. Footnotes are not enabled, so `[^1]:` is an ordinary definition.
+
+Setext underlines, table delimiter rows, lazy continuation, loose lists, open fences and HTML
+blocks only reshape blocks that are still open at the last line. Only the last top-level block can
+be open. The margin of one line handles the lookahead. Restarting at the start of the last line
+instead of the line before it fails. The tests found this case: in `x\n|-\n-|`, a table starts on
+the line `|-`, which has an ending. Appending `-` turns the delimiter row into two columns, which
+no longer match the header. The table then becomes part of the paragraph `x`.
+
+The tests check the rule rather than assume it (`tests/incremental.rs`). With the restart moved
+to the last line, to "always the last block", or with definitions ignored, they fail.
+
+### Benchmark
+
+The final text of the long recorded fixture (50,040 bytes, about 700 blocks) streamed in 20-byte
+chunks: 2,502 updates. Release build, 8-core Linux machine with other load.
+
+| | Total | p50 | p99 | Max |
+| --- | --- | --- | --- | --- |
+| `parse` per update | 822 ms | 331 µs | 708 µs | 978 µs |
+| `IncrementalParse::update` | 26 ms | 10 µs | 32 µs | 53–326 µs |
+
+An update still copies the text and compares it with the previous text. Both are linear in the
+length, but they cost a few microseconds at this size. Run
+`cargo test -p pc-markdown --release --test incremental -- --ignored --nocapture`.
 
 ## Highlighting
 
@@ -83,7 +148,9 @@ or `PC_BENCH_RS` to benchmark other files.
 | --- | --- |
 | `src/highlight.rs` | Theme rules (TS, shell, comments); classify precedence; the grammar set; parallel convergence and non-convergence against a sequential pass; chunk seams |
 | `tests/highlight_golden.rs` | 13 samples (ts, tsx, rust, python, bash, json, css, html, go, markdown, diff, yaml, toml) compared span by span with `.golden` files recorded by the original fancy-regex highlighter; `Highlighter` fed in chunks; the parallel path on 3,000-line inputs |
-| `tests/perf.rs` | The `#[ignore]` benchmark |
+| `src/incremental.rs` | Line-ending scan; head blocks are shared after an append; definitions and edits parse in full |
+| `tests/incremental.rs` | `IncrementalParse` equals `parse` after every update: recorded fixtures delta by delta (and char by char under 8 KB), the long fixture at two strides, 28 hand-written documents (setext, tables, lists, quotes, fences, HTML, CRLF and lone CR, unicode, tabs, definitions) at every char boundary and joined together, 4,000 random documents plus 40 long ones in random chunks, and 2,000 random edits/shrinks followed by more streaming. Kept blocks must be the same `Arc`. Also the `#[ignore]` streaming benchmark |
+| `tests/perf.rs` | The `#[ignore]` highlighter benchmark |
 
 Only re-record goldens for an intended change:
 `PC_BLESS=1 cargo test -p pc-markdown --test highlight_golden`.

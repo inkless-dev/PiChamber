@@ -5407,6 +5407,7 @@ dependencies = [
  "pc-client",
  "pc-markdown",
  "pc-protocol",
+ "pc-stream",
  "pc-sync",
  "pc-theme",
  "pc-timeline",

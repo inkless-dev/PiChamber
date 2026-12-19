@@ -101,6 +101,54 @@ pub fn parse(src: &str) -> Vec<Block> {
     b.finish()
 }
 
+/// A parse with the bookkeeping `IncrementalParse` needs.
+pub(crate) struct Tracked {
+    pub blocks: Vec<Block>,
+    /// Source range of the pulldown-cmark event that produced each top-level block. `None` when
+    /// the blocks could not be matched to events (never expected; disables incremental reuse).
+    pub ranges: Option<Vec<Range<usize>>>,
+    /// The source defines at least one link reference definition.
+    pub has_refs: bool,
+}
+
+/// `parse`, also reporting each top-level block's source range and whether the source has
+/// reference definitions. The blocks are exactly `parse(src)`.
+pub(crate) fn parse_tracked(src: &str) -> Tracked {
+    let parser = Parser::new_ext(src, options());
+    let has_refs = parser.reference_definitions().iter().next().is_some();
+    let mut b = Builder::default();
+    let mut ranges: Vec<Range<usize>> = Vec::new();
+    let mut depth = 0usize;
+    let mut current = 0..0;
+    let mut ok = true;
+    for (ev, range) in parser.into_offset_iter() {
+        if depth == 0 {
+            current = range.clone();
+        }
+        match &ev {
+            Event::Start(_) => depth += 1,
+            Event::End(_) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        b.at = range;
+        b.event(ev);
+        let n = b.root_len();
+        if n > ranges.len() + 1 {
+            ok = false;
+        }
+        while ranges.len() < n {
+            ranges.push(current.clone());
+        }
+    }
+    let blocks = b.finish();
+    let ranges = (ok && ranges.len() == blocks.len()).then_some(ranges);
+    Tracked {
+        blocks,
+        ranges,
+        has_refs,
+    }
+}
+
 /// Nesting frame while building.
 enum Frame {
     Root(Vec<Block>),
@@ -151,6 +199,14 @@ impl Default for Builder {
 }
 
 impl Builder {
+    /// Blocks finished at the top level so far.
+    fn root_len(&self) -> usize {
+        match self.stack.first() {
+            Some(Frame::Root(v)) => v.len(),
+            _ => 0,
+        }
+    }
+
     fn style(&self) -> InlineStyle {
         self.style.last().cloned().unwrap_or_default()
     }
