@@ -9,6 +9,9 @@ publish.workspace = true
 [dependencies]
 pc-protocol.workspace = true
 log.workspace = true
+# Tool input/output and extension payloads are `serde_json::Value` in
+# pc-protocol; the store keeps them as-is.
+serde_json.workspace = true
 
 [lints]
 workspace = true
