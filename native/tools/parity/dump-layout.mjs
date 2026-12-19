@@ -11,7 +11,7 @@
 // colours, borders, radius and padding as Chrome computed them, plus a PNG next to the JSON.
 
 import { createRequire } from 'node:module';
-import { readdirSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -31,6 +31,7 @@ const clickText = opt('click', null);
 const clickSelector = opt('click-selector', null);
 const typeText = opt('type', null);
 const contextText = opt('context-click', null);
+const evalFile = opt('eval', null);
 const width = Number(opt('width', 1440));
 const height = Number(opt('height', 900));
 const base = opt('base', 'http://127.0.0.1:5180');
@@ -44,6 +45,13 @@ const browser = await chromium.launch({ executablePath, args: ['--force-color-pr
 const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, colorScheme: theme });
 await page.goto(base + path, { waitUntil: 'networkidle' });
 if (waitText) await page.getByText(waitText, { exact: false }).first().waitFor({ timeout: 30_000 });
+// --eval FILE: run the file's async function body in the page (it may import dev-server
+// modules, e.g. a store, to put the UI into a state that is hard to reach by clicking).
+if (evalFile) {
+  const body = readFileSync(evalFile, 'utf8');
+  await page.evaluate(`(async () => { ${body} })()`);
+  await page.waitForTimeout(600);
+}
 // A right-click runs first, so --click can pick an item from the menu it opens.
 if (contextText) {
   await page.getByText(contextText, { exact: false }).first().click({ button: 'right' });

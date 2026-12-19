@@ -53,6 +53,10 @@ pub enum Reply {
         result: Box<Result<PromptResult, SendError>>,
     },
     Providers(Box<Result<ProviderListResponse, ClientError>>),
+    Receipt {
+        entry: String,
+        status: crate::message_queue::ReceiptStatus,
+    },
     SessionOp {
         op: SessionOp,
         result: Result<(), ClientError>,
@@ -112,6 +116,12 @@ pub struct Live {
     pub commands: std::collections::HashMap<String, Vec<crate::composer_data::CatalogCommand>>,
     /// Plugin toggles and extension controls for the composer.
     pub toggles: crate::composer_toggles::State,
+    /// Sends the message queue dispatched (by operation id), awaiting their outcome.
+    queued_ops: BTreeSet<String>,
+    /// Outcomes of the queue's sends, for `Shell` to hand to the queue.
+    pub queued_results: Vec<(String, crate::message_queue::QueuedSendResult)>,
+    /// Answers to "Check status": `(queue entry id, status)`.
+    pub receipts: Vec<(String, crate::message_queue::ReceiptStatus)>,
     /// Folders and sessions whose plugin data was requested (each once per connection).
     requested: BTreeSet<String>,
     server_label: String,
@@ -150,6 +160,9 @@ impl Live {
             commands: std::collections::HashMap::new(),
             mentions: None,
             requested: BTreeSet::new(),
+            queued_ops: BTreeSet::new(),
+            queued_results: Vec::new(),
+            receipts: Vec::new(),
             server_label: "This server".into(),
         };
         live.fetch(|h| Reply::Runtime(h.runtime()));
@@ -166,6 +179,52 @@ impl Live {
         let http = self.http.clone();
         self.workers
             .run_into(&self.inbox, move || call(&http), |reply| reply);
+    }
+
+    /// Load `id`'s transcript unless it is resident or loading (the queue's hydration demand).
+    pub fn ensure_hydrated(&mut self, id: &str) {
+        self.fetch_detail(id);
+    }
+
+    /// The runtime this connection talks to (the queue's `runtime_key`).
+    pub fn runtime_key(&self) -> &str {
+        self.http.base_url()
+    }
+
+    /// "Check status": ask the server whether a queued send ran. Read-only; never resends.
+    pub fn check_receipt(
+        &mut self,
+        entry: &str,
+        session_id: &str,
+        attempt: &crate::message_queue::DeliveryAttempt,
+    ) {
+        let directory = self
+            .store
+            .catalog()
+            .get(session_id)
+            .map(|e| e.directory.clone());
+        let input = pc_protocol::rest::SendReceiptInput {
+            kind: attempt.kind.clone(),
+            operation_id: attempt.operation_id.clone(),
+            stream_epoch: attempt.stream_epoch.clone(),
+        };
+        let (entry, session) = (entry.to_string(), session_id.to_string());
+        self.fetch(move |h| Reply::Receipt {
+            status: match h.send_receipt(&session, &input, directory.as_deref()) {
+                Ok(pc_protocol::rest::SendReceiptResult::Accepted { .. }) => {
+                    crate::message_queue::ReceiptStatus::Accepted
+                }
+                Ok(pc_protocol::rest::SendReceiptResult::Pending) => {
+                    crate::message_queue::ReceiptStatus::Pending
+                }
+                Ok(_) => crate::message_queue::ReceiptStatus::Unknown,
+                Err(e) => {
+                    log::warn!("send receipt {entry}: {e}");
+                    crate::message_queue::ReceiptStatus::Unknown
+                }
+            },
+            entry,
+        });
     }
 
     fn fetch_detail(&mut self, id: &str) {
@@ -238,20 +297,28 @@ impl Live {
     /// composer's model and thinking choices that differ from the session's
     /// (`selection::commits`), set in order before the prompt; if either fails the prompt is
     /// not sent and the send reads as rejected.
+    ///
+    /// `operation_id` is the message queue's entry id for its sends (so the receipt key
+    /// matches the queue's delivery attempt); their outcome lands in `queued_results`.
     pub fn send(
         &mut self,
         session_id: &str,
         text: &str,
         kind: pc_protocol::enums::SendKind,
         commit: (Option<ModelRef>, Option<ThinkingLevel>),
+        operation_id: Option<String>,
     ) -> Result<(), SendRefused> {
-        let operation_id = uuid::Uuid::new_v4().to_string();
+        let queued = operation_id.is_some();
+        let operation_id = operation_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let (input, _changes) = self.store.begin_send(SendRequest {
             session_id: session_id.to_string(),
             text: text.to_string(),
-            kind,
+            kind: kind.clone(),
             operation_id: operation_id.clone(),
         })?;
+        if queued {
+            self.queued_ops.insert(operation_id.clone());
+        }
         let directory = self
             .store
             .catalog()
@@ -270,7 +337,7 @@ impl Live {
                         .map_or(Ok(()), |t| h.set_thinking(&session, t))
                 });
             let result = match committed {
-                Ok(()) => h.send_prompt(&input, directory.as_deref()),
+                Ok(()) => h.send_with_receipt(kind, &input, directory.as_deref()),
                 Err(e) => Err(SendError::Rejected(Box::new(e))),
             };
             Reply::Send {
@@ -542,6 +609,10 @@ impl Live {
                 }
             },
             Reply::Nothing => Changes::default(),
+            Reply::Receipt { entry, status } => {
+                self.receipts.push((entry, status));
+                Changes::default()
+            }
             Reply::SessionOp { op, result } => {
                 let result = result.map_err(|e| {
                     log::warn!("session operation failed: {e}");
@@ -677,8 +748,8 @@ impl Live {
                 operation_id,
                 result,
             } => {
-                let outcome = match *result {
-                    Ok(reply) => SendOutcome::Accepted(reply),
+                let outcome = match result.as_ref() {
+                    Ok(reply) => SendOutcome::Accepted(reply.clone()),
                     Err(SendError::Rejected(e)) => SendOutcome::Rejected {
                         code: e.code().cloned(),
                         message: e.to_string(),
@@ -689,6 +760,10 @@ impl Live {
                 };
                 if let SendOutcome::Rejected { message, .. } = &outcome {
                     log::warn!("send rejected: {message}");
+                }
+                if self.queued_ops.remove(&operation_id) {
+                    self.queued_results
+                        .push((operation_id.clone(), queued_result(&outcome, &result)));
                 }
                 self.store.on_send_result(&operation_id, outcome)
             }
@@ -803,4 +878,24 @@ impl Drop for Live {
         }
         // Workers finish their current request; nothing waits on them.
     }
+}
+
+/// How a queued send ended, for the queue. `SESSION_IN_USE` with reason
+/// `SESSION_SWITCHING` is a refusal that will work later unchanged; `SendOutcome` drops
+/// the reason, so it is read from the client error here.
+fn queued_result(
+    outcome: &SendOutcome,
+    result: &Result<PromptResult, SendError>,
+) -> crate::message_queue::QueuedSendResult {
+    if let Err(SendError::Rejected(e)) = result
+        && let ClientError::Server {
+            code: Some(pc_protocol::enums::ErrorCode::SessionInUse),
+            reason: Some(reason),
+            ..
+        } = e.as_ref()
+        && reason == "SESSION_SWITCHING"
+    {
+        return crate::message_queue::QueuedSendResult::RefusedSwitching;
+    }
+    crate::message_queue::QueuedSendResult::from(outcome)
 }

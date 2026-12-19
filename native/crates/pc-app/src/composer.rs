@@ -48,6 +48,7 @@ pub fn editor_state(
         .submit_on_enter(true)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     viewport_width: f32,
     focused: bool,
@@ -57,6 +58,8 @@ pub fn render(
     triggers: Option<gpui_kit::AnyElement>,
     // The open autocomplete picker, drawn above the card.
     popup: Option<gpui_kit::AnyElement>,
+    // The follow-up queue, stacked above the card (`QueuedMessageChips`).
+    dock: Option<gpui_kit::AnyElement>,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
     let ui = Ui::get(cx);
@@ -170,6 +173,7 @@ pub fn render(
             .max_w(px(CHAT_COLUMN_MAX))
             .mx_auto()
             .px(px(pad))
+            .children(dock)
             .child(card),
     )
 }

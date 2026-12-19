@@ -52,6 +52,7 @@ pub struct Shell {
     pub(crate) controls: crate::model_controls::Controls,
     pub(crate) autocomplete: crate::autocomplete::Autocomplete,
     pub(crate) row_menu: Option<crate::session_menu::RowMenu>,
+    pub(crate) queue: crate::queue_wiring::QueueState,
     pub(crate) renaming: Option<crate::session_menu::Renaming>,
     pub(crate) delete_confirm: Option<crate::session_menu::DeleteConfirm>,
     /// `showDeletionDialog`: ask before deleting ("Never ask" turns it off).
@@ -145,6 +146,7 @@ impl Shell {
             controls,
             autocomplete: Default::default(),
             row_menu: None,
+            queue: Default::default(),
             renaming: None,
             delete_confirm: None,
             ask_before_delete: true,
@@ -156,7 +158,7 @@ impl Shell {
     }
 
     /// The open session's committed model and thinking level.
-    fn committed(&self, id: &str) -> (Option<ModelRef>, Option<ThinkingLevel>) {
+    pub(crate) fn committed(&self, id: &str) -> (Option<ModelRef>, Option<ThinkingLevel>) {
         let t = self.live.as_ref().and_then(|l| l.store.transcript(id));
         (
             t.and_then(|t| t.model().cloned()),
@@ -505,7 +507,7 @@ impl Shell {
     }
 
     /// Drain one frame's slice of the inbox before drawing.
-    fn pump(&mut self, window: &mut Window) {
+    fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pump_local();
         let Some(live) = self.live.as_mut() else {
             return;
@@ -529,8 +531,14 @@ impl Shell {
         if drained.remaining > 0 {
             window.request_animation_frame();
         }
+        let queue_news = !live.queued_results.is_empty()
+            || !live.receipts.is_empty()
+            || self.queue.waiting_on_hydration();
         for project in &mut self.model.projects {
             project.icon = self.icons.project(live.http(), &project.directory);
+        }
+        if drained.catalog || drained.transcript || queue_news {
+            self.settle_queue(cx);
         }
     }
 
@@ -665,12 +673,16 @@ impl Shell {
         if let Some(live) = self.live.as_mut() {
             live.abort(&session);
         }
+        self.note_abort(&session);
         cx.notify();
     }
 
-    /// The follow-up button while a turn runs (`handleQueueMessage`).
+    /// The follow-up button while a turn runs (`handleQueueMessage`): into the queue.
     pub fn queue_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.submit_as(Some(pc_sync::queued_drain_kind()), window, cx);
+        let text = self.composer.read(cx).value().trim().to_string();
+        if !text.is_empty() {
+            self.enqueue_draft(&text, window, cx);
+        }
     }
 
     /// Send the composer's text to the open session, clear it and follow the reply
@@ -679,28 +691,31 @@ impl Shell {
         self.submit_as(None, window, cx);
     }
 
-    /// `handlePrimaryAction` with `kind: None`; a forced kind otherwise.
-    ///
-    /// Stopgap until React's client-side queue (`messageQueueStore`) is ported: a message
-    /// that React would hold in that queue goes to the server as a `followUp` now, and the
-    /// server queues it instead.
+    /// `handlePrimaryAction` with `kind: None`; a forced kind otherwise. A message the
+    /// route holds goes to the client-side queue (`messageQueueStore`).
     fn submit_as(
         &mut self,
         kind: Option<pc_protocol::enums::SendKind>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let kind = kind.unwrap_or_else(|| {
-            let lifecycle = self.lifecycle().unwrap_or_default();
-            match pc_sync::route_submit(&lifecycle, pc_sync::FollowUpBehavior::default()) {
-                pc_sync::SendRoute::Send(kind) => kind,
-                pc_sync::SendRoute::HoldInClientQueue => pc_sync::queued_drain_kind(),
-            }
-        });
         let text = self.composer.read(cx).value().trim().to_string();
         if text.is_empty() {
             return;
         }
+        let kind = match kind {
+            Some(kind) => kind,
+            None => {
+                let lifecycle = self.lifecycle().unwrap_or_default();
+                match pc_sync::route_submit(&lifecycle, self.queue.queue.follow_up_behavior()) {
+                    pc_sync::SendRoute::Send(kind) => kind,
+                    pc_sync::SendRoute::HoldInClientQueue => {
+                        self.enqueue_draft(&text, window, cx);
+                        return;
+                    }
+                }
+            }
+        };
         let Some(session) = self.selected_session() else {
             return;
         };
@@ -714,7 +729,7 @@ impl Shell {
                 .choices
                 .effective(&session, model.as_ref(), thinking.as_ref(), providers);
         let commit = selection::commits(&effective, model.as_ref(), thinking.as_ref());
-        match live.send(&session, &text, kind, commit) {
+        match live.send(&session, &text, kind, commit, None) {
             Ok(()) => {
                 self.composer
                     .update(cx, |state, cx| state.set_value("", window, cx));
@@ -837,7 +852,7 @@ impl Shell {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _frame = crate::frame_log::begin();
-        self.pump(window);
+        self.pump(window, cx);
         let now = now_ms();
         let ui = Ui::get(cx);
         let (bg, fg, border) = (
@@ -995,6 +1010,8 @@ impl Render for Shell {
                 self.action(cx),
                 triggers,
                 popup,
+                self.queue_view()
+                    .map(|v| crate::queue_chips::render(&v, cx)),
                 cx,
             ));
         let body = div()

@@ -438,7 +438,8 @@ fn send(
         drop(state);
         return write_json(stream, 202, &reply);
     }
-    if state.sessions[index].run.is_some() {
+    let busy = state.sessions[index].run.is_some();
+    if busy && kind == "prompt" {
         drop(state);
         return write_error(stream, 400, "SESSION_BUSY");
     }
@@ -451,6 +452,16 @@ fn send(
     });
     if let Some(key) = receipt_key {
         state.receipts.insert(key, message_id.clone());
+    }
+    // Steer and follow-up join the running turn (the daemon queues them); the recording
+    // plays on unchanged.
+    if busy {
+        drop(state);
+        return write_json(
+            stream,
+            202,
+            &json!({ "accepted": true, "messageId": message_id }),
+        );
     }
     let (abort_tx, abort_rx) = channel();
     let (done_tx, done_rx) = channel();
