@@ -47,7 +47,7 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 | N1.10 parity pass | ongoing | |
 | N2.10 pc-terminal core | done (core) | protocol, alacritty grid snapshots; no view yet |
 | N2.7 pc-git | done (core) | REST client and panel view model; no view yet |
-| N2.8 pc-diff | in progress (subagent) | |
+| N2.8 pc-diff | done (core) | parse + rows 4 ms for 20k lines; no view yet |
 
 ## Findings
 - **Fonts.** PiChamber uses system stacks. Chrome on Linux resolves `system-ui` through fontconfig (DejaVu Sans here). GPUI's `.SystemUIFont` is IBM Plex Sans on Linux, so pc-ui walks the CSS stack itself.
@@ -61,6 +61,9 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 - **Syntax scopes.** Syntect's bash grammar scopes differ from Shiki's; `pc-markdown` maps them (`variable.function`, arguments, options) to Shiki's colours.
 
 - **Git API.** No live Git events exist; React refetches on open, after mutations, 15 s after stage/unstage and after file-editing tools. `GET /api/git/conflict-details` reports `operation: "merge"` even with nothing in progress (server bug), so call it only during a merge or rebase. Checkout's 409 carries `code` and `currentBranch`, which `ClientError` drops today; the composer's guarded checkout will need them.
+
+- **Highlighting cost.** syntect with fancy-regex costs ~1 ms per TypeScript line (0.3 ms Rust). Settled code blocks now highlight on a background thread with a shared cache (plain until ready, like Shiki). Diffs highlight in 200-line chunks. Faster engine under evaluation.
+- **Diff intraline.** The web UI disables intra-line highlighting (`lineDiffType: 'none'`); native matches that by default.
 
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
