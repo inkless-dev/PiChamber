@@ -42,7 +42,7 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 | N1.5 app shell | done | frameless chrome, sidebar, header, rail, static composer; 0.2–1.9% luminance diff per region |
 | N1.6 sidebar | partial | live data from ui-settings projects and session lists; no virtualization, favicons pending (subagent) |
 | N1.7 timeline | partial | rows, tools, thinking, errors within ~0.5–2% of React; virtual list (GPUI `list`, one item per Markdown block, diff-spliced, tail follow) done; jump-to-latest, load-earlier prepend compensation, scrollbar, incremental parse to do |
-| N1.8 composer | partial | gpui-component textarea (auto-grow 1–5 lines, React's colours and insets), Enter sends through the outbox with an optimistic row, Shift+Enter newline; model picker (configured providers, search, collapse, arrow keys/Enter, check and per-row thinking) and thinking slider, both composer-local and committed before the prompt (`/model`, then `/thinking`) as `session-ui-message-routing.ts` does; TODO: favourites/recent and the star, Add new provider, plugin and extension toggles row, attachments, slash/@ autocomplete, drafts, steer/follow-up while busy |
+| N1.8 composer | partial | gpui-component textarea (auto-grow 1–5 lines, React's colours and insets), Enter sends through the outbox with an optimistic row, Shift+Enter newline; model picker (configured providers, search, collapse, arrow keys/Enter, check and per-row thinking) and thinking slider, both composer-local and committed before the prompt (`/model`, then `/thinking`) as `session-ui-message-routing.ts` does; plugin toggles (session values read first, optimistic flip with rollback) and extension controls (toggle, stepped cycle, action; the clicked value shows until `extension.control` confirms it, 8 s at most); TODO: favourites/recent and the star, Add new provider, list popovers for menus and long cycles, tooltips, the narrow-footer icon-only mode, attachments, slash/@ autocomplete, drafts, steer/follow-up while busy |
 | N1.9 replay/bench | partial | `tools/replay-server` done; bench harness to do |
 | N1.10 parity pass | ongoing | |
 | N2.10 pc-terminal core | done (core) | protocol, alacritty grid snapshots; no view yet |
@@ -81,6 +81,9 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 
 - **Popovers.** `pc-ui::popover` draws `oc-glass-popover oc-glass-floating` without backdrop blur: `surface-elevated` at the glass opacity over `background`, opaque, with all six shadow layers (blur radii halved: CSS blur is 2σ, GPUI's is σ). The composer's own shadow still uses the CSS value and needs the same halving check.
 - **Replay server.** Its provider list now matches the recording server (label, context window, thinking levels); `/model` and `/thinking` publish `session.model`/`session.thinking` like the real server, and calls are logged to stderr for ordering checks.
+
+- **Extension control order.** `pc-sync` keeps controls in a `BTreeMap` (sorted by id); React keeps the server's order. Same here (`mode`, `plan`), but it needs an ordered map.
+- **Replay server plugins.** Serves the Sub-agents plugin, remembers session plugin values, and answers control clicks with `ran: true` plus the `extension.control` event.
 
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.

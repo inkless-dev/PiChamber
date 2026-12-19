@@ -14,6 +14,7 @@
 
 mod chrome;
 mod composer;
+mod composer_toggles;
 mod frame_log;
 mod header;
 mod icons;

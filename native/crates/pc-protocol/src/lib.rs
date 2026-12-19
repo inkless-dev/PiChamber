@@ -21,6 +21,7 @@ pub mod extension;
 pub mod fast;
 pub mod model;
 pub mod payloads;
+pub mod plugins;
 pub mod rest;
 pub mod server;
 

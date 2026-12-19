@@ -231,6 +231,70 @@ impl HttpClient {
         )
     }
 
+    /// `GET /api/pi/plugins[?directory=]`: plugins with state resolved for `directory`.
+    pub fn plugins(
+        &self,
+        directory: Option<&str>,
+    ) -> Result<pc_protocol::plugins::PluginListResponse, ClientError> {
+        self.json(
+            Method::Get,
+            "/api/pi/plugins",
+            &dir_query(directory),
+            NO_BODY,
+            CallOptions::default(),
+        )
+    }
+
+    /// `GET /api/pi/plugins/sessions/:id`: a session's own plugin values.
+    pub fn plugin_session_state(
+        &self,
+        session_id: &str,
+    ) -> Result<pc_protocol::plugins::PluginSessionStateResponse, ClientError> {
+        self.json(
+            Method::Get,
+            &format!("/api/pi/plugins/sessions/{}", encode_component(session_id)),
+            &[],
+            NO_BODY,
+            CallOptions::default(),
+        )
+    }
+
+    /// `PUT /api/pi/plugins/:id/sessions/:sessionId`: set or clear (`None`) one value.
+    pub fn set_plugin_session_state(
+        &self,
+        plugin_id: &str,
+        session_id: &str,
+        input: &pc_protocol::plugins::PluginSessionStateInput,
+    ) -> Result<pc_protocol::plugins::PluginSessionStateUpdate, ClientError> {
+        self.json(
+            Method::Put,
+            &format!(
+                "/api/pi/plugins/{}/sessions/{}",
+                encode_component(plugin_id),
+                encode_component(session_id)
+            ),
+            &[],
+            Some(input),
+            CallOptions::default(),
+        )
+    }
+
+    /// `POST /api/pi/extensions/control`. Never retried: a click runs a command once, and a
+    /// lost answer must not run it again.
+    pub fn run_extension_control(
+        &self,
+        input: &pc_protocol::plugins::ExtensionControlInput,
+    ) -> Result<bool, ClientError> {
+        let result: pc_protocol::plugins::ExtensionControlResult = self.json(
+            Method::Post,
+            "/api/pi/extensions/control",
+            &[],
+            Some(input),
+            CallOptions::default().no_retry(),
+        )?;
+        Ok(result.ran == Some(true))
+    }
+
     pub fn providers(&self) -> Result<ProviderListResponse, ClientError> {
         self.json(
             Method::Get,

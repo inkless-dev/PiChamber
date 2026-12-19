@@ -43,6 +43,27 @@ pub enum Reply {
         result: Box<Result<PromptResult, SendError>>,
     },
     Providers(Box<Result<ProviderListResponse, ClientError>>),
+    Plugins {
+        directory: String,
+        result: Box<Result<pc_protocol::plugins::PluginListResponse, ClientError>>,
+    },
+    PluginSession {
+        session: String,
+        result: Result<pc_protocol::plugins::PluginSessionStateResponse, ClientError>,
+    },
+    PluginSet {
+        session: String,
+        plugin: String,
+        key: String,
+        before: Option<pc_protocol::plugins::PluginStateValue>,
+        result: Result<pc_protocol::plugins::PluginSessionStateUpdate, ClientError>,
+    },
+    Control {
+        session: String,
+        id: String,
+        valued: bool,
+        result: Result<bool, ClientError>,
+    },
 }
 
 pub struct Live {
@@ -56,6 +77,10 @@ pub struct Live {
     pub projects: Vec<Project>,
     /// `GET /api/pi/providers`; `None` until it loads (a failure is not an empty catalog).
     pub providers: Option<Vec<Provider>>,
+    /// Plugin toggles and extension controls for the composer.
+    pub toggles: crate::composer_toggles::State,
+    /// Folders and sessions whose plugin data was requested (each once per connection).
+    requested: BTreeSet<String>,
     server_label: String,
 }
 
@@ -88,6 +113,8 @@ impl Live {
             link: LinkStatus::Connecting,
             projects: Vec::new(),
             providers: None,
+            toggles: Default::default(),
+            requested: BTreeSet::new(),
             server_label: "This server".into(),
         };
         live.fetch(|h| Reply::Runtime(h.runtime()));
@@ -218,6 +245,93 @@ impl Live {
         Ok(())
     }
 
+    /// Load what the open session's composer row needs: its folder's plugins and its own
+    /// plugin values. Each is requested once per connection.
+    pub fn ensure_composer_data(&mut self) {
+        let Some(session) = self.store.selected().map(str::to_string) else {
+            return;
+        };
+        if self.requested.insert(format!("session:{session}")) {
+            let id = session.clone();
+            self.fetch(move |h| Reply::PluginSession {
+                result: h.plugin_session_state(&id),
+                session: id,
+            });
+        }
+        let Some(directory) = self
+            .store
+            .catalog()
+            .get(&session)
+            .map(|e| e.directory.clone())
+        else {
+            return;
+        };
+        if self.requested.insert(format!("dir:{directory}")) {
+            self.fetch(move |h| Reply::Plugins {
+                result: Box::new(h.plugins(Some(&directory))),
+                directory,
+            });
+        }
+    }
+
+    /// Flip a plugin toggle for `session`: shown now, written on a worker.
+    pub fn flip_toggle(&mut self, session: &str, item: &crate::composer_toggles::ToggleItem) {
+        let Some((stored, before)) = self.toggles.begin_flip(session, item) else {
+            return;
+        };
+        let (session, plugin, key) = (
+            session.to_string(),
+            item.plugin_id.clone(),
+            item.toggle.state.clone(),
+        );
+        self.fetch(move |h| {
+            let input = pc_protocol::plugins::PluginSessionStateInput {
+                key: key.clone(),
+                value: stored,
+            };
+            Reply::PluginSet {
+                result: h.set_plugin_session_state(&plugin, &session, &input),
+                session,
+                plugin,
+                key,
+                before,
+            }
+        });
+    }
+
+    /// Click an extension control: its next value shows until the extension confirms it.
+    pub fn run_control(
+        &mut self,
+        session: &str,
+        control: &pc_protocol::extension::ComposerControl,
+    ) {
+        let Some(value) = self
+            .toggles
+            .begin_click(session, control, std::time::Instant::now())
+        else {
+            return;
+        };
+        let directory = self
+            .store
+            .catalog()
+            .get(session)
+            .map(|e| e.directory.clone());
+        let input = pc_protocol::plugins::ExtensionControlInput {
+            session_id: session.to_string(),
+            id: control.id.clone(),
+            value,
+            client_id: None,
+            directory,
+        };
+        let valued = crate::composer_toggles::has_value(control);
+        self.fetch(move |h| Reply::Control {
+            result: h.run_extension_control(&input),
+            session: input.session_id,
+            id: input.id,
+            valued,
+        });
+    }
+
     /// Apply up to one frame's worth of queued items.
     pub fn drain(&mut self, visible: bool) -> Drain {
         let (max, budget) = if visible {
@@ -308,6 +422,85 @@ impl Live {
                     Changes::default()
                 }
             },
+            Reply::Plugins { directory, result } => {
+                match *result {
+                    Ok(list) => {
+                        self.toggles.plugins.insert(directory, list.plugins);
+                    }
+                    // The row keeps what it had; nothing new is drawn from a failure.
+                    Err(e) => log::warn!("plugins for {directory}: {e}"),
+                }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::PluginSession { session, result } => {
+                match result {
+                    Ok(state) => {
+                        // Writes made while the read was out win for their keys.
+                        let mut overrides = state.overrides;
+                        for (s, plugin, key) in &self.toggles.writes {
+                            if *s != session {
+                                continue;
+                            }
+                            let mine = self
+                                .toggles
+                                .overrides
+                                .get(&session)
+                                .and_then(|o| o.get(plugin))
+                                .and_then(|o| o.get(key))
+                                .cloned();
+                            let own = overrides.entry(plugin.clone()).or_default();
+                            match mine {
+                                Some(v) => {
+                                    own.insert(key.clone(), v);
+                                }
+                                None => {
+                                    own.remove(key);
+                                }
+                            }
+                        }
+                        self.toggles.overrides.insert(session, overrides);
+                    }
+                    // Unknown values: the toggles show defaults and take no clicks.
+                    Err(e) => log::warn!("plugin values for {session}: {e}"),
+                }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::PluginSet {
+                session,
+                plugin,
+                key,
+                before,
+                result,
+            } => {
+                let result = result.map(|u| u.overrides).map_err(|e| {
+                    log::warn!("could not set {plugin}.{key} for {session}: {e}");
+                });
+                self.toggles
+                    .end_flip(&session, &plugin, &key, result, before);
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::Control {
+                session,
+                id,
+                valued,
+                result,
+            } => {
+                let ran = result.map_err(|e| log::warn!("control {id}: {e}"));
+                self.toggles.end_click(&session, &id, ran, valued);
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
             Reply::Settings(Err(e)) => {
                 log::warn!("ui settings: {e}");
                 Changes::default()

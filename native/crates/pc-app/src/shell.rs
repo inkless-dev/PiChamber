@@ -230,12 +230,50 @@ impl Shell {
         }
     }
 
+    /// Flip a plugin toggle for the open session.
+    pub fn flip_plugin_toggle(
+        &mut self,
+        item: &crate::composer_toggles::ToggleItem,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.selected_session() else {
+            return;
+        };
+        if let Some(live) = self.live.as_mut() {
+            live.flip_toggle(&session, item);
+        }
+        cx.notify();
+    }
+
+    /// Click an extension control; redraw when its shown value would time out.
+    pub fn run_control(
+        &mut self,
+        control: &pc_protocol::extension::ComposerControl,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.selected_session() else {
+            return;
+        };
+        if let Some(live) = self.live.as_mut() {
+            live.run_control(&session, control);
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(crate::composer_toggles::CONTROL_PENDING)
+                .await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+        cx.notify();
+    }
+
     /// Drain one frame's slice of the inbox before drawing.
     fn pump(&mut self, window: &mut Window) {
         self.pump_local();
         let Some(live) = self.live.as_mut() else {
             return;
         };
+        live.ensure_composer_data();
         let drained = live.drain(true);
         crate::frame_log::drain(None, drained.remaining);
         if drained.transcript
@@ -550,9 +588,27 @@ impl Render for Shell {
 
         let jump = self.jump_button(window, cx);
         let view = self.controls_view(cx);
-        let triggers = view
-            .as_ref()
-            .map(|v| crate::model_controls::triggers(v, &self.controls, cx).into_any_element());
+        let pills = self.selected_session().and_then(|session| {
+            let live = self.live.as_mut()?;
+            let directory = live.store.catalog().get(&session)?.directory.clone();
+            let controls: Vec<_> = live
+                .store
+                .transcript(&session)
+                .map(|t| t.extensions().controls.values().cloned().collect())
+                .unwrap_or_default();
+            crate::composer_toggles::render(&session, &directory, &mut live.toggles, &controls, cx)
+                .map(|e| e.into_any_element())
+        });
+        let triggers = view.as_ref().map(|v| {
+            div()
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .items_center()
+                .child(crate::model_controls::triggers(v, &self.controls, cx))
+                .children(pills)
+                .into_any_element()
+        });
         let overlay = match (&view, self.controls.open) {
             (Some(v), open) if open != crate::model_controls::Open::None => {
                 let dark = Ui::get(cx).palette.dark;

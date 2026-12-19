@@ -63,6 +63,24 @@ pub fn handle(shared: &Arc<Shared>, request: Request, stream: &mut TcpStream) ->
             }
         }
         ("GET", ["api", "pi", "providers"]) => write_json(stream, 200, &providers(shared)),
+        ("GET", ["api", "pi", "plugins"]) => write_json(stream, 200, &plugins()),
+        ("GET", ["api", "pi", "plugins", "sessions", id]) => {
+            let overrides = shared
+                .lock()
+                .plugin_overrides
+                .get(*id)
+                .cloned()
+                .unwrap_or_default();
+            write_json(
+                stream,
+                200,
+                &json!({ "sessionId": id, "overrides": overrides }),
+            )
+        }
+        ("PUT", ["api", "pi", "plugins", plugin, "sessions", id]) => {
+            set_plugin_value(shared, plugin, id, &request, stream)
+        }
+        ("POST", ["api", "pi", "extensions", "control"]) => run_control(shared, &request, stream),
         ("GET", ["api", "pi", "engines"]) => write_json(stream, 200, &json!({ "engines": [] })),
         ("GET", ["api", "pi", "commands"]) => {
             let mut body = json!({ "commands": [] });
@@ -456,6 +474,118 @@ fn send_receipt(
 
 /// Stop the in-flight replay; it publishes the interrupt frames itself.
 /// Answers 204 once they are out (or after a bounded wait).
+/// The bundled Sub-agents plugin as the dev server lists it: one composer toggle, on by
+/// default.
+fn plugins() -> Value {
+    json!({ "plugins": [{
+        "id": "subagents",
+        "name": "Sub-agents",
+        "description": "Let the agent hand tasks to sub-agents",
+        "version": "1.0.0",
+        "bundled": true,
+        "enabled": true,
+        "state": { "on": true },
+        "stateSchema": { "on": {
+            "type": "boolean", "scope": "global", "default": true,
+            "label": "Sub-agents in this session",
+        } },
+        "contributes": { "composerToggles": [{
+            "id": "subagents", "state": "on", "label": "Sub-agents", "icon": "robot-2",
+            "description": "Let the agent hand tasks to sub-agents",
+        }] },
+    }] })
+}
+
+/// `PUT /api/pi/plugins/:id/sessions/:sessionId`: `{ key, value }`, `null` clears.
+fn set_plugin_value(
+    shared: &Shared,
+    plugin: &str,
+    session: &str,
+    request: &Request,
+    stream: &mut TcpStream,
+) -> io::Result<()> {
+    let Some(body) = request.json().filter(Value::is_object) else {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    };
+    let Some(key) = body["key"].as_str() else {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    };
+    eprintln!("set plugin {plugin}.{key} {}", body["value"]);
+    let mut state = shared.lock();
+    let all = state
+        .plugin_overrides
+        .entry(session.to_owned())
+        .or_default();
+    let own = all
+        .entry(plugin.to_owned())
+        .or_insert_with(|| json!({}))
+        .as_object_mut()
+        .map(std::mem::take)
+        .unwrap_or_default();
+    let mut own = own;
+    if body["value"].is_null() {
+        own.remove(key);
+    } else {
+        own.insert(key.to_owned(), body["value"].clone());
+    }
+    if own.is_empty() {
+        all.remove(plugin);
+    } else {
+        all.insert(plugin.to_owned(), Value::Object(own.clone()));
+    }
+    drop(state);
+    write_json(
+        stream,
+        200,
+        &json!({ "id": plugin, "sessionId": session, "overrides": own }),
+    )
+}
+
+/// `POST /api/pi/extensions/control`: answers `ran: true`, then publishes the control with
+/// its new value, as the extension does after running the command.
+fn run_control(shared: &Shared, request: &Request, stream: &mut TcpStream) -> io::Result<()> {
+    let Some(body) = request.json().filter(Value::is_object) else {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    };
+    let (Some(session), Some(id)) = (body["sessionId"].as_str(), body["id"].as_str()) else {
+        return write_error(stream, 400, "INVALID_ARGUMENT");
+    };
+    let Some(index) = shared.session_index(session) else {
+        return write_error(stream, 404, "INVALID_SESSION");
+    };
+    let scenario = &shared.scenarios[index];
+    let control = scenario.create["extensionControls"]
+        .as_array()
+        .and_then(|cs| cs.iter().find(|c| c["id"] == id))
+        .cloned();
+    let Some(mut control) = control else {
+        return write_json(stream, 200, &json!({ "ran": false }));
+    };
+    eprintln!("control {id} {}", body["value"]);
+    write_json(stream, 200, &json!({ "ran": true }))?;
+    if !body["value"].is_null() {
+        control["value"] = body["value"].clone();
+    }
+    let mut state = shared.lock();
+    state
+        .control_values
+        .insert((session.to_owned(), id.to_owned()), body["value"].clone());
+    state.publish(&scenario.session_id, |sequence| {
+        json!({
+            "protocolVersion": 1,
+            "kind": "event",
+            "name": "extension.control",
+            "sequence": sequence,
+            "sessionId": scenario.session_id,
+            "directory": scenario.directory,
+            "streamEpoch": shared.epoch,
+            "payload": { "control": control },
+        })
+        .to_string()
+    });
+    Ok(())
+}
+
 /// `POST .../model` and `.../thinking`: 204, then the `session.model` / `session.thinking`
 /// event a real server publishes, so a client sees the change land. Each call is logged
 /// (`set model ...`), which tests use to check ordering against the prompt.

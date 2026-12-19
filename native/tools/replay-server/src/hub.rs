@@ -62,6 +62,10 @@ pub struct State {
     pub receipts: HashMap<(usize, String, String), String>,
     /// `GET`/`PUT /api/pi/ui-settings`, in memory only.
     pub ui_settings: serde_json::Map<String, Value>,
+    /// Sessions' own plugin values (`{ pluginId: { key: value } }`), in memory only.
+    pub plugin_overrides: HashMap<String, serde_json::Map<String, Value>>,
+    /// Extension control values clicked since start, `(session, control)` → value.
+    pub control_values: HashMap<(String, String), Value>,
 }
 
 pub fn now_ms() -> u64 {
@@ -81,6 +85,8 @@ impl State {
             sessions: (0..sessions).map(|_| SessionState::default()).collect(),
             receipts: HashMap::new(),
             ui_settings: serde_json::Map::new(),
+            plugin_overrides: HashMap::new(),
+            control_values: HashMap::new(),
         }
     }
 
