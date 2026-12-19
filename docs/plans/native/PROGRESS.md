@@ -76,6 +76,9 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 - **Caret blink.** 500 ms (Chrome) with a 5 s idle timeout, so the idle gate still sees 0 frames.
 - **CI.** `native-v0.0.2` passed on Linux and Windows (Oniguruma builds from source with MSVC).
 
+- **Local mode (default).** With no `--server`, the app supervises `pichamber serve` (`pc-app/src/local_server.rs`). Server lookup: `PICHAMBER_NODE`+`PICHAMBER_CLI`, bundled `resources/`, a source checkout, then an npm-installed `pichamber` (located only; the runtime is always a real executable, never a `.cmd` shim). The data directory is `PICHAMBER_DATA_DIR` or `~/.config/pichamber`, the same one Electron uses. The server dies with the app even on SIGKILL: `PR_SET_PDEATHSIG` on Linux (verified), a kill-on-close job object on Windows (compiled in CI only; console-flash and process-tree check still owed on a Windows machine).
+- **Deviations from repo rules, chosen by the plan.** The desktop-shell skill forbids a sidecar server; that rule is for Electron, which hosts Node in-process, and a Rust client cannot, so the plan's bundled `pichamber serve` child stands. `pc-client` gained direct `libc` (Linux) and `windows-sys` (Windows) dependencies for the lifetime tie; both were already in the lockfile.
+
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
 - `pichamber-native --server http://127.0.0.1:3902 [--session id]` runs live against a server.

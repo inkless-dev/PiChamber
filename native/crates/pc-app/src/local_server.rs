@@ -37,8 +37,8 @@ pub fn config() -> anyhow::Result<LocalServerConfig> {
                 )?;
             let node = node
                 .or_else(|| bundled.map(|b| b.0))
-                .or_else(|| on_path("node"))
-                .or_else(|| on_path("bun"))
+                .or_else(|| on_path("node", false))
+                .or_else(|| on_path("bun", false))
                 .context("no Node runtime found (install Node or set PICHAMBER_NODE)")?;
             (node, cli)
         }
@@ -76,7 +76,8 @@ fn checkout_cli(exe_dir: &Path) -> Option<PathBuf> {
 /// The `cli.js` behind an installed `pichamber` command: a symlink to it on Unix, an npm
 /// `.cmd` shim beside `node_modules` on Windows.
 fn installed_cli() -> Option<PathBuf> {
-    let bin = on_path("pichamber")?;
+    // Located, never run: the server is always the runtime plus `cli.js`.
+    let bin = on_path("pichamber", true)?;
     if cfg!(windows) {
         let dir = bin.parent()?;
         let cli = dir.join("node_modules/@pi-chamber/web/bin/cli.js");
@@ -86,9 +87,13 @@ fn installed_cli() -> Option<PathBuf> {
     (cli.file_name()? == "cli.js").then_some(cli)
 }
 
-fn on_path(program: &str) -> Option<PathBuf> {
-    let names: Vec<String> = if cfg!(windows) {
-        vec![format!("{program}.exe"), format!("{program}.cmd")]
+/// `shim`: on Windows also accept a `.cmd` shim. Only for locating files; launching a batch
+/// shim would start `cmd.exe` (a console grandchild), so runtimes must be real `.exe`s.
+fn on_path(program: &str, shim: bool) -> Option<PathBuf> {
+    let names: Vec<String> = if cfg!(windows) && shim {
+        vec![format!("{program}.cmd")]
+    } else if cfg!(windows) {
+        vec![format!("{program}.exe")]
     } else {
         vec![program.to_string()]
     };
