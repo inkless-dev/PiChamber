@@ -2,8 +2,10 @@
 //! (`handleQueueMessage`), a scan after each drain sends the next entry once the session is
 //! idle (`useQueuedMessageAutoSend`), and the chips act on single entries.
 //!
-//! Not yet here: persistence across restarts (React keeps the queue in local storage),
-//! attachments, and toasts (notices are logged).
+//! The queue is saved after every change (`persist.rs`); a queued send waits on its worker
+//! until its delivery marker is on disk.
+//!
+//! Not yet here: attachments, and toasts (notices are logged).
 
 use std::collections::BTreeMap;
 
@@ -33,6 +35,14 @@ pub struct QueueState {
 }
 
 impl QueueState {
+    /// Start from a restored queue.
+    pub fn with_queue(queue: MessageQueue) -> Self {
+        Self {
+            queue,
+            ..Self::default()
+        }
+    }
+
     /// A hydration the queue asked for may have settled.
     pub fn waiting_on_hydration(&self) -> bool {
         !self.hydrating.is_empty()
@@ -77,6 +87,7 @@ impl Shell {
             Ok(_) => {
                 self.composer
                     .update(cx, |state, cx| state.set_value("", window, cx));
+                self.persist.save_queue(&self.queue.queue);
                 self.scan_queue(cx);
             }
             Err(full) => log::warn!(
@@ -170,6 +181,7 @@ impl Shell {
         if touched || self.queue.queue.targets().next().is_some() {
             self.scan_queue(cx);
         }
+        self.persist.save_queue(&self.queue.queue);
     }
 
     /// `useQueuedMessageAutoSend`'s pass: for each queue in the focused directory, send
@@ -260,6 +272,12 @@ impl Shell {
                 .map(pc_protocol::enums::ThinkingLevel::from_wire),
         };
         let commit = crate::selection::commits(&wanted, model.as_ref(), thinking.as_ref());
+        // The claim and delivery attempt are recorded; they reach disk before the send.
+        self.persist.save_queue(&self.queue.queue);
+        let flush = self
+            .persist
+            .queue_flusher()
+            .map(|f| Box::new(f) as Box<dyn FnOnce() + Send>);
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -269,6 +287,7 @@ impl Shell {
             d.kind.clone(),
             commit,
             Some(d.operation_id.clone()),
+            flush,
         ) {
             Ok(()) => {
                 self.queue.in_flight.insert(d.operation_id.clone(), d);
@@ -283,6 +302,7 @@ impl Shell {
                 }
             }
         }
+        self.persist.save_queue(&self.queue.queue);
         cx.notify();
     }
 
@@ -316,6 +336,7 @@ impl Shell {
                 state.focus(window, cx);
             });
         }
+        self.persist.save_queue(&self.queue.queue);
         cx.notify();
     }
 
@@ -324,6 +345,7 @@ impl Shell {
         if let Some(target) = self.open_queue_target() {
             self.queue.queue.remove(&target, id);
         }
+        self.persist.save_queue(&self.queue.queue);
         cx.notify();
     }
 

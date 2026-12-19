@@ -5407,6 +5407,7 @@ dependencies = [
  "pc-client",
  "pc-markdown",
  "pc-protocol",
+ "pc-store",
  "pc-stream",
  "pc-sync",
  "pc-theme",
@@ -5510,6 +5511,15 @@ dependencies = [
  "pc-protocol",
  "pc-theme",
  "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "pc-store"
+version = "0.1.0"
+dependencies = [
+ "log",
  "serde_json",
  "thiserror 2.0.21",
 ]

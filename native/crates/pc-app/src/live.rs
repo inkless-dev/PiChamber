@@ -307,6 +307,8 @@ impl Live {
         kind: pc_protocol::enums::SendKind,
         commit: (Option<ModelRef>, Option<ThinkingLevel>),
         operation_id: Option<String>,
+        // Runs on the worker before the request (the queue's save of its delivery marker).
+        before: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), SendRefused> {
         let queued = operation_id.is_some();
         let operation_id = operation_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
@@ -326,6 +328,9 @@ impl Live {
             .map(|e| e.directory.clone());
         let session = session_id.to_string();
         self.fetch(move |h| {
+            if let Some(before) = before {
+                before();
+            }
             let committed = commit
                 .0
                 .as_ref()

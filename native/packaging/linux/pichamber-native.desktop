@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=PiChamber Native
+Comment=Run Pi Coding Agent sessions from the native PiChamber client.
+Exec=pichamber-native
+Icon=pichamber-native
+Terminal=false
+Categories=Development;

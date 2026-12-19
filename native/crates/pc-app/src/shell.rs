@@ -46,6 +46,8 @@ pub struct Shell {
     /// A session to open once the local server is up.
     pending_session: Option<String>,
     _quit: Option<gpui_kit::Subscription>,
+    _save_on_quit: gpui_kit::Subscription,
+    pub(crate) persist: crate::persist::Persist,
     /// Initial scroll offset (`--scroll`), applied once the transcript has been laid out.
     pending_scroll: Option<f32>,
     /// The composer's model and thinking controls.
@@ -67,6 +69,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> Self {
         let composer = cx.new(|cx| composer::editor_state(window, cx));
+        let (persist, restored) = crate::persist::Persist::open();
         cx.subscribe_in(
             &composer,
             window,
@@ -142,14 +145,19 @@ impl Shell {
             local: None,
             pending_session: None,
             _quit: None,
+            _save_on_quit: cx.on_app_quit(|this: &mut Self, _| {
+                this.persist.flush_all();
+                async {}
+            }),
+            persist,
             pending_scroll: None,
             controls,
             autocomplete: Default::default(),
             row_menu: None,
-            queue: Default::default(),
+            queue: crate::queue_wiring::QueueState::with_queue(restored.queue),
             renaming: None,
             delete_confirm: None,
-            ask_before_delete: true,
+            ask_before_delete: restored.ask_before_delete,
         }
     }
 
@@ -729,7 +737,7 @@ impl Shell {
                 .choices
                 .effective(&session, model.as_ref(), thinking.as_ref(), providers);
         let commit = selection::commits(&effective, model.as_ref(), thinking.as_ref());
-        match live.send(&session, &text, kind, commit, None) {
+        match live.send(&session, &text, kind, commit, None, None) {
             Ok(()) => {
                 self.composer
                     .update(cx, |state, cx| state.set_value("", window, cx));

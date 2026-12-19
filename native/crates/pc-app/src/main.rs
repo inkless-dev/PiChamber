@@ -26,6 +26,7 @@ mod md_view;
 mod message_queue;
 mod model;
 mod model_controls;
+mod persist;
 mod queue_chips;
 mod queue_wiring;
 mod rail;

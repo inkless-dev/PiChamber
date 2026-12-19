@@ -1,0 +1,154 @@
+//! Client state that survives a restart (React keeps these in `localStorage`): the
+//! message queue (`message-queue-store`) and small UI preferences (`ui-preferences`).
+//!
+//! Saves go to `pc_store::Writer` (a background thread, latest wins) and are skipped when
+//! the document did not change. A document we cannot read is never overwritten: malformed
+//! data is moved aside first, and a queue written by a newer build is left alone.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
+pub const QUEUE_DOC: &str = "message-queue-store";
+pub const PREFS_DOC: &str = "ui-preferences";
+
+/// How long a queued send waits for its delivery-attempt marker to reach disk.
+pub const QUEUE_FLUSH: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+pub struct Persist {
+    writer: Option<Arc<pc_store::Writer>>,
+    revision: u64,
+    /// Last value saved per document, to skip unchanged saves.
+    last: std::collections::BTreeMap<&'static str, Value>,
+    /// Documents we must not write (unreadable, or from a newer build).
+    frozen: std::collections::BTreeSet<&'static str>,
+}
+
+/// What was restored at start.
+pub struct Restored {
+    pub queue: crate::message_queue::MessageQueue,
+    pub ask_before_delete: bool,
+}
+
+impl Persist {
+    /// Open the default state directory. Without one (or if it fails) the app runs
+    /// without persistence.
+    pub fn open() -> (Self, Restored) {
+        let store = pc_store::default_dir().and_then(|dir| match pc_store::Store::open(&dir) {
+            Ok(store) => Some(store),
+            Err(e) => {
+                log::warn!(
+                    "state directory {}: {e}; nothing will be saved",
+                    dir.display()
+                );
+                None
+            }
+        });
+        let mut persist = Self::default();
+        let mut restored = Restored {
+            queue: crate::message_queue::MessageQueue::new(),
+            ask_before_delete: true,
+        };
+        let Some(store) = store else {
+            return (persist, restored);
+        };
+        if let Some(value) = persist.load(&store, QUEUE_DOC) {
+            match crate::message_queue::MessageQueue::from_persisted(&value) {
+                Ok(loaded) => {
+                    if loaded.dropped_entries > 0 {
+                        log::warn!(
+                            "message queue: {} unreadable entries left out",
+                            loaded.dropped_entries
+                        );
+                    }
+                    restored.queue = loaded.queue;
+                    persist.last.insert(QUEUE_DOC, value);
+                }
+                Err(crate::message_queue::PersistError::NewerVersion(v)) => {
+                    log::warn!("message queue is from a newer build (v{v}); not touching it");
+                    persist.frozen.insert(QUEUE_DOC);
+                }
+                Err(e) => {
+                    log::warn!("message queue unreadable ({e:?}); moving it aside");
+                    if store.quarantine(QUEUE_DOC).is_err() {
+                        persist.frozen.insert(QUEUE_DOC);
+                    }
+                }
+            }
+        }
+        if let Some(value) = persist.load(&store, PREFS_DOC) {
+            if let Some(ask) = value["askBeforeDeletingSession"].as_bool() {
+                restored.ask_before_delete = ask;
+            }
+            persist.last.insert(PREFS_DOC, value);
+        }
+        persist.writer = Some(Arc::new(pc_store::Writer::new(store)));
+        (persist, restored)
+    }
+
+    fn load(&mut self, store: &pc_store::Store, name: &'static str) -> Option<Value> {
+        match store.load(name) {
+            Ok(value) => value,
+            Err(pc_store::LoadError::Malformed { .. }) => {
+                log::warn!("{name}: malformed; moving it aside");
+                if store.quarantine(name).is_err() {
+                    self.frozen.insert(name);
+                }
+                None
+            }
+            Err(e) => {
+                log::warn!("{name}: {e}; not touching it");
+                self.frozen.insert(name);
+                None
+            }
+        }
+    }
+
+    fn save(&mut self, name: &'static str, value: Value) {
+        if self.frozen.contains(name) || self.last.get(name) == Some(&value) {
+            return;
+        }
+        let Some(writer) = &self.writer else {
+            return;
+        };
+        self.revision += 1;
+        if let Err(e) = writer.save(name, self.revision, value.clone()) {
+            log::warn!("{name}: {e}");
+            return;
+        }
+        self.last.insert(name, value);
+    }
+
+    pub fn save_queue(&mut self, queue: &crate::message_queue::MessageQueue) {
+        self.save(QUEUE_DOC, queue.to_persisted());
+    }
+
+    pub fn save_prefs(&mut self, ask_before_delete: bool) {
+        self.save(
+            PREFS_DOC,
+            json!({ "askBeforeDeletingSession": ask_before_delete }),
+        );
+    }
+
+    /// Waits (on the calling thread) until the queue is on disk; for the send worker, so
+    /// a delivery attempt is recorded before the send can resolve. Best effort, as in React.
+    pub fn queue_flusher(&self) -> Option<impl FnOnce() + Send + 'static> {
+        let writer = self.writer.clone()?;
+        Some(move || {
+            if let Err(e) = writer.flush(QUEUE_DOC, QUEUE_FLUSH) {
+                log::warn!("message queue not saved before sending: {e}");
+            }
+        })
+    }
+
+    /// Write everything pending (on quit).
+    pub fn flush_all(&self) {
+        if let Some(writer) = &self.writer
+            && let Err(e) = writer.flush_all(Duration::from_secs(2))
+        {
+            log::warn!("saving state on quit: {e}");
+        }
+    }
+}
