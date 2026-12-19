@@ -14,6 +14,7 @@ use crate::catalog::{Catalog, PendingInput};
 use crate::changes::{Changes, Outcome, SessionChange};
 use crate::model::{Ms, PartKind};
 use crate::outbox::OutboxEntry;
+use crate::session_ops::SessionOps;
 use crate::transcript::Transcript;
 use crate::{events, reducer};
 
@@ -131,6 +132,8 @@ pub struct Store {
     /// Sessions to re-hydrate after a resync or epoch change.
     pub(crate) recovery: Vec<String>,
     pub(crate) recovery_in_flight: HashSet<String>,
+    /// Unconfirmed local session mutations (`session_ops.rs`).
+    pub(crate) ops: SessionOps,
 }
 
 impl Default for Store {
@@ -181,6 +184,7 @@ impl Store {
             access_clock: 0,
             recovery: Vec::new(),
             recovery_in_flight: HashSet::new(),
+            ops: SessionOps::default(),
         }
     }
 
@@ -354,6 +358,7 @@ impl Store {
                 return changes;
             }
             Event::SessionArchive(p) => {
+                self.ops.on_archive_event(id);
                 if let Some(entry) = self.catalog.by_id.get(id)
                     && entry.archived != p.archived
                 {
@@ -362,6 +367,7 @@ impl Store {
                 return changes;
             }
             Event::SessionUpdated(p) => {
+                self.ops.on_title_event(id);
                 let entry = self.catalog.upsert_stub(id, header.directory);
                 if entry.title.as_deref() != Some(p.title.as_str()) {
                     entry.title = Some(p.title.clone());

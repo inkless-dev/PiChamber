@@ -284,6 +284,11 @@ impl HttpClient {
         &self.inner.base
     }
 
+    /// The shared ureq agent, for calls `attempt` cannot make (raw uploads).
+    pub(crate) fn agent(&self) -> &ureq::Agent {
+        &self.inner.agent
+    }
+
     /// Whether the base URL names this machine (`127.0.0.0/8`, `::1`,
     /// `localhost`). Loopback servers get the short reconnect delays.
     pub fn is_loopback(&self) -> bool {

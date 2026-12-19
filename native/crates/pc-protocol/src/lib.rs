@@ -14,6 +14,7 @@
 //! decode to `Other(..)`, unknown tagged variants to `Unknown`, and unknown
 //! event names to [`Event::Unknown`]. See `README.md`.
 
+pub mod composer;
 pub mod enums;
 pub mod error;
 pub mod events;

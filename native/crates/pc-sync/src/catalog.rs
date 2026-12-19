@@ -3,7 +3,7 @@
 //! lifecycle mirror for the sidebar, and keep per-directory list status so a
 //! failed list never reads as an empty one.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use pc_protocol::model::{PendingInputSummary, Session};
 use pc_protocol::rest::SessionListItem;
@@ -93,6 +93,9 @@ impl CatalogEntry {
 pub struct Catalog {
     pub(crate) by_id: HashMap<String, CatalogEntry>,
     pub(crate) list_status: BTreeMap<String, ListStatus>,
+    /// Rows hidden while a delete is in flight (optimistic; see
+    /// `session_ops.rs`). `get` still finds them.
+    pub(crate) hidden: HashSet<String>,
 }
 
 impl Catalog {
@@ -100,8 +103,9 @@ impl Catalog {
         self.by_id.get(id)
     }
 
+    /// Every visible row (rows of a session being deleted are hidden).
     pub fn entries(&self) -> impl Iterator<Item = &CatalogEntry> {
-        self.by_id.values()
+        self.by_id.values().filter(|e| !self.hidden.contains(&e.id))
     }
 
     /// Rows listed under `directory`, newest first.
@@ -109,7 +113,7 @@ impl Catalog {
         let mut rows: Vec<_> = self
             .by_id
             .values()
-            .filter(|e| e.directory == directory)
+            .filter(|e| e.directory == directory && !self.hidden.contains(&e.id))
             .collect();
         rows.sort_by(|a, b| {
             b.updated_at
@@ -149,6 +153,7 @@ impl Catalog {
     }
 
     pub(crate) fn remove(&mut self, id: &str) -> bool {
+        self.hidden.remove(id);
         self.by_id.remove(id).is_some()
     }
 
@@ -162,6 +167,7 @@ impl Catalog {
         mut skip: impl FnMut(&str) -> bool,
         mut accept_live: impl FnMut(&SessionListItem) -> bool,
         mut keep: impl FnMut(&CatalogEntry) -> bool,
+        mut preserve: impl FnMut(&str) -> (bool, bool),
     ) {
         let listed: Vec<&str> = items.iter().map(|item| item.session.id.as_str()).collect();
         self.by_id.retain(|id, entry| {
@@ -172,8 +178,18 @@ impl Catalog {
                 continue;
             }
             let accept = accept_live(item);
+            // A list that started before a local or event title/archive
+            // change cannot overrule it (`preserve` = (title, archived)).
+            let (keep_title, keep_archived) = preserve(&item.session.id);
             let entry = self.upsert_stub(&item.session.id, directory);
+            let (title, archived) = (entry.title.clone(), entry.archived);
             entry.adopt_session(&item.session);
+            if keep_title {
+                entry.title = title;
+            }
+            if keep_archived {
+                entry.archived = archived;
+            }
             entry.updated_at = entry.updated_at.max(item.updated_at);
             if item.preview.is_some() {
                 entry.preview.clone_from(&item.preview);

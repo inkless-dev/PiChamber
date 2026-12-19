@@ -17,6 +17,8 @@ pub mod lifecycle;
 pub mod model;
 pub mod outbox;
 mod reducer;
+pub mod routing;
+pub mod session_ops;
 pub mod store;
 pub mod text_delta;
 mod tools;
@@ -31,6 +33,12 @@ pub use model::{
 };
 pub use outbox::{OutboxEntry, SendOutcome, SendRefused, SendRequest, SendState};
 pub use reducer::{USER_RECONCILE_WINDOW_MS, is_synthetic_user_id};
+pub use routing::{
+    FollowUpBehavior, SendRoute, can_abort, queued_drain_kind, route_submit, send_now_kind,
+};
+pub use session_ops::{
+    ArchiveTicket, DeleteTicket, QueuedChips, QueuedItem, RenameTicket, SessionOpRefused,
+};
 pub use store::{
     EVICTION_SOFT_CAP, Hydration, MAX_RECOVERY_IN_FLIGHT, MAX_TOMBSTONES, ReconnectCursor, Store,
     StreamEpoch,

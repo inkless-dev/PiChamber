@@ -59,6 +59,10 @@ pub struct OutboxEntry {
     pub state: SendState,
     /// Server id of the echoed user message, once seen.
     pub echoed_as: Option<String>,
+    /// This send turned an idle session busy. Only such a send may turn the
+    /// session to `error` when it is rejected; a steer or follow-up rejected
+    /// while another turn runs leaves that turn alone.
+    pub raised_busy: bool,
 }
 
 impl OutboxEntry {
@@ -151,6 +155,7 @@ impl Store {
             return Err(SendRefused::NotResident);
         }
         let now = self.now();
+        let raised_busy = !self.transcripts[id].lifecycle.is_active();
         let client_message_id = format!("msg_{}", request.operation_id);
         let entry = OutboxEntry {
             operation_id: request.operation_id.clone(),
@@ -162,6 +167,7 @@ impl Store {
             stream_epoch: Some(epoch.clone()),
             state: SendState::Pending,
             echoed_as: None,
+            raised_busy,
         };
         let input = PromptInput {
             session_id: request.session_id.clone(),
@@ -171,9 +177,14 @@ impl Store {
             operation_id: Some(request.operation_id.clone()),
             ..PromptInput::default()
         };
+        self.unarchive_for_send(id, &request.operation_id);
         let t = self.transcripts.get_mut(id).expect("checked resident");
-        insert_optimistic(t, &entry);
-        if !t.lifecycle.is_active() {
+        // Steer and follow-up are not conversation rows until the server
+        // echoes them: they show as queued chips (`Store::queued_chips`).
+        if entry.kind == SendKind::Prompt {
+            insert_optimistic(t, &entry);
+        }
+        if raised_busy {
             t.lifecycle = Lifecycle::BUSY;
             t.mark_meta();
         }
@@ -181,8 +192,9 @@ impl Store {
         let mut changes = Changes::default();
         self.collect(id, &mut changes);
         let directory = self.transcripts[id].directory.clone();
+        let lifecycle = self.transcripts[id].lifecycle.clone();
         let entry = self.catalog.upsert_stub(id, &directory);
-        entry.lifecycle = Lifecycle::BUSY;
+        entry.lifecycle = lifecycle;
         entry.updated_at = entry.updated_at.max(now);
         changes.catalog_changed = true;
         self.touch(id);
@@ -200,6 +212,9 @@ impl Store {
             return changes;
         };
         let session_id = self.outbox[index].session_id.clone();
+        let rejected = matches!(outcome, SendOutcome::Rejected { .. });
+        let unconfirmed = matches!(outcome, SendOutcome::Unconfirmed { .. });
+        let operation_id = operation_id.to_owned();
         match outcome {
             SendOutcome::Accepted(_) => self.outbox[index].state = SendState::Accepted,
             SendOutcome::Unconfirmed { reason } => {
@@ -212,11 +227,15 @@ impl Store {
                     message,
                 };
                 let client_id = entry.client_message_id.clone();
+                let raised_busy = entry.raised_busy;
                 if let Some(t) = self.transcripts.get_mut(&session_id) {
                     remove_optimistic(t, &client_id);
                     // No echo will arrive: a busy state that only this send
                     // raised becomes an error, as in TypeScript.
-                    if matches!(t.lifecycle, Lifecycle::Busy { .. }) && t.streaming.is_empty() {
+                    if raised_busy
+                        && matches!(t.lifecycle, Lifecycle::Busy { .. })
+                        && t.streaming.is_empty()
+                    {
                         t.lifecycle = Lifecycle::Error;
                         t.mark_meta();
                     }
@@ -230,6 +249,7 @@ impl Store {
         }
         self.prune_outbox();
         self.collect(&session_id, &mut changes);
+        self.finish_send_unarchive(&operation_id, rejected, unconfirmed, &mut changes);
         changes
     }
 
@@ -373,7 +393,7 @@ impl Store {
                 remove_optimistic(t, &entry.client_message_id);
                 continue;
             }
-            if t.position(&entry.client_message_id).is_none() {
+            if entry.kind == SendKind::Prompt && t.position(&entry.client_message_id).is_none() {
                 insert_optimistic(t, entry);
             }
         }

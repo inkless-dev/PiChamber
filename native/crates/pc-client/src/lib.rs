@@ -14,6 +14,8 @@
 //! - [`AssetCache`]: project icons and provider logos (`assets.rs`).
 
 pub mod api;
+pub mod api_composer;
+mod api_sessions;
 pub mod assets;
 pub mod auth;
 pub mod conn;

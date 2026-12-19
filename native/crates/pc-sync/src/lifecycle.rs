@@ -131,6 +131,8 @@ impl Store {
         let entry = self.catalog.upsert_stub(&id, &detail.session.directory);
         let before = entry.clone();
         entry.adopt_session(&detail.session);
+        // A fetch cannot undo an in-flight optimistic rename or archive.
+        self.ops.overlay(entry);
         entry.lifecycle = t.lifecycle.clone();
         if let Some(input) = &detail.extras.input_state {
             entry.pending_input = PendingInput::from_wire(input.pending.as_ref());
@@ -305,6 +307,7 @@ impl Store {
         self.recovery.retain(|r| r != id);
         self.recovery_in_flight.remove(id);
         self.outbox.retain(|e| e.session_id != id);
+        self.ops.forget(id);
         if self.selected.as_deref() == Some(id) {
             self.selected = None;
         }
@@ -384,6 +387,7 @@ impl Store {
 
     /// A directory list started.
     pub fn begin_list(&mut self, directory: &str) {
+        self.ops.begin_list(directory);
         self.catalog
             .list_status
             .insert(directory.to_owned(), ListStatus::Loading);
@@ -391,6 +395,7 @@ impl Store {
 
     /// A failed list keeps prior rows; failure is not empty success.
     pub fn on_list_failed(&mut self, directory: &str, error: &str) -> Changes {
+        self.ops.abandon_list(directory);
         self.catalog.list_status.insert(
             directory.to_owned(),
             ListStatus::Failed {
@@ -423,6 +428,8 @@ impl Store {
             .map(|e| e.session_id.clone())
             .collect();
         let transcripts = &self.transcripts;
+        let started = self.ops.take_list_start(directory);
+        let ops = &self.ops;
         self.catalog.apply_list(
             directory,
             &list.sessions,
@@ -446,8 +453,13 @@ impl Store {
                     .get(&entry.id)
                     .is_some_and(|t| t.lifecycle.is_active())
                     || sending.contains(&entry.id)
+                    || ops.is_local_row(&entry.id)
             },
+            |id| ops.preserve(id, started),
         );
+        for item in &list.sessions {
+            self.ops.list_covered(&item.session.id, started);
+        }
         Changes {
             catalog_changed: true,
             ..Changes::default()
