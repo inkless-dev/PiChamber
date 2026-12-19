@@ -5436,6 +5436,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pc-desktop"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "pc-protocol",
+ "pc-sync",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pc-diff"
 version = "0.1.0"
 dependencies = [
@@ -5489,6 +5500,18 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "pc-settings"
+version = "0.1.0"
+dependencies = [
+ "pc-client",
+ "pc-protocol",
+ "pc-theme",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
