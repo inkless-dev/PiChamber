@@ -28,6 +28,7 @@ echo "layout ok"
 
 if ldd "$BIN" | grep -q 'not found'; then ldd "$BIN" | grep 'not found' >&2; echo "unresolved libraries" >&2; exit 1; fi
 echo "binary libraries resolve"
+"$BIN" --version
 
 echo "node $("$NODE" -v)"
 "$NODE" "$CLI" serve --help | head -n 3

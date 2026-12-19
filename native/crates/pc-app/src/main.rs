@@ -65,6 +65,18 @@ fn parse_args() -> Args {
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
+            // Answered before any window or GPU work, so packages can be smoke-tested headless.
+            "--version" => {
+                println!("pichamber-native {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            "--help" => {
+                println!(
+                    "usage: pichamber-native [--server URL] [--session ID] [--theme NAME] [--size WxH] [--version]\n\
+                     Without --server it starts the bundled local server."
+                );
+                std::process::exit(0);
+            }
             "--theme" => args.theme = it.next(),
             "--detail" => args.detail = it.next(),
             "--server" => args.server = it.next(),

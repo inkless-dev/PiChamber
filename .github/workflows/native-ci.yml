@@ -50,3 +50,76 @@ jobs:
         with:
           name: pichamber-native-windows-x64
           path: native/target/release/pichamber-native.exe
+
+  # Packaging (native/packaging/README.md). Runs after the build jobs, in parallel per OS, so it
+  # never slows them down. Consumes the release binary they uploaded.
+  package-linux:
+    needs: linux
+    runs-on: ubuntu-24.04
+    env:
+      PC_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: pichamber-native-linux-x64
+          path: native/target/release
+      - run: chmod +x target/release/pichamber-native
+      - run: bash packaging/linux/stage.sh target/release/pichamber-native target/package/stage
+      - run: bash packaging/linux/build-deb.sh target/package/stage target/package/dist
+      - run: bash packaging/linux/build-appimage.sh target/package/stage target/package/dist
+      - run: dpkg-deb --info target/package/dist/*.deb
+      - run: bash packaging/linux/smoke.sh target/package/dist/pichamber-native_*_amd64.deb
+      - run: bash packaging/linux/smoke.sh target/package/dist/PiChamber-Native-*-x86_64.AppImage
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pichamber-native-linux-x64-packages
+          path: |
+            native/target/package/dist/*.deb
+            native/target/package/dist/*.AppImage
+          if-no-files-found: error
+
+  package-windows:
+    needs: windows
+    runs-on: windows-2022
+    env:
+      PC_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.2
+      - uses: actions/download-artifact@v4
+        with:
+          name: pichamber-native-windows-x64
+          path: native/target/release
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Stage bundle
+        shell: pwsh
+        run: packaging/windows/stage.ps1 -Binary target/release/pichamber-native.exe -Out target/package/stage
+      - name: Build installer
+        shell: pwsh
+        run: packaging/windows/build-installer.ps1 -Stage target/package/stage -Out target/package/dist
+      - name: Smoke the staged bundle
+        shell: pwsh
+        run: packaging/windows/smoke.ps1 -App target/package/stage
+      - name: Smoke the installed bundle
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem target/package/dist/*-setup.exe).FullName
+          $dir = Join-Path $env:RUNNER_TEMP 'pc-installed'
+          Start-Process $installer -ArgumentList '/S', "/D=$dir" -Wait
+          packaging/windows/smoke.ps1 -App $dir
+          Start-Process (Join-Path $dir 'Uninstall.exe') -ArgumentList '/S', "_?=$dir" -Wait
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pichamber-native-windows-x64-installer
+          path: native/target/package/dist/*-setup.exe
+          if-no-files-found: error
