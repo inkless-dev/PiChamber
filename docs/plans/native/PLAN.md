@@ -36,7 +36,7 @@ Background research: [`docs/research/native-client.md`](../../research/native-cl
 | Markdown | `pulldown-cmark` (GFM tables, task lists, strikethrough) feeding our own block renderer; see §5.3 |
 | Code highlight | syntect, via gpui-component's highlighter, with themes derived from PiChamber's syntax tokens |
 | Terminal | `alacritty_terminal` for VT state, plus our own GPUI grid renderer |
-| Diff | `similar` for computing, plus our own split/unified renderer modelled on `@pierre/diffs` output |
+| Diff | gpui-component `Diff` ("inspired by Diffs from Pierre", the library PiChamber's React UI uses), fed patches generated with `similar` (histogram diff). Word-level highlights only for small equal-line hunks. Extend or replace it if parity fails. |
 | Secrets | `keyring` crate (Windows Credential Manager, Linux Secret Service) |
 | Toolchain | Rust 1.100.0 (GPUI's pin) |
 
@@ -75,7 +75,7 @@ Each crate has a `README.md` covering its purpose, its invariants, and which Typ
 UI thread: drain(budget) -> pc-sync reducer -> transcript store (versioned) -> views notify -> paint
 ```
 - JSON parsing and delta merging run off the UI thread.
-- The UI thread drains at most about **1 ms or 32 events per frame**. Anything left over carries to the next frame, and offscreen sessions get a larger batch.
+- The UI thread drains at most **800 µs or 16 events per frame**, or **4 ms or 256** when the timeline is offscreen. It always drains at least one item, and requests another frame while work remains. These are OpenCode's `stream_slice.rs` values.
 - Adjacent text and thinking deltas for the same part are coalesced in the queue, which stops at barrier events. Tool updates keep only the newest cumulative snapshot. These mirror `stream-cadence.ts` and OpenCode's `hub/coalesce.rs`.
 - Every store mutation bumps a per-session version and records the **earliest dirty message index**. Views re-project only from that index.
 
@@ -144,6 +144,57 @@ Take PiChamber's existing durations and easings from its CSS and `motion` usage 
 - critically damped about 0.30 s for layout moves
 - 0.20 s for disclosure folds
 - 0.15/0.12 s fades
+
+## 5a. Implementation rules
+
+These are distilled from [`reference/opencode.md`](reference/opencode.md) (MIT source, with exact constants) and [`reference/zed.md`](reference/zed.md) (GPL, behaviour notes only). Read the reference sections before building the matching ticket. Every rule here is binding unless a measurement shows it is wrong; if one is overturned, record why in `PROGRESS.md`.
+
+**Rendering and state (GPUI)**
+1. **Idle draws zero frames.** No repeating timers. Animation frames run only while something moves. Clocks are demand-driven: a 1 Hz tick exists only while an elapsed-time label is visible.
+2. **`notify` re-renders the whole window except clean `.cached(style)` views.** Every heavy fixed-size region gets its own entity and is cached: sidebar, header, context panel, terminal, git panel, composer chrome. Rows with intrinsic height are never cached views.
+3. **Each session has its own model entity.** Views subscribe only to their session. Per-row UI state (open or shut, scroll positions) lives in a separate view-state entity keyed by stable IDs, so it survives switches and re-projection.
+4. **Background threads reach the UI only through channels.** These are drained by the per-frame budget (§4.1). Debounce by replacing a stored `Task`.
+5. **Track the earliest dirty message index**, plus a summary version that ignores text deltas. Re-project from there only. In the list, use `splice` for inserts and removes and `remeasure_items` for the growing row; never `reset` while streaming.
+6. **Keep text runs stable while streaming.** Apply highlights when a block settles, not on each delta. Hold the shaped lines of settled blocks, because GPUI's line-layout cache only lives two frames.
+7. **Off-thread work has one job in flight per target, plus a dirty flag.** Render the last completed result and never block a frame on parsing or highlighting.
+
+**Ingest**
+
+8. **Coalescing.** Merge text and thinking deltas per part, and replace tool updates with the newest cumulative snapshot. Never merge across a same-session barrier (start, end or lifecycle events), and scan at most the last 64 queued entries.
+9. **Reconnect.** 2 s connect timeout. Retry after 1 s, or 150 ms on loopback. Auth failures back off 5 → 15 → 30 → 60 s. 429 and 5xx back off exponentially with a 30 s cap. Show "disconnected" only after 2 s.
+10. **Wake from sleep.** If wall-clock time jumped more than 5 s relative to the monotonic clock, discard the backlog and resync instead of replaying. This sits on top of PiChamber's own epoch and cursor rules.
+
+**Streaming reveal (pacer)**
+
+11. **The reveal cursor never runs ahead of the bytes that have arrived, and never moves backwards.** Only a non-append change resets it, and that change also gets a new append epoch. Key the pacer and Markdown caches on that epoch, never on message ID alone.
+12. **Show immediately, without pacing,** in these cases: a first chunk over 256 B, a snapshot or resync, a reopened session, reduced motion, an offscreen or hidden session, and a reader scrolled far up. Pace only the visible session.
+13. **Snap the cursor to word boundaries** (16 B lookback). Hide bare block markers and partial table rows, which are released after 0.18 s of quiet. Between boundaries, sleep until the next visible word (capped at 0.12 s), and notify only when the shown length changes.
+14. **At the end of a turn, drain over 90 ms. After a 0.25 s main-thread stall, snap.** Keep the "Working" state until the last word lands.
+15. **Software renderers cap reveal updates at 30 Hz with no fade.** Our dev box is software-only, so add a `--force-hw-motion` flag. Benchmarks and parity captures must exercise the hardware path too.
+
+**Markdown**
+
+16. **Split a streaming message at the last safe blank-line boundary** (prefix of at least 64 B). The settled prefix is cached; only the tail re-parses. Tables, display math, HTML blocks, reference definitions and indented code fall back to a full parse.
+17. **Code blocks render plain while streaming** and highlight off-thread on settle. Keep heights provisional (`set_item_measurement_readiness`) until the highlight lands, so the row doesn't jump.
+
+**Timeline and scroll**
+
+18. **`ListState` in follow-tail mode, with about 0.75 viewports of overscan on each side.** Height estimates are conservative (low). The Working and typing indicator is part of the last row, so follow-tail includes it.
+19. **The follow machine has three states: `Following`, `Detached { far }` and `Anchored { key }`.** Reaching the end always resumes following. "Far" means more than one viewport and more than 400 pt.
+20. **Changes that land while the user is scrolled up commit instantly and re-pin the reading position in the same frame.** Only the reader causes motion. Call `pause_following_tail()` before any expansion the user starts, and defer state changes inside scroll handlers (`cx.defer`).
+21. **Restore reading position by row key plus offset.** Keep the loading look until the row exists, then land it in one commit. Give up after 1.5 s without a new page, or 3 s in total.
+22. **Disclosures.** Spring the row height under a clip (0.20 s), and keep the body mounted for twice that after closing. While detached, keep the opened row's top, or the pressed header when closing, in place. The layout must not shift between states: no gap or padding changes, and sticky headers are opaque.
+
+**Send and switch**
+
+23. **Send happens in one frame:** client ID, optimistic insert, composer clear and land. The composer-to-bubble flight runs only when the view is at the end, built as a root overlay with keyed springs. The "Working" state appears only once the bubble is 4 pt clear. Journal the draft before handing it off.
+24. **Switching sessions takes 0 ms, with no debounce.** Coalesce only the invisible side effects, at 100 ms after held-key repeats. Keep the old page for up to 150 ms before showing a loading state.
+
+**Budgets**
+
+25. **Every cache has a byte cap and eviction**, and large buffers are dropped off the UI thread. Hold to §6.3, and measure memory as `RssAnon` on Linux and Private Working Set on Windows.
+
+**Things we build ourselves** (no GPUI or gpui-component equivalent): the composer-to-bubble flight, the word-fade reveal and feathered bottom edge, the follow machine, append-epoch tracking, and the pacer. gpui-component provides `MessageScroller` (jump-to-latest and prepend anchoring), `MotionReveal` (height reveal), `Presence` (exit fades) and `with_spring`. Use these as building blocks where they fit, after checking each against the 1.0.0 crate at N0.1.
 
 ## 6. Verification
 
