@@ -81,6 +81,20 @@ pub fn handle(shared: &Arc<Shared>, request: Request, stream: &mut TcpStream) ->
             set_plugin_value(shared, plugin, id, &request, stream)
         }
         ("POST", ["api", "pi", "extensions", "control"]) => run_control(shared, &request, stream),
+        ("GET", ["api", "fs", "find"]) => {
+            let (Some(directory), Some(query)) =
+                (request.query("directory"), request.query("query"))
+            else {
+                return write_error(stream, 400, "INVALID_ARGUMENT");
+            };
+            let limit = request
+                .query("limit")
+                .and_then(|l| l.parse().ok())
+                .unwrap_or(50);
+            let directories = request.query("type") == Some("directory");
+            let files = find_files(directory, query, directories, limit);
+            write_json(stream, 200, &json!({ "files": files }))
+        }
         ("GET", ["api", "pi", "engines"]) => write_json(stream, 200, &json!({ "engines": [] })),
         ("GET", ["api", "pi", "commands"]) => {
             let mut body = json!({ "commands": shared.commands });
@@ -585,6 +599,58 @@ fn run_control(shared: &Shared, request: &Request, stream: &mut TcpStream) -> io
         .to_string()
     });
     Ok(())
+}
+
+/// `GET /api/fs/find` over the folder on disk: names whose relative path contains the
+/// query's characters in order (case-insensitive), `.git` skipped, at most `limit`.
+fn find_files(root: &str, query: &str, directories: bool, limit: usize) -> Vec<Value> {
+    let query: Vec<char> = query.to_lowercase().chars().collect();
+    let matches = |path: &str| {
+        let mut want = query.iter().peekable();
+        for c in path.to_lowercase().chars() {
+            if want.peek() == Some(&&c) {
+                want.next();
+            }
+        }
+        want.peek().is_none()
+    };
+    let mut out = Vec::new();
+    let mut stack = vec![std::path::PathBuf::from(root)];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.filter_map(Result::ok).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_dir = path.is_dir();
+            if name == ".git" {
+                continue;
+            }
+            if is_dir {
+                stack.push(path.clone());
+            }
+            let relative = path
+                .strip_prefix(root)
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if is_dir != directories || !matches(&relative) || out.len() >= limit {
+                continue;
+            }
+            let mut hit = json!({
+                "name": name,
+                "path": path.to_string_lossy(),
+                "relativePath": relative,
+            });
+            if !is_dir && let Some(ext) = path.extension() {
+                hit["extension"] = ext.to_string_lossy().to_lowercase().into();
+            }
+            out.push(hit);
+        }
+    }
+    out
 }
 
 /// `POST .../model` and `.../thinking`: 204, then the `session.model` / `session.thinking`

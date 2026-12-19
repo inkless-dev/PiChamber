@@ -335,13 +335,87 @@ impl Shell {
             let state = self.composer.read(cx);
             (state.value().to_string(), state.cursor())
         };
-        self.autocomplete.update(&value, cursor);
-        if self.autocomplete.open().is_some()
+        let search = self.autocomplete.update(&value, cursor);
+        let command = self
+            .autocomplete
+            .open()
+            .is_some_and(|t| t.kind == crate::composer_data::TriggerKind::Command);
+        if command
             && let Some(directory) = self.session_directory()
             && let Some(live) = self.live.as_mut()
         {
             live.ensure_commands(&directory);
         }
+        if let Some((token, query)) = search {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(crate::autocomplete::MENTION_DEBOUNCE)
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    if this.autocomplete.mention_token != token {
+                        return;
+                    }
+                    let Some(directory) = this.session_directory() else {
+                        return;
+                    };
+                    if let Some(live) = this.live.as_mut() {
+                        live.search_mentions(token, &directory, &query);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// `handleFileSelect`: replace the `@query` with `@<path> ` and move the caret past it.
+    pub fn accept_mention(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(directory) = self.session_directory() else {
+            return;
+        };
+        let Some(hit) = self
+            .autocomplete
+            .mentions()
+            .and_then(|r| r.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        let root =
+            crate::composer_data::mentions::project_root(None, &directory).unwrap_or_default();
+        let path = crate::composer_data::mention_path(&hit, &root);
+        let (value, cursor) = {
+            let state = self.composer.read(cx);
+            (state.value().to_string(), state.cursor())
+        };
+        let edit = crate::composer_data::accept_mention(&value, cursor, &path);
+        self.set_composer(&edit, window, cx);
+    }
+
+    /// Replace the editor's text and put the caret at the edit's cursor, then re-resolve the
+    /// picker for the new text.
+    fn set_composer(
+        &mut self,
+        edit: &crate::composer_data::Edit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = &edit.text[..edit.cursor];
+        let line = before.matches('\n').count() as u32;
+        let column = before
+            .rsplit('\n')
+            .next()
+            .map_or(0, |l| l.encode_utf16().count()) as u32;
+        self.composer.update(cx, |state, cx| {
+            state.set_value(edit.text.clone(), window, cx);
+            state.set_cursor_position(
+                gpui_kit::component::input::Position::new(line, column),
+                window,
+                cx,
+            );
+        });
+        self.autocomplete.update(&edit.text, edit.cursor);
         cx.notify();
     }
 
@@ -374,6 +448,24 @@ impl Shell {
         {
             return false;
         }
+        let mention = self
+            .autocomplete
+            .open()
+            .is_some_and(|t| t.kind == crate::composer_data::TriggerKind::Mention);
+        if mention {
+            let total = self.autocomplete.mentions().map_or(0, |r| r.len());
+            match key {
+                Key::Escape => self.autocomplete.close(),
+                Key::Up | Key::Down => self.autocomplete.step(key == Key::Down, total),
+                Key::Accept if total > 0 => {
+                    let index = self.autocomplete.selected % total;
+                    self.accept_mention(index, window, cx);
+                }
+                Key::Accept => {}
+            }
+            cx.notify();
+            return true;
+        }
         let rows = self.palette_rows();
         let total = rows.as_ref().map_or(0, Vec::len);
         match key {
@@ -400,21 +492,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let edit = crate::composer_data::accept_command(&item.invocation);
-        let line = edit.text[..edit.cursor].matches('\n').count() as u32;
-        let column = edit.text[..edit.cursor]
-            .rsplit('\n')
-            .next()
-            .map_or(0, |l| l.encode_utf16().count()) as u32;
-        self.composer.update(cx, |state, cx| {
-            state.set_value(edit.text.clone(), window, cx);
-            state.set_cursor_position(
-                gpui_kit::component::input::Position::new(line, column),
-                window,
-                cx,
-            );
-        });
-        self.autocomplete.update(&edit.text, edit.cursor);
-        cx.notify();
+        self.set_composer(&edit, window, cx);
     }
 
     /// Drain one frame's slice of the inbox before drawing.
@@ -822,9 +900,17 @@ impl Render for Shell {
         } else {
             None
         };
-        let popup = self.autocomplete.open().is_some().then(|| {
-            let rows = self.palette_rows();
-            crate::autocomplete::command_palette(&self.autocomplete, rows.as_deref(), cx)
+        // Land the latest mention answer before drawing.
+        if let Some((token, rows)) = self.live.as_mut().and_then(|l| l.mentions.take()) {
+            self.autocomplete.mentions_landed(token, rows);
+        }
+        let popup = self.autocomplete.open().map(|t| t.kind).map(|kind| {
+            if kind == crate::composer_data::TriggerKind::Mention {
+                crate::autocomplete::mention_picker(&self.autocomplete, cx)
+            } else {
+                let rows = self.palette_rows();
+                crate::autocomplete::command_palette(&self.autocomplete, rows.as_deref(), cx)
+            }
         });
         let overlay = match (&view, self.controls.open) {
             (_, crate::model_controls::Open::None) => None,
@@ -924,6 +1010,16 @@ impl Render for Shell {
                     this.close_controls(window, cx);
                 }
             }))
+            // A press outside the open picker closes it (the pickers stop their own presses).
+            .on_mouse_down(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.autocomplete.open().is_some() {
+                        this.autocomplete.close();
+                        cx.notify();
+                    }
+                }),
+            )
             .flex()
             .size_full()
             .bg(bg)

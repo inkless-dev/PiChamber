@@ -3,7 +3,8 @@
 //! (`CommandAutocomplete.tsx`, desktop variant).
 //!
 //! The pickers' data comes from `composer_data`; the command catalog is loaded per folder
-//! by `Live::ensure_commands`. The file mention picker is not drawn yet.
+//! by `Live::ensure_commands`; file mentions by `Live::search_mentions` after
+//! [`MENTION_DEBOUNCE`], keyed by a token so only the latest query's answer is shown.
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
@@ -15,7 +16,11 @@ use pc_ui::{Typo, TypoExt, Ui};
 use crate::composer_data::commands::{
     CatalogCommand, CommandCategory, CommandItem, build_command_list, filter_and_sort_commands,
 };
+use crate::composer_data::mentions::MentionRows;
 use crate::composer_data::trigger::{Trigger, TriggerContext, TriggerKind, resolve_trigger};
+
+/// `FileMentionAutocomplete`'s search debounce.
+pub const MENTION_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(180);
 use crate::shell::Shell;
 
 /// `COMMAND_CATEGORY_OPTIONS`, in React's order.
@@ -63,30 +68,54 @@ pub struct Autocomplete {
     pub category: CommandCategory,
     pub selected: usize,
     pub scroll: ScrollHandle,
+    /// Bumped for every new mention query; a search answers for one token.
+    pub mention_token: u64,
+    /// The last mention rows that landed, and the token they answer.
+    pub mention_rows: Option<(u64, MentionRows)>,
 }
 
 impl Autocomplete {
     /// The editor changed: resolve the picker for the new text and caret
     /// (`updateAutocompleteState`). A new query or picker starts at the first row.
-    pub fn update(&mut self, value: &str, cursor: usize) {
+    /// Returns the mention query to search for after the debounce, with its token.
+    pub fn update(&mut self, value: &str, cursor: usize) -> Option<(u64, String)> {
         let next = resolve_trigger(value, cursor, &TriggerContext::default());
         let same = matches!((&self.trigger, &next), (Some(a), Some(b)) if a.kind == b.kind && a.query == b.query);
+        let mut search = None;
         if !same {
             self.selected = 0;
             self.scroll.scroll_to_item(0);
+            if let Some(t) = next.as_ref().filter(|t| t.kind == TriggerKind::Mention) {
+                self.mention_token += 1;
+                search = Some((self.mention_token, t.query.clone()));
+            }
         }
         if next.is_none() {
             self.category = CommandCategory::All;
         }
         self.trigger = next;
         self.dismissed = false;
+        search
+    }
+
+    /// Mention rows for `token` landed (stale answers are dropped).
+    pub fn mentions_landed(&mut self, token: u64, rows: MentionRows) {
+        if token == self.mention_token {
+            self.mention_rows = Some((token, rows));
+        }
+    }
+
+    /// The rows to draw: the latest that landed, kept while a newer query searches so the
+    /// list does not blank between keystrokes.
+    pub fn mentions(&self) -> Option<&MentionRows> {
+        self.mention_rows.as_ref().map(|(_, rows)| rows)
     }
 
     /// The open picker, if it is one this build draws.
     pub fn open(&self) -> Option<&Trigger> {
         self.trigger
             .as_ref()
-            .filter(|t| !self.dismissed && t.kind == TriggerKind::Command)
+            .filter(|t| !self.dismissed && t.kind != TriggerKind::Snippet)
     }
 
     pub fn close(&mut self) {
@@ -327,6 +356,10 @@ pub fn command_palette(
         .text_color(p.c("surface-elevated-foreground"))
         .shadow_lg()
         .occlude()
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
         .child(
             div()
                 .flex()
@@ -365,6 +398,188 @@ pub fn command_palette(
         .into_any_element()
 }
 
+/// `truncatePathMiddle`: keep the file name and as many leading folders as fit in
+/// `max_length` (at least 16) characters, eliding the rest with `…`.
+pub fn truncate_path_middle(value: &str, max_length: usize) -> String {
+    let max_length = max_length.max(16);
+    let len = |s: &str| s.encode_utf16().count();
+    if len(value) <= max_length {
+        return value.to_string();
+    }
+    let mut segments: Vec<&str> = value.split('/').collect();
+    if segments.len() <= 1 {
+        return value.to_string();
+    }
+    let file = segments.pop().unwrap_or_default();
+    if file.is_empty() {
+        return value.to_string();
+    }
+    let budget = max_length.saturating_sub(len(file) + 2);
+    if budget == 0 {
+        return format!("…/{file}");
+    }
+    let mut prefix = String::new();
+    for segment in segments.iter().filter(|s| !s.is_empty()) {
+        let candidate = if prefix.is_empty() {
+            segment.to_string()
+        } else {
+            format!("{prefix}/{segment}")
+        };
+        if len(&candidate) > budget {
+            break;
+        }
+        prefix = candidate;
+    }
+    if prefix.is_empty() {
+        prefix = segments
+            .first()
+            .map(|first| first.chars().take(budget).collect())
+            .unwrap_or_default();
+    }
+    if prefix.is_empty() {
+        format!("…/{file}")
+    } else {
+        format!("{prefix}…/{file}")
+    }
+}
+
+/// `getFileIcon`: the icon and its colour token for a search hit.
+fn file_icon(hit: &pc_protocol::composer::FileSearchHit, p: &pc_ui::Palette) -> pc_ui::Icon {
+    let ext = hit.extension.as_deref().map(str::to_lowercase);
+    let (name, color) = match ext.as_deref() {
+        Some("ts" | "tsx" | "js" | "jsx") => ("code", p.c("status-info")),
+        Some("json") => ("code", p.c("status-warning")),
+        Some("md" | "mdx") => ("file", p.c("muted-foreground")),
+        Some("png" | "jpg" | "jpeg" | "gif" | "svg") => ("file-image", p.c("status-success")),
+        _ => ("file-pdf", p.c("muted-foreground")),
+    };
+    pc_ui::Icon::new(name).size(14.).color(color)
+}
+
+/// The file mention picker (`FileMentionAutocomplete`): folders, recent files and files,
+/// separated by rules, above the composer (`max-w-[640px] max-h-64 border-2 mb-2`).
+pub fn mention_picker(state: &Autocomplete, cx: &Context<Shell>) -> AnyElement {
+    let p = &Ui::get(cx).palette;
+    let selection = p.c("interactive-selection");
+    let rows = state.mentions();
+    let row = |index: usize, icon: pc_ui::Icon, label: String| {
+        let selected = index == state.selected;
+        div()
+            .id(("mention", index))
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py(px(6.))
+            .rounded(px(8.))
+            .cursor_pointer()
+            .typo(Typo::UiLabel)
+            .text_color(p.c("foreground"))
+            .when(selected, |d| d.bg(selection))
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.autocomplete.selected != index {
+                    this.autocomplete.selected = index;
+                    cx.notify();
+                }
+            }))
+            .on_click(
+                cx.listener(move |this, _, window, cx| this.accept_mention(index, window, cx)),
+            )
+            .child(icon)
+            .child(div().flex_1().min_w_0().truncate().child(label))
+    };
+    let rule = || div().my_1().border_t_1().border_color(p.c("border/60"));
+    let mut children: Vec<AnyElement> = Vec::new();
+    match rows {
+        Some(r) if !r.is_empty() => {
+            let label = |h: &pc_protocol::composer::FileSearchHit| {
+                let path = if h.relative_path.is_empty() {
+                    h.name.clone()
+                } else {
+                    h.relative_path.clone()
+                };
+                truncate_path_middle(&path, 60)
+            };
+            let mut index = 0;
+            for d in &r.directories {
+                let icon = pc_ui::Icon::new("folder-3-fill")
+                    .size(14.)
+                    .color(p.c("primary/60"));
+                children.push(row(index, icon, label(d)).into_any_element());
+                index += 1;
+            }
+            if !r.directories.is_empty() && !(r.recent.is_empty() && r.files.is_empty()) {
+                children.push(rule().into_any_element());
+            }
+            for f in &r.recent {
+                children.push(row(index, file_icon(f, p), label(f)).into_any_element());
+                index += 1;
+            }
+            if !r.recent.is_empty() && !r.files.is_empty() {
+                children.push(rule().into_any_element());
+            }
+            for f in &r.files {
+                children.push(row(index, file_icon(f, p), label(f)).into_any_element());
+                index += 1;
+            }
+        }
+        Some(_) => children.push(
+            div()
+                .px_3()
+                .py_2()
+                .typo(Typo::UiLabel)
+                .text_color(p.c("muted-foreground"))
+                .child("No matches found")
+                .into_any_element(),
+        ),
+        // The first search is still out (`py-4` around the spinner in React).
+        None => children.push(div().h(px(48.)).into_any_element()),
+    }
+    div()
+        .id("mention-picker")
+        .absolute()
+        .bottom(relative(1.))
+        .mb_2()
+        .left_0()
+        .w_full()
+        .max_w(px(640.))
+        .max_h(px(256.))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .rounded(px(12.))
+        .border_2()
+        .border_color(p.c("border/60"))
+        .bg(p.c("background"))
+        .occlude()
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .child(
+            div()
+                .id("mention-rows")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .track_scroll(&state.scroll)
+                .child(div().pb_2().children(children)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .border_t_1()
+                .border_color(p.c("border"))
+                .px_3()
+                .pt_1()
+                .pb(px(6.))
+                .typo(Typo::Meta)
+                .text_color(p.c("muted-foreground"))
+                .child("↑↓ navigate • Enter select • Esc close"),
+        )
+        .into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +605,30 @@ mod tests {
         assert!(a.open().is_none());
         a.update("/c", 2);
         assert!(a.open().is_some());
+    }
+
+    #[test]
+    fn mention_queries_get_fresh_tokens_and_stale_rows_are_dropped() {
+        let mut a = Autocomplete::default();
+        let (first, q) = a.update("see @re", 7).expect("search");
+        assert_eq!(q, "re");
+        let (second, _) = a.update("see @rea", 8).expect("search");
+        assert!(second > first);
+        a.mentions_landed(first, MentionRows::default());
+        assert!(a.mentions().is_none(), "an older query's rows are dropped");
+        a.mentions_landed(second, MentionRows::default());
+        assert!(a.mentions().is_some());
+    }
+
+    #[test]
+    fn truncates_paths_like_react() {
+        assert_eq!(truncate_path_middle("src/a.ts", 60), "src/a.ts");
+        let long =
+            "packages/ui/src/components/chat/composer/state/useComposerAutocompleteHandlers.ts";
+        assert_eq!(
+            truncate_path_middle(long, 60),
+            "packages/ui/src…/useComposerAutocompleteHandlers.ts"
+        );
     }
 
     #[test]

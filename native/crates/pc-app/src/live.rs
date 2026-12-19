@@ -45,6 +45,17 @@ pub enum Reply {
         result: Box<Result<PromptResult, SendError>>,
     },
     Providers(Box<Result<ProviderListResponse, ClientError>>),
+    Mentions {
+        token: u64,
+        /// `(files, directories)`.
+        result: Result<
+            (
+                Vec<pc_protocol::composer::FileSearchHit>,
+                Vec<pc_protocol::composer::FileSearchHit>,
+            ),
+            ClientError,
+        >,
+    },
     Commands {
         directory: String,
         result: Box<Result<pc_protocol::rest::CommandListResponse, ClientError>>,
@@ -83,6 +94,8 @@ pub struct Live {
     pub projects: Vec<Project>,
     /// `GET /api/pi/providers`; `None` until it loads (a failure is not an empty catalog).
     pub providers: Option<Vec<Provider>>,
+    /// The latest mention search answer: `(token, rows)`; failures keep the previous rows.
+    pub mentions: Option<(u64, crate::composer_data::MentionRows)>,
     /// The `/` palette's catalog per folder (`catalog_from_server`).
     pub commands: std::collections::HashMap<String, Vec<crate::composer_data::CatalogCommand>>,
     /// Plugin toggles and extension controls for the composer.
@@ -123,6 +136,7 @@ impl Live {
             providers: None,
             toggles: Default::default(),
             commands: std::collections::HashMap::new(),
+            mentions: None,
             requested: BTreeSet::new(),
             server_label: "This server".into(),
         };
@@ -267,6 +281,24 @@ impl Live {
         self.fetch(move |h| Reply::Commands {
             result: Box::new(h.commands(Some(&directory))),
             directory,
+        });
+    }
+
+    /// Run the `@` picker's file and folder searches for `query` (raw text after the `@`).
+    pub fn search_mentions(&mut self, token: u64, directory: &str, query: &str) {
+        let query = crate::composer_data::normalize_file_query(query);
+        if query.is_empty() {
+            // React searches nothing for a bare `@`.
+            self.mentions = Some((token, Default::default()));
+            return;
+        }
+        let directory = directory.to_string();
+        self.fetch(move |h| {
+            let [files, dirs] = crate::composer_data::mention_searches(&directory, &query, false);
+            let result = h
+                .find_files(&files)
+                .and_then(|f| h.find_files(&dirs).map(|d| (f, d)));
+            Reply::Mentions { token, result }
         });
     }
 
@@ -461,6 +493,20 @@ impl Live {
                 }
             },
             Reply::Nothing => Changes::default(),
+            Reply::Mentions { token, result } => {
+                match result {
+                    Ok((files, dirs)) => {
+                        let rows =
+                            crate::composer_data::compose_mention_rows(dirs, Vec::new(), files);
+                        self.mentions = Some((token, rows));
+                    }
+                    Err(e) => log::warn!("file search: {e}"),
+                }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
             Reply::Commands { directory, result } => {
                 match *result {
                     Ok(list) => {
