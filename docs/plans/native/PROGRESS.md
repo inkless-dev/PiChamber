@@ -101,6 +101,8 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 - **pc-sync extension state.** Statuses, widgets and panels are insertion-ordered (`OrderedMap`), panels are reduced in pc-sync (`reduce_panel_event`, `panels_from_snapshot`), and `Store::dismiss_dialog` hides an answered dialog locally. pc-ext's `KeyOrder` workaround is no longer needed.
 - **Client-side message queue (`pc-app/src/message_queue.rs`).** React's `messageQueueStore` and queued auto-send: 20/50 limits, claims, delivery attempts, failure labels, refused-send backoff, receipts, chips view model, persistence in React's v2 shape. Not wired yet (the busy-send stopgap above still applies). Wiring needs `Live::send` to take the queue's operation id.
 
+- **Desktop rules (`pc-desktop`).** Client-side notifications (catalog diff plus live `session.input`), badge and tray view, `pichamber://` parsing (stricter than Electron: control characters, userinfo, traversal and oversize input rejected; pairing secrets redacted in `Debug`), window placement clamped to displays, single-instance argument forwarding. No OS calls yet.
+
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.
 - `pichamber-native --server http://127.0.0.1:3902 [--session id]` runs live against a server.

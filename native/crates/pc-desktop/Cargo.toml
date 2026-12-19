@@ -1,0 +1,17 @@
+[package]
+name = "pc-desktop"
+description = "Desktop integration logic: client-side notifications, badges, deep links, window state and single-instance rules."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pc-protocol.workspace = true
+pc-sync.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
