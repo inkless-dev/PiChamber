@@ -9,6 +9,9 @@ There is one session per recorded scenario (`markdown`, `thinking`, `tools`,
 `long`, `error`), titled `fixture <name>`, all in the fixtures' project
 directory. Posting a prompt to a session streams that scenario's recorded
 frames on every open event stream, at their recorded times.
+The first recorded user echo carries the posted `text`, as a real server echoes what was
+sent, so a client's optimistic row matches it. (The detail served after the replay still has
+the recording's text.)
 
 ## Usage
 

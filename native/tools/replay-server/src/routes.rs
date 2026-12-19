@@ -395,9 +395,10 @@ fn send(
     });
     drop(state);
     let worker = Arc::clone(shared);
+    let prompt = body["text"].as_str().map(str::to_owned);
     std::thread::Builder::new()
         .name(format!("replay-{}", shared.scenarios[index].name))
-        .spawn(move || crate::replay::run(worker, index, abort_rx, done_tx))?;
+        .spawn(move || crate::replay::run(worker, index, prompt, abort_rx, done_tx))?;
     write_json(
         stream,
         202,

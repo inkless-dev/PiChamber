@@ -42,7 +42,7 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 | N1.5 app shell | done | frameless chrome, sidebar, header, rail, static composer; 0.2–1.9% luminance diff per region |
 | N1.6 sidebar | partial | live data from ui-settings projects and session lists; no virtualization, favicons pending (subagent) |
 | N1.7 timeline | partial | rows, tools, thinking, errors within ~0.5–2% of React; virtual list (GPUI `list`, one item per Markdown block, diff-spliced, tail follow) done; jump-to-latest, load-earlier prepend compensation, scrollbar, incremental parse to do |
-| N1.8 composer | not started | static frame only |
+| N1.8 composer | partial | gpui-component textarea (auto-grow 1–5 lines, React's colours and insets), Enter sends through the outbox with an optimistic row, Shift+Enter newline; TODO: model/thinking pickers, extension toggles row, attachments, slash/@ autocomplete, drafts, steer/follow-up while busy |
 | N1.9 replay/bench | partial | `tools/replay-server` done; bench harness to do |
 | N1.10 parity pass | ongoing | |
 | N2.10 pc-terminal core | done (core) | protocol, alacritty grid snapshots; no view yet |
@@ -71,6 +71,10 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 
 - **Incremental parse.** `pc_markdown::IncrementalParse` re-parses from the last top-level block that starts before the second-to-last complete line (proof and fuzz tests in the pc-markdown README); 30x faster on the long fixture (p50 10 µs vs 331 µs per update). Stream-long Shell render p50 1.34 → 0.66 ms, 0 gaps >33 ms.
 - **Markdown parity gaps (TODO).** React renders math with KaTeX (`markdownCore.ts`, remark-math) and images (`decorate.ts`); native shows `$x$` as text and images as link-styled alt text. GFM tables can flip between paragraph and table while a delimiter row streams (`x\n|-\n-|`); the reveal's partial-table hold covers most of it.
+
+- **Live recovery bug (fixed).** `Store::next_rehydrations` marks claims `Loading`; `live.rs` then called `fetch_detail`, whose `begin_hydrate` refuses `Loading`, so recovery fetches never ran and the session stayed `Loading` (sends refused `NotResident`). Claims are now fetched directly.
+- **Caret blink.** 500 ms (Chrome) with a 5 s idle timeout, so the idle gate still sees 0 frames.
+- **CI.** `native-v0.0.2` passed on Linux and Windows (Oniguruma builds from source with MSVC).
 
 ## Tools
 - `pichamber-native --detail <rest.json> [--scroll px]` renders a recorded session without a server.

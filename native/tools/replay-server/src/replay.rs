@@ -23,8 +23,18 @@ struct OpenMessage {
     started: Instant,
 }
 
-pub fn run(shared: Arc<Shared>, index: usize, abort: Receiver<()>, _done: Sender<()>) {
+/// `prompt`: the posted text. The first recorded user echo carries it instead of the
+/// recording's text, as a real server echoes what was sent (so a client can match its
+/// optimistic row to the echo).
+pub fn run(
+    shared: Arc<Shared>,
+    index: usize,
+    prompt: Option<String>,
+    abort: Receiver<()>,
+    _done: Sender<()>,
+) {
     let scenario = &shared.scenarios[index];
+    let mut prompt = prompt;
     let start = Instant::now();
     let mut ids: HashMap<u64, u64> = HashMap::new();
     let mut open: Option<OpenMessage> = None;
@@ -38,9 +48,16 @@ pub fn run(shared: Arc<Shared>, index: usize, abort: Receiver<()>, _done: Sender
         }
         track(&mut open, frame);
         let mut state = shared.lock();
+        let echo = (frame.name == "assistant.message.start" && frame.payload["role"] == "user")
+            .then(|| prompt.take())
+            .flatten();
         state.publish(&scenario.session_id, |sequence| {
             ids.insert(frame.sequence, sequence);
-            rewrite_frame(frame, sequence, &shared.epoch, &scenario.session_id, &ids)
+            let text = rewrite_frame(frame, sequence, &shared.epoch, &scenario.session_id, &ids);
+            match echo {
+                Some(prompt) => with_echo_text(&text, &prompt),
+                None => text,
+            }
         });
         if position == last {
             let session = &mut state.sessions[index];
@@ -142,6 +159,17 @@ fn emit_abort(shared: &Shared, index: usize, ids: &HashMap<u64, u64>, open: Opti
         });
     }
     state.sessions[index].run = None;
+}
+
+/// Replace a user `assistant.message.start` frame's `payload.text`.
+fn with_echo_text(raw: &str, prompt: &str) -> String {
+    match serde_json::from_str::<Value>(raw) {
+        Ok(mut value) => {
+            value["payload"]["text"] = prompt.into();
+            value.to_string()
+        }
+        Err(_) => raw.to_string(),
+    }
 }
 
 /// Rewrite one recorded frame for its new sequence and this server's epoch.
