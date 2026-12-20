@@ -62,6 +62,7 @@ mod sidebar;
 mod sidebar_frame;
 mod starter_chips;
 mod starters_io;
+mod text_select;
 mod theme_prefs;
 mod timeline;
 mod toast;

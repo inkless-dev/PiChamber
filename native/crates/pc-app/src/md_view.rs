@@ -37,6 +37,8 @@ pub struct MdCtx<'a> {
     pub line_height: f32,
     /// Where Markdown images load (none: images show their alt text).
     pub images: Option<&'a crate::md_images::MdImages>,
+    /// Text selection: the list item, and the next position within it.
+    pub select: Option<(u32, &'a std::cell::Cell<u32>)>,
 }
 
 impl MdCtx<'_> {
@@ -221,9 +223,15 @@ fn inline_text(
         return with_images(inl, size, weight, color, m);
     }
     let (text, runs, ink) = runs_for(inl, size, weight, color, m);
-    RichText::new(text, runs, m.line_height)
-        .ink(ink)
-        .into_any_element()
+    let rich = RichText::new(text, runs, m.line_height).ink(ink);
+    match m.select {
+        Some((item, next)) => {
+            let sub = next.get();
+            next.set(sub + 1);
+            rich.selectable((item, sub)).into_any_element()
+        }
+        None => rich.into_any_element(),
+    }
 }
 
 /// Inline runs around images. Tailwind's preflight makes `<img>` a block (`max-w-full`,

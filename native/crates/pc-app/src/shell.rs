@@ -73,6 +73,8 @@ pub struct Shell {
     pub(crate) attach_anchor: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
     /// The composer card's last laid-out width.
     composer_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// `TimelineState::keys_epoch` the text selection was made under.
+    pub(crate) selection_epoch: u64,
     /// Attachments taken by a draft's first send, sent with it once the session exists.
     pub(crate) first_attachments: Option<Vec<pc_protocol::rest::AttachmentRef>>,
     /// The draft session runtime and remembered controls.
@@ -234,6 +236,7 @@ impl Shell {
                 let w = wake.clone();
                 pc_markdown::highlight::set_waker(move || w());
                 cx.set_global(crate::md_images::MdImages::new(wake.clone()));
+                crate::text_select::init(cx);
                 Icons::new(wake.clone())
             },
             wake,
@@ -269,6 +272,7 @@ impl Shell {
             attachments: Default::default(),
             attach_anchor: Default::default(),
             composer_width: Default::default(),
+            selection_epoch: 0,
             first_attachments: None,
             draft_rt: crate::draft_wiring::DraftWiring::restore(restored.remembered.clone()),
             autocomplete: Default::default(),
@@ -1741,6 +1745,7 @@ impl Shell {
             bash_scroll: &self.timeline.bash_scroll,
             scale: window.scale_factor(),
             files_open: self.message_files.open_for(),
+            ix: ix as u32,
             pad: pc_ui::tokens::chrome::chat_column_padding(
                 f32::from(window.viewport_size().width),
                 Ui::get(cx).spacing.padding_scale,
@@ -2834,6 +2839,7 @@ impl Render for Shell {
             let schedule = self.timeline.sync(t, instant);
             self.schedule_reveal(schedule, window, cx);
         }
+        self.selection_frame(cx);
         // `--scroll`: once every row is measured, scroll by pixels.
         if let Some(y) = self.pending_scroll {
             if self.timeline.list.is_scrolled_to_end().is_some() {
@@ -3038,8 +3044,15 @@ impl Render for Shell {
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.transcript_clicked(window, cx);
                     }))
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Left,
+                        cx.listener(|this, e, window, cx| this.selection_press(e, window, cx)),
+                    )
+                    .on_mouse_down_out(cx.listener(|this, _, _, cx| this.selection_clear(cx)))
                     .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
-                        if this.transcript_key(&e.keystroke, cx) {
+                        if this.selection_key(&e.keystroke, cx)
+                            || this.transcript_key(&e.keystroke, cx)
+                        {
                             cx.stop_propagation();
                         }
                     }))
@@ -3117,6 +3130,9 @@ impl Render for Shell {
                     cx.stop_propagation();
                 }
             }))
+            // A selection drag follows the pointer anywhere in the window.
+            .on_mouse_move(cx.listener(|this, e, window, cx| this.selection_drag(e, window, cx)))
+            .capture_any_mouse_up(cx.listener(|this, _, _, cx| this.selection_release(cx)))
             .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" {
                     if this.anything_open() {

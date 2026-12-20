@@ -124,6 +124,9 @@ pub struct TimelineState {
     pub reveal: Reveal,
     /// Bumped whenever a disclosure changes.
     generation: u64,
+    /// Bumped when list item indices shift or the session changes; text selection keys on
+    /// item indices, so the app drops the selection when this moves.
+    pub keys_epoch: u64,
     /// Measure every row on (re)load so pixel offsets are exact (`--scroll` captures).
     pub measure_all: bool,
     /// Extension notices showing all their lines (Show more).
@@ -282,6 +285,7 @@ impl Default for TimelineState {
             streaming: false,
             reveal: Reveal::default(),
             generation: 0,
+            keys_epoch: 0,
             measure_all: false,
             notices_open: Default::default(),
         }
@@ -444,6 +448,9 @@ impl TimelineState {
                 // the first old row instead, so what was on screen stays put.
                 let top = self.list.logical_scroll_top();
                 let prepend = start == 1 && old_end == 1 && top.item_ix == 0;
+                if old_end != new_end && old_end < self.items.len() {
+                    self.keys_epoch += 1;
+                }
                 self.list.splice(start..old_end, new_end - start);
                 if prepend && !self.list.is_following_tail() {
                     self.list.scroll_to(gpui_kit::ListOffset {
@@ -453,6 +460,7 @@ impl TimelineState {
                 }
             }
         } else {
+            self.keys_epoch += 1;
             self.list = ListState::new(items.len(), ListAlignment::Top, px(OVERDRAW));
             if self.measure_all {
                 self.list = self.list.clone().measure_all();
@@ -550,6 +558,8 @@ pub struct ItemCx<'a> {
     pub files_open: Option<&'a str>,
     /// The chat column's side padding.
     pub pad: f32,
+    /// The list item being drawn (text selection keys).
+    pub ix: u32,
     pub notices: crate::notice_row::NoticeCx<'a>,
 }
 
@@ -577,7 +587,13 @@ pub fn render_item(item: &Item, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
         },
         Item::Block(b) => match c.rows.get(b.row) {
             Some(row) => column(c.pad)
-                .child(assistant_block(&row.key, b, &c.reveal.ink(&b.part), cx))
+                .child(assistant_block(
+                    &row.key,
+                    b,
+                    &c.reveal.ink(&b.part),
+                    c.ix,
+                    cx,
+                ))
                 .into_any_element(),
             None => div().into_any_element(),
         },
@@ -898,6 +914,7 @@ fn md_ctx(cx: &App, highlight: bool, line_height: f32) -> MdCtx<'_> {
         muted: false,
         line_height,
         images: cx.try_global::<crate::md_images::MdImages>(),
+        select: None,
     }
 }
 
@@ -1421,13 +1438,16 @@ fn assistant_block(
     key: &str,
     b: &BlockItem,
     ink: &[(std::ops::Range<usize>, f32)],
+    ix: u32,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
     let key = key.to_string();
+    let next = std::cell::Cell::new(0);
     let (el, top) = match b.block() {
         Some(block) => {
             let mut m = md_ctx(cx, b.settled, BODY_LH);
             m.ink = ink;
+            m.select = Some((ix, &next));
             let (el, top) = md_view::render_block(block, &m, cx);
             (Some(el), top)
         }

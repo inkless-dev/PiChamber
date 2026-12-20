@@ -60,6 +60,8 @@ pub struct RichText {
     max_lines: Option<usize>,
     ink: Ink,
     measured: Rc<RefCell<Measured>>,
+    /// Takes part in text selection under this key.
+    select: Option<crate::selection::PieceKey>,
 }
 
 impl RichText {
@@ -72,7 +74,15 @@ impl RichText {
             max_lines: None,
             ink: Vec::new(),
             measured: Rc::default(),
+            select: None,
         }
+    }
+
+    /// Selectable as part of the window's [`Selections`](crate::selection::Selections),
+    /// in document order by `key`.
+    pub fn selectable(mut self, key: crate::selection::PieceKey) -> Self {
+        self.select = Some(key);
+        self
     }
 
     /// Lay out only `text[..shown]` (the reveal cursor). Must be a char boundary.
@@ -341,6 +351,10 @@ impl Element for RichText {
         };
         let (strut_ascent, strut_descent) = metrics(&strut, window);
         let baseline = (lh - strut_ascent - strut_descent) / 2.0 + strut_ascent;
+        let selected = self.register_selectable(bounds, &measured, cx);
+        if let Some((range, color)) = selected {
+            self.paint_selection(bounds, &measured, range, color, window);
+        }
         for (li, line) in measured.lines.iter().enumerate() {
             let top = bounds.origin.y + px(li as f32 * lh);
             // Trailing whitespace at a soft line end is not drawn.
@@ -397,6 +411,103 @@ impl Element for RichText {
             }
         }
     }
+}
+
+impl RichText {
+    /// Record where this block painted; its selected bytes and the highlight colour, if any.
+    fn register_selectable(
+        &self,
+        bounds: Bounds<Pixels>,
+        measured: &Measured,
+        cx: &App,
+    ) -> Option<(Range<usize>, Hsla)> {
+        let key = self.select?;
+        let selections = cx.try_global::<crate::selection::Selections>()?;
+        let mut state = selections.0.borrow_mut();
+        let lines = measured
+            .lines
+            .iter()
+            .map(|line| {
+                line.frags
+                    .iter()
+                    .map(|f| {
+                        let run = &self.runs[f.run];
+                        crate::selection::FragGeo {
+                            range: f.range.clone(),
+                            x: f.x,
+                            width: f.width,
+                            font: run.font.clone(),
+                            size: run.size,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        state.register(
+            key,
+            crate::selection::Piece {
+                bounds,
+                line_height: self.line_height,
+                lines,
+                text: self.text.clone(),
+            },
+        );
+        let range = state.selected_in(key, self.text.len())?;
+        Some((range, state.color))
+    }
+
+    /// The highlight behind the selected bytes, one rectangle per line.
+    fn paint_selection(
+        &self,
+        bounds: Bounds<Pixels>,
+        measured: &Measured,
+        range: Range<usize>,
+        color: Hsla,
+        window: &mut Window,
+    ) {
+        let lh = self.line_height;
+        for (li, line) in measured.lines.iter().enumerate() {
+            let mut span: Option<(f32, f32)> = None;
+            for frag in &line.frags {
+                let s = range.start.max(frag.range.start);
+                let e = range.end.min(frag.range.end);
+                if s >= e {
+                    continue;
+                }
+                let run = &self.runs[frag.run];
+                let x0 = frag.x + prefix_width(&self.text, frag.range.start..s, run, window);
+                let x1 = frag.x + prefix_width(&self.text, frag.range.start..e, run, window);
+                span = Some(span.map_or((x0, x1), |(a, b)| (a.min(x0), b.max(x1))));
+            }
+            if let Some((x0, x1)) = span {
+                window.paint_quad(fill(
+                    Bounds::new(
+                        point(
+                            bounds.origin.x + px(x0),
+                            bounds.origin.y + px(li as f32 * lh),
+                        ),
+                        size(px(x1 - x0), px(lh)),
+                    ),
+                    color,
+                ));
+            }
+        }
+    }
+}
+
+/// The width of `text[range]` in `run`'s font.
+fn prefix_width(text: &str, range: Range<usize>, run: &RichRun, window: &mut Window) -> f32 {
+    if range.is_empty() {
+        return 0.;
+    }
+    let body = &text[range];
+    let line = window.text_system().shape_line(
+        SharedString::from(body.to_string()),
+        px(run.size),
+        &[text_run(run, body.len(), 1.0)],
+        None,
+    );
+    f32::from(line.width())
 }
 
 /// Ascent and descent (both positive) of a run's font at its size.
