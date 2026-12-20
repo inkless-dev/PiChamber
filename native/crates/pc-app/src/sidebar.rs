@@ -349,6 +349,9 @@ fn session_card(
 ) -> impl IntoElement {
     let group: SharedString = format!("card-{}", row.id).into();
     let id = row.id.clone();
+    // `showWorkingOverlay`: rows always have the quick Archive action, so the overlay gives
+    // way to it on hover.
+    let working = row.working && renaming.is_none();
     let mut title_row = div()
         .flex()
         .w_full()
@@ -381,6 +384,8 @@ fn session_card(
         .text_color(p.c("subtle-foreground"))
         .whitespace_nowrap()
         .group_hover(group.clone(), |s| s.opacity(0.))
+        // Under the working overlay, where the fade hides it.
+        .when(working, |d| d.opacity(0.))
         // A session waiting on the user shows the needs-input dot where its age goes.
         .map(|d| match &row.needs_input {
             Some(pending) => d.child(
@@ -441,9 +446,23 @@ fn session_card(
                 .child(project_label.to_string()),
         );
     let hover_bg = p.c("interactive-hover");
+    let overlay = working.then(|| {
+        // The fade has to match what is under it: the sidebar, or the selection over it.
+        let under = if selected {
+            p.c("sidebar").blend(p.c("interactive-selection"))
+        } else {
+            p.c("sidebar")
+        };
+        // `SessionActivityDuration`: the running turn's time, once its start is known.
+        let duration = row
+            .turn_started_ms
+            .map(|start| pc_sync::format_session_activity_duration((now - start).max(0.)));
+        working_overlay(row, duration, under, &group, p)
+    });
     let mut card = div()
         .id(SharedString::from(format!("session-{}", row.id)))
         .group(group)
+        .relative()
         .flex()
         .flex_col()
         .gap(px(6.))
@@ -455,6 +474,7 @@ fn session_card(
             d.child(crate::session_menu::rename_form(r, cx))
         })
         .when(renaming.is_none(), |d| d.child(title_row).child(meta))
+        .children(overlay.into_iter().flatten())
         .on_click(cx.listener(move |this, _, _, cx| this.select_session(id.clone(), cx)))
         .on_mouse_down(gpui_kit::MouseButton::Right, {
             let id = row.id.clone();
@@ -468,6 +488,127 @@ fn session_card(
         card.hover(move |s| s.bg(hover_bg))
     };
     card
+}
+
+/// The glow's `pulse-opacity` (0.4 → 1 → 0.4 over 2.4 s, each half `ease-in-out`), on one
+/// clock for every row. It needs no frames of its own: the working mark beside it asks for them.
+fn aura_opacity() -> f32 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    let ms = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32()
+        * 1000.;
+    let t = (ms % 2400.) / 2400.;
+    let ease = pc_ui::motion::CubicBezier::new(0.42, 0., 0.58, 1.);
+    let (from, to, x) = if t < 0.5 {
+        (0.4, 1., t * 2.)
+    } else {
+        (1., 0.4, (t - 0.5) * 2.)
+    };
+    from + (to - from) * ease.ease(x)
+}
+
+/// A working row's trailing edge (`oc-session-row-working-fade` and `data-session-working`):
+/// the row's content fades out under a breathing primary glow, the working mark where the age
+/// goes (the needs-input dot instead while it waits on the user), and the turn time under it.
+/// React fades the content with a mask; GPUI has none, so the fade is painted in `under`, the
+/// row's resolved background. Hovering clears both for the Archive button.
+fn working_overlay(
+    row: &SessionRow,
+    duration: Option<String>,
+    under: gpui_kit::Hsla,
+    group: &SharedString,
+    p: &Palette,
+) -> [gpui_kit::AnyElement; 2] {
+    // `--oc-working-clear`: 1.75rem, 3.5rem with the turn time; then a 1.5rem ramp.
+    let clear = if duration.is_some() { 56. } else { 28. };
+    let ramp = 24.;
+    let fade = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        // The mask is on the content box, inside the row's `px-3`.
+        .right(px(12.))
+        .w(px(clear + ramp))
+        .bg(gpui_kit::linear_gradient(
+            90.,
+            gpui_kit::linear_color_stop(under.opacity(0.), 0.),
+            gpui_kit::linear_color_stop(under, ramp / (clear + ramp)),
+        ))
+        .group_hover(group.clone(), |s| s.opacity(0.))
+        .into_any_element();
+    let primary = p.c("primary");
+    let waiting = row.needs_input.is_some();
+    let indicator = div()
+        .flex()
+        .h(px(20.))
+        .items_center()
+        .map(|d| match &row.needs_input {
+            Some(pending) => d.child(
+                div()
+                    .flex()
+                    .size(px(12.))
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        crate::dialog_dock::needs_input_dot(p)
+                            .id(SharedString::from(format!("working-input-{}", row.id)))
+                            .title(needs_input_label(pending)),
+                    ),
+            ),
+            None => d.child(pc_ui::WorkingMark::new(primary).small()),
+        });
+    let overlay = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .right_0()
+        .flex()
+        .items_center()
+        .pr_3()
+        .rounded_tr(px(ROW_RADIUS))
+        .rounded_br(px(ROW_RADIUS))
+        .group_hover(group.clone(), |s| s.opacity(0.))
+        // A session waiting on the user is not working: no glow.
+        .when(!waiting, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right_0()
+                    .w(px(96.))
+                    .rounded_tr(px(ROW_RADIUS))
+                    .rounded_br(px(ROW_RADIUS))
+                    .bg(gpui_kit::linear_gradient(
+                        90.,
+                        gpui_kit::linear_color_stop(primary.opacity(0.), 0.),
+                        gpui_kit::linear_color_stop(primary.opacity(0.15), 1.),
+                    ))
+                    .opacity(aura_opacity()),
+            )
+        })
+        .child(
+            div()
+                .relative()
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap(px(6.))
+                .child(indicator)
+                .when_some(duration, |d, text| {
+                    d.child(
+                        div()
+                            .typo(Typo::Micro)
+                            .line_height(px(16.))
+                            .text_color(primary)
+                            .child(text),
+                    )
+                }),
+        )
+        .into_any_element();
+    [fade, overlay]
 }
 
 /// Settings, Shortcuts, About.

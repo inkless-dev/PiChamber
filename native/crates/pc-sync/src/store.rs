@@ -8,8 +8,10 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use pc_protocol::enums::LifecycleState;
 use pc_protocol::{DeltaEvent, DeltaKind, Event, EventEnvelope, StreamItem};
 
+use crate::activity_timing::ActivityTiming;
 use crate::catalog::{Catalog, PendingInput};
 use crate::changes::{Changes, Outcome, SessionChange};
 use crate::model::{Ms, PartKind};
@@ -140,6 +142,8 @@ pub struct Store {
     pub(crate) recovery_in_flight: HashSet<String>,
     /// Unconfirmed local session mutations (`session_ops.rs`).
     pub(crate) ops: SessionOps,
+    /// Per-session turn timing (`activity_timing.rs`).
+    pub(crate) timing: ActivityTiming,
 }
 
 impl Default for Store {
@@ -172,6 +176,7 @@ impl Store {
 
     /// A store with an injected wall clock (tests, replay).
     pub fn with_clock(clock: impl Fn() -> Ms + Send + 'static) -> Self {
+        let loaded_at = clock();
         Self {
             clock: Box::new(clock),
             epoch: StreamEpoch::Unknown,
@@ -191,6 +196,7 @@ impl Store {
             recovery: Vec::new(),
             recovery_in_flight: HashSet::new(),
             ops: SessionOps::default(),
+            timing: ActivityTiming::new(loaded_at),
         }
     }
 
@@ -432,6 +438,7 @@ impl Store {
         let t = self.transcript_for_event(&header, &mut changes);
         t.last_sequence = header.sequence as i64;
         events::apply_event(t, &envelope.event, header.sequence, now);
+        self.observe_timing(id, &envelope.event, now);
         if let Event::SessionSnapshot(snapshot) = &envelope.event {
             // A snapshot means the replay window could not cover the gap for
             // this session: force-hydrate it. `resync` widens that to every
@@ -449,6 +456,86 @@ impl Store {
         }
         self.finish_event(&header, lifecycle_bearing, &mut changes);
         changes
+    }
+
+    /// `observeActivity`: drive turn timing from the events that promote a
+    /// session to active or settled.
+    fn observe_timing(&mut self, id: &str, event: &Event, now: Ms) {
+        let running =
+            |state: &LifecycleState| matches!(state, LifecycleState::Busy | LifecycleState::Retry);
+        match event {
+            Event::SessionLifecycle(p) => {
+                let is_running = running(&p.state);
+                if is_running && let Some(start) = p.run_started_at {
+                    self.timing.adopt_server(id, start, p.server_now, now);
+                }
+                self.promote_timing(id, is_running, now);
+            }
+            Event::SessionSnapshot(p) => {
+                let s = &p.snapshot;
+                let is_running = running(&s.lifecycle) || s.is_streaming;
+                if is_running && let Some(start) = s.run_started_at {
+                    self.timing.adopt_server(id, start, s.server_now, now);
+                }
+                self.promote_timing(id, is_running, now);
+            }
+            Event::AssistantMessageStart(_) => self.promote_timing(id, true, now),
+            Event::SessionInterrupted(_) | Event::SessionError(_) => {
+                self.promote_timing(id, false, now)
+            }
+            _ => {}
+        }
+    }
+
+    fn promote_timing(&mut self, id: &str, active: bool, now: Ms) {
+        if active {
+            self.timing.observe_active(id, now);
+        } else {
+            self.timing.observe_settled(id, now);
+        }
+    }
+
+    // ----------------------------------------------------- activity timing
+
+    /// Client-epoch ms the running turn of `id` began (`useSessionActivityStartedAt`).
+    /// Show elapsed as `now - started_at` while the row is busy/retry.
+    pub fn activity_started_at(&self, id: &str) -> Option<Ms> {
+        self.timing.started_at(id)
+    }
+
+    /// How long the last finished turn of `id` took (`useSessionSettledDurationMs`);
+    /// memory only, cleared when a new turn starts.
+    pub fn activity_settled_ms(&self, id: &str) -> Option<Ms> {
+        self.timing.settled_ms(id)
+    }
+
+    /// Adopt a server run start from a source the store does not see itself
+    /// (a stream-attach result). Events, details and lists already do this.
+    pub fn adopt_run_timing(&mut self, id: &str, run_started_at: Ms, server_now: Option<Ms>) {
+        let now = self.now();
+        self.timing
+            .adopt_server(id, run_started_at, server_now, now);
+    }
+
+    /// The payload to save for turn timing, or `None` to delete the saved
+    /// copy. Stamps live turns as alive now. Save when
+    /// [`Self::activity_persist_due`] is true and as the app backgrounds.
+    pub fn export_persisted(&mut self) -> Option<String> {
+        let now = self.now();
+        self.timing.export(now)
+    }
+
+    /// Load a saved payload at startup, before live status arrives. Records
+    /// are only adopted by active events within 90 s of store creation, and
+    /// only if their liveness stamp was within 30 s of it.
+    pub fn restore_persisted(&mut self, raw: &str) {
+        let now = self.now();
+        self.timing.restore(raw, now);
+    }
+
+    /// True once when the saved copy changed since the last call.
+    pub fn activity_persist_due(&mut self) -> bool {
+        self.timing.take_persist_due()
     }
 
     /// Drop a dialog this client answered, as React does after a successful

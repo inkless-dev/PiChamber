@@ -22,6 +22,10 @@ pub struct SessionRow {
     pub branch: Option<String>,
     /// The daemon's open-request summary (`pendingInput`): the row's needs-input dot.
     pub needs_input: Option<pc_protocol::model::PendingInputSummary>,
+    /// A turn runs (`busy` or `retry` in the catalog): the row's working indicator.
+    pub working: bool,
+    /// When the running turn began (client epoch ms), for the row's turn time.
+    pub turn_started_ms: Option<f64>,
 }
 
 /// `getSessionDisplayTitle(session, 'Untitled session')`: the title, else "Awaiting first
@@ -104,6 +108,8 @@ impl ShellModel {
             sandboxed: false,
             branch: None,
             needs_input: None,
+            working: false,
+            turn_started_ms: None,
         };
         let mut sessions = vec![
             session(

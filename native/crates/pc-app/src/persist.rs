@@ -15,6 +15,9 @@ pub const PREFS_DOC: &str = "ui-preferences";
 /// `pichamber:remembered-composer-controls:v1`: what each folder's extensions last declared,
 /// per server (`rememberedControls.ts`).
 pub const REMEMBERED_DOC: &str = "remembered-composer-controls";
+/// Sidebar turn timing (`session-activity-timing.ts`'s persisted starts), per server: React's
+/// copy lives in each origin's `localStorage`, so one server's starts never reach another.
+pub const ACTIVITY_DOC: &str = "session-activity-timing";
 
 /// How long a queued send waits for its delivery-attempt marker to reach disk.
 pub const QUEUE_FLUSH: Duration = Duration::from_secs(2);
@@ -27,6 +30,8 @@ pub struct Persist {
     last: std::collections::BTreeMap<&'static str, Value>,
     /// Documents we must not write (unreadable, or from a newer build).
     frozen: std::collections::BTreeSet<&'static str>,
+    /// The turn-timing document: server base URL → `pc_sync`'s persisted payload.
+    activity: serde_json::Map<String, Value>,
 }
 
 /// What was restored at start.
@@ -98,6 +103,12 @@ impl Persist {
             restored.remembered = value.clone();
             persist.last.insert(REMEMBERED_DOC, value);
         }
+        if let Some(value) = persist.load(&store, ACTIVITY_DOC) {
+            if let Value::Object(map) = &value {
+                persist.activity = map.clone();
+            }
+            persist.last.insert(ACTIVITY_DOC, value);
+        }
         persist.writer = Some(Arc::new(pc_store::Writer::new(store)));
         (persist, restored)
     }
@@ -150,6 +161,25 @@ impl Persist {
     /// Save the remembered composer controls document (all servers).
     pub fn save_remembered(&mut self, value: Value) {
         self.save(REMEMBERED_DOC, value);
+    }
+
+    /// The saved turn timing for one server, to restore when connecting to it.
+    pub fn activity_for(&self, base: &str) -> Option<String> {
+        self.activity.get(base).map(Value::to_string)
+    }
+
+    /// Save one server's turn timing (`None`: nothing to keep for it).
+    pub fn save_activity(&mut self, base: &str, payload: Option<String>) {
+        let value = payload.and_then(|raw| serde_json::from_str::<Value>(&raw).ok());
+        match value {
+            Some(v) => {
+                self.activity.insert(base.to_owned(), v);
+            }
+            None => {
+                self.activity.remove(base);
+            }
+        }
+        self.save(ACTIVITY_DOC, Value::Object(self.activity.clone()));
     }
 
     /// Waits (on the calling thread) until the queue is on disk; for the send worker, so

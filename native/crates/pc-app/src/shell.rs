@@ -488,6 +488,10 @@ impl Shell {
             endpoint.headers.clone(),
             Box::new(move || wake()),
         );
+        let mut live = live;
+        if let Some(saved) = self.persist.activity_for(live.http().base_url()) {
+            live.store.restore_persisted(&saved);
+        }
         self.draft_rt.connect(&endpoint.base);
         self.model = live.shell_model(&self.model);
         self.live = Some(live);
@@ -1644,6 +1648,11 @@ impl Shell {
         }
         let drained = live.drain(true);
         crate::frame_log::drain(None, drained.remaining);
+        // The sidebar's turn starts outlive a restart.
+        if live.store.activity_persist_due() {
+            let payload = live.store.export_persisted();
+            self.persist.save_activity(live.http().base_url(), payload);
+        }
         if !self.theme_locked
             && let Some(prefs) = &live.theme_prefs
         {
@@ -1660,6 +1669,9 @@ impl Shell {
         }
         if directory != self.git_for {
             self.git_for = directory.clone();
+            if let Some(directory) = &directory {
+                live.activate_directory(directory);
+            }
             if let Some(directory) = &directory {
                 live.ensure_git_status(directory, false);
             }

@@ -5,7 +5,7 @@
 //! which drains a bounded slice per frame (`DRAIN_VISIBLE`) in `Shell::render` and asks for
 //! another frame while items remain, so a burst never blocks a frame.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use pc_client::SendError;
@@ -249,6 +249,8 @@ pub struct Live {
     pub projects: Vec<Project>,
     /// `GET /api/pi/providers`; `None` until it loads (a failure is not an empty catalog).
     pub providers: Option<Vec<Provider>>,
+    /// When the providers were last requested for each folder (`_providersLoadedAt`).
+    providers_at: HashMap<String, std::time::Instant>,
     /// Git status per folder (the pending-changes bar).
     pub git: crate::git_changes::GitCache,
     /// Each folder's last branch list (`useGitStore.branches`), and the folders with a load in
@@ -354,6 +356,7 @@ impl Live {
             link: LinkStatus::Connecting,
             projects: Vec::new(),
             providers: None,
+            providers_at: HashMap::new(),
             git: Default::default(),
             branches: Default::default(),
             branches_loading: Default::default(),
@@ -404,8 +407,35 @@ impl Live {
         live
     }
 
+    /// `activateDirectory`: a folder became active. The list is the server's, but a folder's
+    /// extensions can register providers when it loads, so it is fetched again unless this
+    /// folder's copy is fresh (`isConfigFresh`, `CONFIG_REFRESH_TTL_MS` = 30 s).
+    pub fn activate_directory(&mut self, directory: &str) {
+        const TTL: std::time::Duration = std::time::Duration::from_secs(30);
+        let now = std::time::Instant::now();
+        if self
+            .providers_at
+            .get(directory)
+            .is_some_and(|at| now.duration_since(*at) < TTL)
+        {
+            return;
+        }
+        self.providers_at.insert(directory.to_owned(), now);
+        self.fetch(|h| Reply::Providers(Box::new(h.providers())));
+    }
+
     pub fn http(&self) -> &HttpClient {
         &self.http
+    }
+
+    /// Turn timing for a sidebar row: `(started_at, settled_ms)`. `started_at` is client-epoch
+    /// ms of the running turn (elapsed = now - it); `settled_ms` is the last finished turn's
+    /// duration. Format either with `pc_sync::format_session_activity_duration`.
+    pub fn session_activity(&self, id: &str) -> (Option<f64>, Option<f64>) {
+        (
+            self.store.activity_started_at(id),
+            self.store.activity_settled_ms(id),
+        )
     }
 
     fn fetch(&self, call: impl FnOnce(&HttpClient) -> Reply + Send + 'static) {
@@ -2059,6 +2089,13 @@ impl Live {
                     .map(|b| b.trim().to_string())
                     .filter(|b| !b.is_empty()),
                 needs_input: waiting(&e.pending_input).cloned(),
+                // `useGlobalSessionStatus`: busy or retry.
+                working: e.lifecycle.is_active(),
+                turn_started_ms: e
+                    .lifecycle
+                    .is_active()
+                    .then(|| self.session_activity(&e.id).0)
+                    .flatten(),
             })
             .collect();
         // `selectSessionsNeedingInput`: every row (children and archived too), by `since`, then id.

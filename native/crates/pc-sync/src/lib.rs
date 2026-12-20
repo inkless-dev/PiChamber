@@ -9,6 +9,7 @@
 //! schedules the work the returned [`Changes`] ask for (re-hydration,
 //! re-lists, deferred eviction).
 
+pub mod activity_timing;
 pub mod catalog;
 pub mod changes;
 mod events;
@@ -26,6 +27,7 @@ pub mod text_delta;
 mod tools;
 pub mod transcript;
 
+pub use activity_timing::format_session_activity_duration;
 pub use catalog::{Catalog, CatalogEntry, ListStatus, PendingInput};
 pub use changes::{Changes, Outcome, SessionChange};
 pub use lifecycle::{LoadError, Rejected};

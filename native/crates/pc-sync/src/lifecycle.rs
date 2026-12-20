@@ -5,6 +5,7 @@
 //! (`evictIdleTranscripts`) and directory lists.
 
 use pc_protocol::ErrorCode;
+use pc_protocol::enums::LifecycleState;
 use pc_protocol::rest::{SessionDetailResponse, SessionListResponse, SessionMessagesResponse};
 
 use crate::catalog::{ListStatus, PendingInput};
@@ -127,6 +128,21 @@ impl Store {
         self.touch(&id);
         self.finish_recovery(&id);
 
+        // `commitHydratedSession`: adopt the server start of a running turn, then
+        // observe it active (a no-op when a start is already tracked).
+        if self.transcripts[&id].lifecycle.is_active() {
+            let now = self.now();
+            if let Some(start) = detail.run_started_at
+                && matches!(
+                    detail.lifecycle,
+                    LifecycleState::Busy | LifecycleState::Retry
+                )
+            {
+                self.timing.adopt_server(&id, start, detail.server_now, now);
+            }
+            self.timing.observe_active(&id, now);
+        }
+
         let mut changes = Changes::default();
         self.collect(&id, &mut changes);
         let t = &self.transcripts[&id];
@@ -234,6 +250,7 @@ impl Store {
         for entry in self.catalog.by_id.values_mut() {
             if entry.lifecycle.is_active() && !pending.contains(&entry.id) {
                 entry.lifecycle = Lifecycle::Idle;
+                self.timing.remove(&entry.id);
             }
             entry.pending_input = PendingInput::Unknown;
         }
@@ -321,6 +338,7 @@ impl Store {
         self.recovery_in_flight.remove(id);
         self.outbox.retain(|e| e.session_id != id);
         self.ops.forget(id);
+        self.timing.remove(id);
         if self.selected.as_deref() == Some(id) {
             self.selected = None;
         }
@@ -349,6 +367,7 @@ impl Store {
         if let Some(entry) = self.catalog.by_id.get_mut(id) {
             if entry.lifecycle.is_active() && !sending {
                 entry.lifecycle = Lifecycle::Idle;
+                self.timing.remove(id);
             }
             entry.pending_input = PendingInput::Unknown;
             changes.catalog_changed = true;
@@ -470,8 +489,25 @@ impl Store {
             },
             |id| ops.preserve(id, started),
         );
+        let now = self.now();
         for item in &list.sessions {
             self.ops.list_covered(&item.session.id, started);
+            // Adopt a listed live start only when the row took that lifecycle.
+            let Some(live) = &item.live else { continue };
+            let Some(start) = live.run_started_at else {
+                continue;
+            };
+            if live.lifecycle == LifecycleState::Idle {
+                continue;
+            }
+            if self
+                .catalog
+                .get(&item.session.id)
+                .is_some_and(|e| e.lifecycle.state() == live.lifecycle)
+            {
+                self.timing
+                    .adopt_server(&item.session.id, start, live.server_now, now);
+            }
         }
         Changes {
             catalog_changed: true,
