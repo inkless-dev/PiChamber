@@ -46,8 +46,9 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 | N1.9 replay/bench | done | `tools/replay-server` serves recorded fixtures to the app (`--server`); `tools/bench` runs idle, stream, stream-long and scroll and prints the frame-time report (dt and render percentiles, gaps over 33 ms, CPU). Latest on the software-rendered test VM: idle 0 frames, stream-long 60 fps with no gaps |
 | N1.10 parity pass | ongoing | |
 | N2.10 pc-terminal core | done (core) | protocol, alacritty grid snapshots; no view yet |
-| N2.7 pc-git | done (core) | REST client and panel view model; no view yet |
-| N2.8 pc-diff | done (core) | parse + rows 4 ms for 20k lines; no view yet |
+| N2.6 context panel | partial | frame done: per-folder open state, rail toggles, Mod+B/Mod+J/prefix digits, resize, expand, width and fade motion; surfaces other than Git are placeholders; to do: tabs, rail reorder, number badges, extension panels |
+| N2.7 Git | partial | REST client, view model and ops; panel: branch label, scope, sync/fetch, stacked file list with stage/unstage/revert, commit box; to do: branch menu, History/Graph/Stashes, PR row, merge/rebase banner, not-a-repo turn view |
+| N2.8 diff viewer | partial | parse + rows 4 ms for 20k lines; unified view in the Git panel (2.8% vs React); to do: split view, hanging indent on wrap, full-file context expansion, per-file buttons |
 
 ## Findings
 - **Fonts.** PiChamber uses system stacks. Chrome on Linux resolves `system-ui` through fontconfig (DejaVu Sans here). GPUI's `.SystemUIFont` is IBM Plex Sans on Linux, so pc-ui walks the CSS stack itself.
