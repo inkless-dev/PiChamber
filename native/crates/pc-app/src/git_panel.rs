@@ -753,6 +753,14 @@ impl Shell {
                             cx.listener(|this, _, _, cx| this.open_history(HistoryMode::Graph, cx)),
                         ),
                     )
+                    .child(
+                        item(
+                            "git-stashes".into(),
+                            Some("archive-stack"),
+                            "Stashes".into(),
+                        )
+                        .on_click(cx.listener(|this, _, window, cx| this.open_stashes(window, cx))),
+                    )
                     .child(div().mx(px(-4.)).my(px(2.)).h(px(1.)).bg(p.c("border")));
                 let list = list.child(
                     item(

@@ -46,6 +46,7 @@ mod git_diff;
 mod git_graph_view;
 mod git_history;
 mod git_panel;
+mod git_stashes;
 mod header;
 mod icons;
 mod input_mode;

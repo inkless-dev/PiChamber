@@ -144,6 +144,7 @@ impl Shell {
             || self.servers.open
             || self.git_panel.menu.is_some()
             || self.history.is_some()
+            || self.stashes.is_some()
     }
 
     /// `handleKeyDown`: a global shortcut; `true` when one took the key.
