@@ -20,6 +20,8 @@ pub struct InlineStyle {
     pub del: bool,
     pub code: bool,
     pub link: Option<Arc<str>>,
+    /// The run is an image's alt text; this is its URL.
+    pub image: Option<Arc<str>>,
 }
 
 /// A run of text with one style. Adjacent runs with equal style that are contiguous in the source
@@ -381,9 +383,13 @@ impl Builder {
             Tag::Emphasis => self.push_style(|s| s.em = true),
             Tag::Strong => self.push_style(|s| s.strong = true),
             Tag::Strikethrough => self.push_style(|s| s.del = true),
-            Tag::Link { dest_url, .. } | Tag::Image { dest_url, .. } => {
+            Tag::Link { dest_url, .. } => {
                 let url: Arc<str> = Arc::from(dest_url.as_ref());
                 self.push_style(|s| s.link = Some(url));
+            }
+            Tag::Image { dest_url, .. } => {
+                let url: Arc<str> = Arc::from(dest_url.as_ref());
+                self.push_style(|s| s.image = Some(url));
             }
             // Footnote definitions, definition lists, metadata, super/subscript: render contents.
             _ => {}
@@ -465,11 +471,21 @@ impl Builder {
                     self.add_block(Block::Table { aligns, head, rows });
                 }
             }
-            TagEnd::Emphasis
-            | TagEnd::Strong
-            | TagEnd::Strikethrough
-            | TagEnd::Link
-            | TagEnd::Image
+            TagEnd::Image if self.style.len() > 1 => {
+                // `![](url)` has no alt text: keep the image as an empty run.
+                let style = self.style();
+                let src = self.at.clone();
+                let target = self.inline_target();
+                if target.last().is_none_or(|last| last.style != style) {
+                    target.push(Inline {
+                        text: String::new(),
+                        style,
+                        src,
+                    });
+                }
+                self.style.pop();
+            }
+            TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough | TagEnd::Link
                 if self.style.len() > 1 =>
             {
                 self.style.pop();
@@ -537,6 +553,27 @@ mod tests {
                 _ => Vec::new(),
             })
             .collect()
+    }
+
+    #[test]
+    fn images_keep_their_url_and_alt_text() {
+        let blocks =
+            parse("See ![a chart](https://x.test/c.png) and ![](data:image/png;base64,AA==)");
+        let Block::Paragraph(inl) = &blocks[0] else {
+            panic!("paragraph")
+        };
+        let images: Vec<_> = inl
+            .iter()
+            .filter_map(|i| Some((i.text.as_str(), i.style.image.as_deref()?)))
+            .collect();
+        assert_eq!(
+            images,
+            [
+                ("a chart", "https://x.test/c.png"),
+                ("", "data:image/png;base64,AA==")
+            ]
+        );
+        assert!(inl.iter().all(|i| i.style.link.is_none()));
     }
 
     #[test]

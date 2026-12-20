@@ -231,6 +231,7 @@ impl Shell {
             icons: {
                 let w = wake.clone();
                 pc_markdown::highlight::set_waker(move || w());
+                cx.set_global(crate::md_images::MdImages::new(wake.clone()));
                 Icons::new(wake.clone())
             },
             wake,

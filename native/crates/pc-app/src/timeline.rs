@@ -890,6 +890,7 @@ fn md_ctx(cx: &App, highlight: bool, line_height: f32) -> MdCtx<'_> {
         ink: &[],
         muted: false,
         line_height,
+        images: cx.try_global::<crate::md_images::MdImages>(),
     }
 }
 

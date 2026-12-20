@@ -35,6 +35,8 @@ pub struct MdCtx<'a> {
     pub muted: bool,
     /// Prose line height: 23 (`leading-relaxed`) in message bodies, 21 in the activity rail.
     pub line_height: f32,
+    /// Where Markdown images load (none: images show their alt text).
+    pub images: Option<&'a crate::md_images::MdImages>,
 }
 
 impl MdCtx<'_> {
@@ -215,10 +217,83 @@ fn inline_text(
     color: Hsla,
     m: &MdCtx,
 ) -> AnyElement {
+    if inl.iter().any(|i| i.style.image.is_some()) {
+        return with_images(inl, size, weight, color, m);
+    }
     let (text, runs, ink) = runs_for(inl, size, weight, color, m);
     RichText::new(text, runs, m.line_height)
         .ink(ink)
         .into_any_element()
+}
+
+/// Inline runs around images. Tailwind's preflight makes `<img>` a block (`max-w-full`,
+/// natural size), so the text before and after each image is its own block.
+fn with_images(
+    inl: &[Inline],
+    size: f32,
+    weight: FontWeight,
+    color: Hsla,
+    m: &MdCtx,
+) -> AnyElement {
+    let mut col = div().flex().flex_col().w_full().min_w_0();
+    let mut text: Vec<Inline> = Vec::new();
+    let flush = |text: &mut Vec<Inline>, col: gpui_kit::Div| {
+        let mut runs = std::mem::take(text);
+        if runs.iter().all(|i| i.text.trim().is_empty()) {
+            return col;
+        }
+        // Whitespace next to a block collapses, as in a browser.
+        if let Some(first) = runs.first_mut() {
+            let cut = first.text.len() - first.text.trim_start().len();
+            first.text.drain(..cut);
+            first.src.start = (first.src.start + cut).min(first.src.end);
+        }
+        if let Some(last) = runs.last_mut() {
+            let keep = last.text.trim_end().len();
+            last.src.end = last
+                .src
+                .end
+                .saturating_sub(last.text.len() - keep)
+                .max(last.src.start);
+            last.text.truncate(keep);
+        }
+        col.child(inline_text(&runs, size, weight, color, m))
+    };
+    for i in inl {
+        match &i.style.image {
+            Some(url) => {
+                col = flush(&mut text, col);
+                col = col.child(md_image(url, i, size, weight, color, m));
+            }
+            None => text.push(i.clone()),
+        }
+    }
+    flush(&mut text, col).into_any_element()
+}
+
+/// One image: drawn once loaded; if it can't be, its alt text as text (the browser adds
+/// its broken-image glyph).
+fn md_image(
+    url: &str,
+    alt: &Inline,
+    size: f32,
+    weight: FontWeight,
+    color: Hsla,
+    m: &MdCtx,
+) -> AnyElement {
+    use crate::md_images::Lookup;
+    match m.images.map(|c| c.get(url)) {
+        Some(Lookup::Ready(image)) => gpui_kit::img(image)
+            .max_w_full()
+            .flex_none()
+            .into_any_element(),
+        Some(Lookup::Failed) | None if !alt.text.trim().is_empty() => {
+            let mut text = alt.clone();
+            text.style.image = None;
+            inline_text(&[text], size, weight, color, m)
+        }
+        _ => div().into_any_element(),
+    }
 }
 
 fn runs_for(

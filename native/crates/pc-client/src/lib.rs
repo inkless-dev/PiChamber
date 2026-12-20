@@ -24,6 +24,7 @@ pub mod framer;
 pub mod http;
 pub mod inbox;
 pub mod local;
+pub mod public_fetch;
 pub mod secret;
 pub mod send;
 pub mod stream;

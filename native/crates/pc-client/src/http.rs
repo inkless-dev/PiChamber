@@ -105,8 +105,17 @@ impl fmt::Debug for HttpClient {
 /// `ring` is deprecated in rustls 0.23.48+ only because it lacks
 /// post-quantum key exchange; it avoids aws-lc-rs's C/cmake build on
 /// Windows and is already in the workspace. Revisit with the GPUI upgrade.
-#[allow(deprecated)]
 pub(crate) fn build_agent(connect: Duration) -> ureq::Agent {
+    build_agent_with(connect, 0, None)
+}
+
+/// [`build_agent`] with redirects and an overall timeout.
+#[allow(deprecated)]
+pub(crate) fn build_agent_with(
+    connect: Duration,
+    redirects: u32,
+    global: Option<Duration>,
+) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::Rustls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
@@ -114,8 +123,9 @@ pub(crate) fn build_agent(connect: Duration) -> ureq::Agent {
         .build();
     let config = ureq::Agent::config_builder()
         .http_status_as_error(false)
-        .max_redirects(0)
+        .max_redirects(redirects)
         .timeout_connect(Some(connect))
+        .timeout_global(global)
         .user_agent(concat!("pichamber-native/", env!("CARGO_PKG_VERSION")))
         .tls_config(tls)
         .build();

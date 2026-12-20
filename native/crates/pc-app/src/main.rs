@@ -40,6 +40,7 @@ mod input_mode;
 mod live;
 mod loading_logo;
 mod local_server;
+mod md_images;
 mod md_view;
 mod message_files;
 mod message_queue;
