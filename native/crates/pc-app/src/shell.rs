@@ -1737,6 +1737,13 @@ impl Shell {
             bash_scroll: &self.timeline.bash_scroll,
             scale: window.scale_factor(),
             files_open: self.message_files.open_for(),
+            notices: crate::notice_row::NoticeCx {
+                open: &self.timeline.notices_open,
+                local_links: self
+                    .live
+                    .as_ref()
+                    .is_some_and(|l| pc_ext::open_request::is_loopback_url(l.runtime_key())),
+            },
         };
         // Each item is a layout root; this wrapper gives the column (`mx_auto`) a parent to centre in.
         div()
@@ -2353,6 +2360,15 @@ impl Shell {
     /// A turn's "Load earlier response" / "Load full response".
     pub fn reveal_assistants(&mut self, turn_id: &str, all: bool, cx: &mut Context<Self>) {
         self.timeline.reveal_assistants(turn_id, all);
+        cx.notify();
+    }
+
+    /// An extension notice's Show more / Show less.
+    pub fn toggle_notice(&mut self, id: &str, cx: &mut Context<Self>) {
+        let open = &mut self.timeline.notices_open;
+        if !open.remove(id) {
+            open.insert(id.to_string());
+        }
         cx.notify();
     }
 

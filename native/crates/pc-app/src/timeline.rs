@@ -126,6 +126,8 @@ pub struct TimelineState {
     generation: u64,
     /// Measure every row on (re)load so pixel offsets are exact (`--scroll` captures).
     pub measure_all: bool,
+    /// Extension notices showing all their lines (Show more).
+    pub notices_open: std::collections::HashSet<String>,
 }
 
 /// A text part's top-level blocks, shared by its list items.
@@ -281,6 +283,7 @@ impl Default for TimelineState {
             reveal: Reveal::default(),
             generation: 0,
             measure_all: false,
+            notices_open: Default::default(),
         }
     }
 }
@@ -321,9 +324,7 @@ fn drawn(row: &Row) -> bool {
         row.kind,
         RowKind::Rail { open: false, .. }
             | RowKind::Ungrouped(
-                pc_timeline::Ungrouped::Notice(_)
-                    | pc_timeline::Ungrouped::Extension { .. }
-                    | pc_timeline::Ungrouped::Other { .. }
+                pc_timeline::Ungrouped::Extension { .. } | pc_timeline::Ungrouped::Other { .. }
             )
     )
 }
@@ -547,6 +548,7 @@ pub struct ItemCx<'a> {
     pub scale: f32,
     /// The user message whose attachments popover is open.
     pub files_open: Option<&'a str>,
+    pub notices: crate::notice_row::NoticeCx<'a>,
 }
 
 /// The provider whose logo item `item` shows, if any.
@@ -626,13 +628,14 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
                     .on_click(cx.listener(move |this, _, _, cx| this.reveal_tools(&turn, cx)))
                 });
                 column()
-                    .child(rail(items, more, t, now, scale, cx))
+                    .child(rail(items, more, t, now, scale, &c.notices, cx))
                     .into_any_element()
             }
             // Drawn as `Item::Block`s and an `Item::End`.
             RowKind::Assistant(_) => div().into_any_element(),
-            RowKind::Notice(notice) => column()
-                .child(muted_line(format!("{notice:?}"), cx))
+            RowKind::Notice(notice)
+            | RowKind::Ungrouped(pc_timeline::Ungrouped::Notice(notice)) => column()
+                .child(crate::notice_row::render(notice, &c.notices, cx))
                 .into_any_element(),
             RowKind::LoadEarlierResponse { load_all, .. } => {
                 let turn = row.turn_id.clone().unwrap_or_default();
@@ -877,13 +880,6 @@ fn column() -> gpui_kit::Div {
     div().w_full().max_w(px(COLUMN_MAX)).mx_auto().px(px(24.))
 }
 
-fn muted_line(text: String, cx: &App) -> impl IntoElement {
-    div()
-        .typo(Typo::Markdown)
-        .text_color(Ui::get(cx).palette.c("muted-foreground"))
-        .child(text)
-}
-
 fn md_ctx(cx: &App, highlight: bool, line_height: f32) -> MdCtx<'_> {
     let ui = Ui::get(cx);
     MdCtx {
@@ -1096,7 +1092,8 @@ fn rail(
     t: &Transcript,
     now: Ms,
     scale: f32,
-    cx: &App,
+    notices: &crate::notice_row::NoticeCx,
+    cx: &Context<Shell>,
 ) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
     let more = more.map(|b| div().flex().ml(px(-6.)).mb(px(2.)).child(b));
@@ -1124,7 +1121,9 @@ fn rail(
             RailItem::Tool { id, view, .. } => {
                 tool_row(id, view, now, scale, cx).into_any_element()
             }
-            RailItem::Notice(notice) => muted_line(format!("{notice:?}"), cx).into_any_element(),
+            RailItem::Notice(notice) => {
+                crate::notice_row::render(notice, notices, cx).into_any_element()
+            }
         };
         col = col.child(el);
     }

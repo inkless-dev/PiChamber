@@ -181,7 +181,7 @@ impl Store {
         let t = self.transcripts.get_mut(id).expect("checked resident");
         // Steer and follow-up are not conversation rows until the server
         // echoes them: they show as queued chips (`Store::queued_chips`).
-        if entry.kind == SendKind::Prompt {
+        if shows_optimistic(&entry) {
             insert_optimistic(t, &entry);
         }
         if raised_busy {
@@ -293,9 +293,12 @@ impl Store {
         Some(entry.text)
     }
 
+    /// Accepted sends leave once echoed; an accepted command (no row of its own, maybe
+    /// no echo ever) leaves at once, so it never holds the session busy.
     fn prune_outbox(&mut self) {
-        self.outbox
-            .retain(|e| !(e.echoed_as.is_some() && e.state == SendState::Accepted));
+        self.outbox.retain(|e| {
+            !(e.state == SendState::Accepted && (e.echoed_as.is_some() || is_command(e)))
+        });
     }
 
     pub(crate) fn collect(&mut self, id: &str, changes: &mut Changes) {
@@ -393,12 +396,25 @@ impl Store {
                 remove_optimistic(t, &entry.client_message_id);
                 continue;
             }
-            if entry.kind == SendKind::Prompt && t.position(&entry.client_message_id).is_none() {
+            if shows_optimistic(entry) && t.position(&entry.client_message_id).is_none() {
                 insert_optimistic(t, entry);
             }
         }
         self.prune_outbox();
     }
+}
+
+/// Whether a send gets a row before the server echoes it. A leading `/` is a command
+/// Pi handles itself: an extension command makes no message, a prompt template or skill
+/// echoes its expanded text. Either way the typed text would never be matched, so, as
+/// in TypeScript (which inserts nothing before the echo), the row waits for the echo.
+fn shows_optimistic(entry: &OutboxEntry) -> bool {
+    entry.kind == SendKind::Prompt && !is_command(entry)
+}
+
+/// A prompt that starts with `/`.
+fn is_command(entry: &OutboxEntry) -> bool {
+    entry.kind == SendKind::Prompt && entry.text.trim_start().starts_with('/')
 }
 
 fn insert_optimistic(t: &mut crate::transcript::Transcript, entry: &OutboxEntry) {

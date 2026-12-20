@@ -51,6 +51,8 @@ pub struct Button {
     muted: bool,
     pad_x: Option<f32>,
     icon_size: Option<f32>,
+    height: Option<f32>,
+    typo: Option<Typo>,
     pressed: bool,
     trailing_icon: Option<&'static str>,
     tip: Option<(crate::tooltip::TipContent, crate::tooltip::Placement)>,
@@ -69,6 +71,8 @@ impl Button {
             muted: false,
             pad_x: None,
             icon_size: None,
+            height: None,
+            typo: None,
             pressed: false,
             trailing_icon: None,
             tip: None,
@@ -111,6 +115,18 @@ impl Button {
     /// Override the icon's size (a call site's `size-3.5`).
     pub fn icon_size(mut self, size: f32) -> Self {
         self.icon_size = Some(size);
+        self
+    }
+
+    /// Override the height (a call site's `h-*`).
+    pub fn height(mut self, height: f32) -> Self {
+        self.height = Some(height);
+        self
+    }
+
+    /// Override the text style (a call site's `typography-*`).
+    pub fn typo(mut self, typo: Typo) -> Self {
+        self.typo = Some(typo);
         self
     }
 
@@ -238,6 +254,8 @@ impl RenderOnce for Button {
             ),
         };
         let pad = self.pad_x.unwrap_or(pad);
+        let height = self.height.unwrap_or(height);
+        let typo = self.typo.unwrap_or(typo);
         let disabled = self.disabled;
         div()
             .id(self.id)

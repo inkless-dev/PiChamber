@@ -45,6 +45,7 @@ mod message_queue;
 mod model;
 mod model_controls;
 mod model_lists;
+mod notice_row;
 mod persist;
 mod queue_chips;
 mod queue_wiring;

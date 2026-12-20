@@ -488,6 +488,31 @@ fn the_optimistic_row_is_rekeyed_by_the_echo_and_keeps_its_row_key() {
 }
 
 #[test]
+fn a_slash_command_waits_for_its_echo() {
+    let mut s = store();
+    resident(&mut s, SID, 0);
+    send(&mut s, "op-1", "  /notice-test");
+    assert!(t(&s).messages().is_empty(), "no row before the echo");
+    s.on_send_result("op-1", accepted("op-1"));
+    assert!(
+        s.outbox().is_empty(),
+        "an accepted command waits for nothing"
+    );
+    // A prompt template echoes its expanded text: one row, the server's.
+    apply(
+        &mut s,
+        &[ev(
+            "assistant.message.start",
+            1,
+            json!({"messageId": "user-sess-1-1", "role": "user", "text": "Review the diff.", "startedAt": 1000}),
+        )],
+    );
+    let msgs = t(&s).messages();
+    assert_eq!(msgs.len(), 1);
+    assert_eq!(msgs[0].text, "Review the diff.");
+}
+
+#[test]
 fn the_echo_gives_the_optimistic_row_its_files() {
     let mut s = store();
     resident(&mut s, SID, 0);
