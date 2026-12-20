@@ -35,6 +35,8 @@ pub struct Shell {
     focus: FocusHandle,
     /// The assistant message under the pointer (its items share one hover).
     hovered_assistant: Option<String>,
+    /// How many sessions the sidebar lists before Show more (`allFoldersLimit`).
+    pub(crate) sessions_limit: usize,
     pub(crate) message_files: crate::message_files::MessageFiles,
     /// The "Scroll to bottom" button's fade (`transition-all duration-150`).
     jump: pc_ui::motion::Toggle,
@@ -223,6 +225,7 @@ impl Shell {
             sidebar_open: true,
             focus: cx.focus_handle(),
             hovered_assistant: None,
+            sessions_limit: crate::sidebar::SESSIONS_PAGE,
             message_files: Default::default(),
             jump: pc_ui::motion::Toggle::new(false, pc_ui::motion::tween::FAST),
             reveal_timer: None,
@@ -2913,6 +2916,7 @@ impl Render for Shell {
             root = root.child(sidebar::render(
                 &self.model,
                 self.renaming.as_ref(),
+                self.sessions_limit,
                 now,
                 cx,
             ));

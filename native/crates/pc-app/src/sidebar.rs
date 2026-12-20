@@ -20,6 +20,7 @@ const ROW_RADIUS: f32 = 12.0; // rounded-xl
 pub fn render(
     model: &ShellModel,
     renaming: Option<&crate::session_menu::Renaming>,
+    limit: usize,
     now: f64,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
@@ -45,7 +46,7 @@ pub fn render(
         .child(nav_row(&p, cx))
         .child(toolbar())
         .child(folders(model, &p, cx))
-        .child(session_list(model, renaming, now, &p, cx))
+        .child(session_list(model, renaming, limit, now, &p, cx))
         .child(footer())
 }
 
@@ -233,16 +234,24 @@ fn nav_item(
     row
 }
 
+/// Sessions the list shows at first, and how many more each Show more adds.
+pub const SESSIONS_PAGE: usize = 30;
+
+/// The sessions, newest first, the first `limit` of them, then `renderPaginationButtons`:
+/// Show N more sessions while some are hidden, Show fewer sessions once more than a page shows.
 fn session_list(
     model: &ShellModel,
     renaming: Option<&crate::session_menu::Renaming>,
+    limit: usize,
     now: f64,
     p: &Palette,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let rows = model.visible_sessions();
+    let total = rows.len();
+    let remaining = total.saturating_sub(limit);
     let mut list = div().flex().flex_col().gap_1().px_2();
-    for row in rows {
+    for row in rows.into_iter().take(limit) {
         let selected = model.selected_session.as_deref() == Some(&row.id);
         let project = model.project(&row.project_id);
         let label = project.map(|p| p.label.clone()).unwrap_or_default();
@@ -252,6 +261,31 @@ fn session_list(
             row, &label, icon, selected, renaming, now, p, cx,
         ));
     }
+    if remaining > 0 {
+        let label = if remaining == 1 {
+            "Show 1 more session".to_owned()
+        } else {
+            format!("Show {remaining} more sessions")
+        };
+        list = list.child(
+            session_like_button("sessions-more", "arrow-down-s", label, p).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.sessions_limit += SESSIONS_PAGE;
+                    cx.notify();
+                },
+            )),
+        );
+    }
+    if limit > SESSIONS_PAGE && total > SESSIONS_PAGE {
+        list = list.child(
+            session_like_button("sessions-fewer", "arrow-up-s", "Show fewer sessions", p).on_click(
+                cx.listener(|this, _, _, cx| {
+                    this.sessions_limit = SESSIONS_PAGE;
+                    cx.notify();
+                }),
+            ),
+        );
+    }
     div()
         .id("session-list")
         .flex_1()
@@ -260,6 +294,43 @@ fn session_list(
         .pt(px(12.))
         .pb_1()
         .child(list)
+}
+
+/// `SidebarSessionLikeButton`: a session-row-shaped button (`my-0.5 gap-1.5 rounded-xl px-3
+/// py-2`) with a muted icon and label.
+fn session_like_button(
+    id: &'static str,
+    icon: &'static str,
+    label: impl Into<SharedString>,
+    p: &Palette,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let muted = p.c("muted-foreground");
+    div()
+        .id(id)
+        .my(px(2.))
+        .flex()
+        .w_full()
+        .items_center()
+        .gap(px(6.))
+        .rounded(px(12.))
+        .px_3()
+        .py_2()
+        .cursor_pointer()
+        .hover(|s| s.bg(p.c("interactive-hover")))
+        .child(
+            div()
+                .flex_none()
+                .child(Icon::new(icon).size(16.).color(muted)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .typo(Typo::UiLabel)
+                .text_color(muted)
+                .child(label.into()),
+        )
 }
 
 /// `SessionNodeItem`: title (+ sandbox lock) with the compact age at the right, which swaps to
