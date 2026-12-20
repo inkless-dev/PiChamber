@@ -190,6 +190,7 @@ pub enum Reply {
     Branch(Box<BranchReply>),
     /// A Git panel operation finished (`crate::git_panel::GitOpReply`).
     GitOp(Box<crate::git_panel::GitOpReply>),
+    GitDiff(Box<crate::git_diff::DiffReply>),
     GitRemotes {
         directory: String,
         result: Box<Result<Vec<pc_git::model::GitRemote>, ClientError>>,
@@ -267,6 +268,8 @@ pub struct Live {
     pub branch_replies: Vec<BranchReply>,
     /// Finished Git panel operations, for the shell to show.
     pub git_ops: Vec<crate::git_panel::GitOpReply>,
+    /// Loaded Git panel diffs, for the shell to file.
+    pub git_diffs: Vec<crate::git_diff::DiffReply>,
     /// Each folder's remotes (`GET /api/git/remotes`), once loaded.
     pub git_remotes: std::collections::HashMap<String, Vec<pc_git::model::GitRemote>>,
     git_remotes_loading: std::collections::HashSet<String>,
@@ -373,6 +376,7 @@ impl Live {
             branches_loading: Default::default(),
             branch_replies: Vec::new(),
             git_ops: Vec::new(),
+            git_diffs: Vec::new(),
             git_remotes: Default::default(),
             git_remotes_loading: Default::default(),
             worktree_tasks: Default::default(),
@@ -1001,6 +1005,35 @@ impl Live {
         op: impl FnOnce(&HttpClient) -> crate::git_panel::GitOpReply + Send + 'static,
     ) {
         self.fetch(move |h| Reply::GitOp(Box::new(op(h))));
+    }
+
+    /// Fetch, parse and highlight one file's diff off the UI thread.
+    pub fn git_diff(
+        &self,
+        directory: String,
+        path: String,
+        source: pc_git::model::GitDiffSource,
+        signature: String,
+    ) {
+        use pc_git::api::GitApi;
+        self.fetch(move |h| {
+            let query = pc_git::DiffQuery {
+                path: path.clone(),
+                source,
+                context_lines: Some(3),
+            };
+            let result = h
+                .git_diff(&directory, &query)
+                .map(|r| crate::git_diff::prepare(&path, &r.diff))
+                .map_err(|e| pc_git::ops::error_text(&e, "Failed to load diff"));
+            Reply::GitDiff(Box::new(crate::git_diff::DiffReply {
+                directory,
+                path,
+                source,
+                signature,
+                result,
+            }))
+        });
     }
 
     /// Load `directory`'s remotes once (again after `force`, as a sync or fetch may add some).
@@ -1757,6 +1790,13 @@ impl Live {
                     }
                     Err(e) => log::warn!("git branches {directory}: {e}"),
                 }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::GitDiff(reply) => {
+                self.git_diffs.push(*reply);
                 Changes {
                     catalog_changed: true,
                     ..Changes::default()

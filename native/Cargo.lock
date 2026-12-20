@@ -5405,6 +5405,7 @@ dependencies = [
  "image",
  "log",
  "pc-client",
+ "pc-diff",
  "pc-ext",
  "pc-git",
  "pc-markdown",

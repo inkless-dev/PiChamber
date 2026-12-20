@@ -18,6 +18,7 @@ pc-sync.workspace = true
 pc-store.workspace = true
 pc-ext.workspace = true
 pc-git.workspace = true
+pc-diff.workspace = true
 pc-stream.workspace = true
 # Already in the lock (via gpui); v4 for send operation ids.
 uuid = { version = "1", features = ["v4"] }

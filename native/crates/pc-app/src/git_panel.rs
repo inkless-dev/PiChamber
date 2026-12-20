@@ -63,15 +63,23 @@ pub struct GitPanel {
     pub model: GitStatusModel,
     pub scope: ChangeScope,
     expanded: HashSet<String>,
+    pub diffs: crate::git_diff::Diffs,
+    /// Large diffs the user chose to render anyway.
+    forced: HashSet<String>,
     /// Files with a Stage, Unstage or Revert in flight.
     busy_files: HashSet<String>,
     message: Option<Entity<TextareaState>>,
     pub menu: Option<GitMenu>,
+    /// Sync is folded into the repository menu (a narrow header with nothing to move).
+    sync_folded: Cell<bool>,
     scope_anchor: Rc<Cell<Bounds<Pixels>>>,
     more_anchor: Rc<Cell<Bounds<Pixels>>>,
 }
 
 /// The scopes the selector offers without a branch or turn diff (`ChangeScopeSelector`).
+/// `NARROW_HEADER_WIDTH`.
+const NARROW_HEADER_WIDTH: f32 = 420.;
+
 const SCOPES: [ChangeScope; 3] = [ChangeScope::All, ChangeScope::Working, ChangeScope::Staged];
 
 impl GitPanel {
@@ -202,6 +210,25 @@ impl Shell {
             git.seen = fetched;
             if let Some(status) = live.git.status(folder) {
                 git.model.set_status(status.clone());
+            }
+        }
+        // Opened files load (or refresh) their diff.
+        let source = crate::git_diff::source_for(git.scope);
+        let wanted: Vec<(String, String)> = git
+            .files()
+            .into_iter()
+            .filter(|f| git.expanded.contains(&f.path))
+            .map(|f| {
+                let stat = git
+                    .model
+                    .diff_stat(&f.path)
+                    .map(|s| (s.insertions, s.deletions));
+                (f.path.clone(), crate::git_diff::signature(f, stat))
+            })
+            .collect();
+        for (path, signature) in wanted {
+            if git.diffs.want(&path, source, &signature) {
+                live.git_diff(folder.to_owned(), path, source, signature);
             }
         }
         if git.message.is_none() {
@@ -377,6 +404,21 @@ impl Shell {
         cx.notify();
     }
 
+    pub(crate) fn on_git_diff(
+        &mut self,
+        reply: crate::git_diff::DiffReply,
+        cx: &mut Context<Self>,
+    ) {
+        let git = &mut self.git_panel;
+        if git.folder.as_deref() == Some(reply.directory.as_str())
+            && git
+                .diffs
+                .settle(&reply.path, reply.source, &reply.signature, reply.result)
+        {
+            cx.notify();
+        }
+    }
+
     fn git_menu(&mut self, menu: GitMenu, cx: &mut Context<Self>) {
         let git = &mut self.git_panel;
         git.menu = if git.menu == Some(menu) {
@@ -395,7 +437,9 @@ impl Shell {
 
     /// `GitUnifiedHeader`, in the panel header's slot (`flex min-w-0 flex-1 items-center
     /// overflow-hidden px-1`, then `gap-1`).
-    pub(crate) fn git_header(&self, cx: &Context<Self>) -> AnyElement {
+    /// `width` is the header row's (`headerRef`): under 420 px Sync folds into the menu unless
+    /// it has commits to move.
+    pub(crate) fn git_header(&self, width: f32, cx: &Context<Self>) -> AnyElement {
         let p = &Ui::get(cx).palette;
         let git = &self.git_panel;
         let Some(status) = git.model.status().filter(|s| s.is_repository()) else {
@@ -487,7 +531,9 @@ impl Shell {
             )
             .on_click(cx.listener(|this, _, _, cx| this.git_menu(GitMenu::Scope, cx)));
         let sync = git.model.sync_view();
-        let sync_button = {
+        let fold_sync = width < NARROW_HEADER_WIDTH && status.ahead == 0 && status.behind == 0;
+        git.sync_folded.set(fold_sync);
+        let sync_button = (!fold_sync).then(|| {
             let counted = !sync.counts.is_empty();
             div()
                 .id("git-sync")
@@ -514,7 +560,7 @@ impl Shell {
                         this.git_sync(pc_git::SyncAction::Sync, None, cx)
                     }))
                 })
-        };
+        });
         let more = div()
             .relative()
             .flex_none()
@@ -546,7 +592,7 @@ impl Shell {
             .child(branch_button)
             .child(scope_button)
             .child(div().flex_1().min_w_0())
-            .child(sync_button)
+            .children(sync_button)
             .child(more)
             .into_any_element()
     }
@@ -619,6 +665,25 @@ impl Shell {
                     .p_1()
                     .flex()
                     .flex_col();
+                // Folded Sync comes first, when there is a remote to sync with.
+                let sync = git.model.sync_view();
+                if git.sync_folded.get() && sync.remote.is_some() {
+                    let enabled = sync.enabled;
+                    list = list.child(
+                        item(
+                            "git-sync-item".into(),
+                            Some("refresh"),
+                            "Sync changes".into(),
+                        )
+                        .when(!enabled, |d| d.opacity(0.5))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.close_git_menu(cx);
+                            if enabled {
+                                this.git_sync(pc_git::SyncAction::Sync, None, cx);
+                            }
+                        })),
+                    );
+                }
                 // "Fetch from <remote>" with its URL under it (`SyncActions`).
                 for remote in git.model.remotes() {
                     let r = remote.clone();
@@ -706,7 +771,7 @@ impl Shell {
     }
 
     /// The panel body: the stacked file list and the commit box, or a state line.
-    pub(crate) fn git_body(&self, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn git_body(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let p = &Ui::get(cx).palette;
         let git = &self.git_panel;
         let centered = |content: AnyElement| {
@@ -743,6 +808,8 @@ impl Shell {
             );
         }
         let files = git.files();
+        let ch =
+            crate::git_diff::ch_width(&SharedString::from(Ui::get(cx).fonts.mono.clone()), window);
         if git.model.entries().is_empty() {
             return clean_state(p);
         }
@@ -756,7 +823,7 @@ impl Shell {
         } else {
             let rows = files
                 .iter()
-                .map(|f| self.git_file(f, cx))
+                .map(|f| self.git_file(f, ch, cx))
                 .collect::<Vec<_>>();
             div()
                 .id("git-files")
@@ -777,7 +844,7 @@ impl Shell {
     }
 
     /// `MultiFileDiffEntry`'s header row and, when open, its body.
-    fn git_file(&self, file: &GitStatusFile, cx: &Context<Self>) -> AnyElement {
+    fn git_file(&self, file: &GitStatusFile, ch: f32, cx: &Context<Self>) -> AnyElement {
         let p = &Ui::get(cx).palette;
         let git = &self.git_panel;
         let expanded = git.is_expanded(&file.path);
@@ -870,24 +937,32 @@ impl Shell {
                     .when_some(stage_label(git.scope, file), |d, label| {
                         d.child(div().typo(Typo::Micro).text_color(muted).child(label))
                     })
-                    .when_some(stat, |d, s| {
-                        d.child(
-                            div()
-                                .flex()
-                                .gap_1()
-                                .typo(Typo::Meta)
-                                .child(
-                                    div()
-                                        .text_color(p.c("status-success"))
-                                        .child(format!("+{}", s.insertions)),
-                                )
-                                .child(
-                                    div()
-                                        .text_color(p.c("status-error"))
-                                        .child(format!("-{}", s.deletions)),
-                                ),
-                        )
-                    }),
+                    // `formatDiffTotals`: zero counts are left out, and both zero shows nothing.
+                    .when_some(
+                        stat.filter(|s| s.insertions > 0 || s.deletions > 0),
+                        |d, s| {
+                            d.child(
+                                div()
+                                    .flex()
+                                    .gap_1()
+                                    .typo(Typo::Meta)
+                                    .when(s.insertions > 0, |d| {
+                                        d.child(
+                                            div()
+                                                .text_color(p.c("status-success"))
+                                                .child(format!("+{}", s.insertions)),
+                                        )
+                                    })
+                                    .when(s.deletions > 0, |d| {
+                                        d.child(
+                                            div()
+                                                .text_color(p.c("status-error"))
+                                                .child(format!("-{}", s.deletions)),
+                                        )
+                                    }),
+                            )
+                        },
+                    ),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.git_panel.toggle_file(&path);
@@ -907,18 +982,109 @@ impl Shell {
                 d.child(
                     div()
                         .bg(p.c("background"))
-                        .child(
-                            div()
-                                .px_3()
-                                .py_2()
-                                .typo(Typo::Meta)
-                                .text_color(muted)
-                                .child("The diff view is coming in the next build."),
-                        )
+                        .child(self.diff_body(file, ch, cx))
                         .child(self.file_actions(file, cx)),
                 )
             })
             .into_any_element()
+    }
+
+    /// The opened file's diff, or its loading, failed or large state.
+    fn diff_body(&self, file: &GitStatusFile, ch: f32, cx: &Context<Self>) -> AnyElement {
+        use crate::git_diff::DiffState;
+        let ui = Ui::get(cx);
+        let p = &ui.palette;
+        let git = &self.git_panel;
+        let source = crate::git_diff::source_for(git.scope);
+        let state = git.diffs.get(&file.path, source).map(|e| &e.state);
+        // `flex flex-col items-center gap-2 px-4 py-8 text-sm text-muted-foreground`
+        let notice = || {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py_8()
+                .text_size(px(14.))
+                .text_color(p.c("muted-foreground"))
+        };
+        let link = |id: String, label: &'static str| {
+            div()
+                .id(SharedString::from(id))
+                .cursor_pointer()
+                .typo(Typo::UiLabel)
+                .text_color(p.c("primary"))
+                .hover(|s| s.underline())
+                .child(label)
+        };
+        match state {
+            Some(DiffState::Ready(d)) => {
+                let changed = d.file.stats().changed_lines();
+                if changed > crate::git_diff::LARGE_DIFF && !git.forced.contains(&file.path) {
+                    let path = file.path.clone();
+                    return notice()
+                        .child(
+                            div()
+                                .typo(Typo::UiLabel)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.c("foreground"))
+                                .child(format!("Large diff ({changed} changed lines)")),
+                        )
+                        .child(div().typo(Typo::Meta).child(
+                            "Rendering may be slow. You can still view the diff by clicking below.",
+                        ))
+                        .child(
+                            link(format!("git-force-{}", file.path), "Render anyway").on_click(
+                                cx.listener(move |this, _, _, cx| {
+                                    this.git_panel.forced.insert(path.clone());
+                                    cx.notify();
+                                }),
+                            ),
+                        )
+                        .into_any_element();
+                }
+                crate::git_diff::unified(
+                    d,
+                    ch,
+                    &SharedString::from(ui.fonts.mono.clone()),
+                    &SharedString::from(ui.fonts.sans.clone()),
+                    p,
+                )
+            }
+            Some(DiffState::Failed(message)) => {
+                let path = file.path.clone();
+                notice()
+                    .child(
+                        div()
+                            .typo(Typo::UiLabel)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.c("foreground"))
+                            .child("Failed to load diff"),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(512.))
+                            .typo(Typo::Meta)
+                            .child(message.clone()),
+                    )
+                    .child(
+                        link(format!("git-retry-{}", file.path), "Retry").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.git_panel.diffs.retry(&path, source);
+                                cx.notify();
+                            },
+                        )),
+                    )
+                    .into_any_element()
+            }
+            _ => notice()
+                .flex_row()
+                .justify_center()
+                .child(pc_ui::WorkingMark::new(p.c("muted-foreground")).box_size(16.))
+                .child("Loading diff...")
+                .into_any_element(),
+        }
     }
 
     /// `FileDiffActions`: Unstage for a staged file; otherwise Revert then Stage (naming the

@@ -1711,6 +1711,7 @@ impl Shell {
         let created = std::mem::take(&mut live.created);
         let branch_replies = std::mem::take(&mut live.branch_replies);
         let git_ops = std::mem::take(&mut live.git_ops);
+        let git_diffs = std::mem::take(&mut live.git_diffs);
         let worktree_done = std::mem::take(&mut live.worktree_done);
         let prepared = std::mem::take(&mut live.prepared);
         let uploads = std::mem::take(&mut live.uploads);
@@ -1725,6 +1726,9 @@ impl Shell {
         }
         for reply in git_ops {
             self.on_git_op(reply, window, cx);
+        }
+        for reply in git_diffs {
+            self.on_git_diff(reply, cx);
         }
         for done in worktree_done {
             self.on_worktree_done(done, cx);

@@ -41,6 +41,7 @@ mod file_icons;
 mod folder_cycle;
 mod frame_log;
 mod git_changes;
+mod git_diff;
 mod git_panel;
 mod header;
 mod icons;
