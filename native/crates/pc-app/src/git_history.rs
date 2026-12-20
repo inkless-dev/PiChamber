@@ -29,6 +29,15 @@ pub enum HistoryMode {
     Graph,
 }
 
+/// `HISTORY_DIFF_LARGE_CHANGED_LINES`: bigger diffs wait for "Render anyway".
+const LARGE_DIFF: u64 = 500;
+
+enum FileDiff {
+    Loading,
+    Ready(std::sync::Arc<crate::git_diff::LoadedDiff>),
+    Error,
+}
+
 pub struct HistoryDialog {
     pub mode: HistoryMode,
     folder: String,
@@ -50,6 +59,10 @@ pub struct HistoryDialog {
     busy: Option<String>,
     reset_choice: Option<String>,
     branch_here: Option<(String, Entity<InputState>)>,
+    /// Per-file diffs inside commits, keyed by (commit, path).
+    open_diffs: HashSet<(String, String)>,
+    file_diffs: HashMap<(String, String), FileDiff>,
+    forced: HashSet<(String, String)>,
     scroll: (gpui_kit::ScrollHandle, pc_ui::smooth_scroll::SmoothScroll),
 }
 
@@ -76,6 +89,9 @@ impl Shell {
             busy: None,
             reset_choice: None,
             branch_here: None,
+            open_diffs: HashSet::new(),
+            file_diffs: HashMap::new(),
+            forced: HashSet::new(),
             scroll: Default::default(),
         });
         self.load_history(cx);
@@ -165,6 +181,191 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// `toggleFileDiff`: open or close a file's diff, loading it the first time (a failed
+    /// load tries again; a large one waits for Render anyway).
+    fn toggle_file_diff(&mut self, hash: String, file: CommitFileEntry, cx: &mut Context<Self>) {
+        let Some(h) = self.history.as_mut() else {
+            return;
+        };
+        let key = (hash.clone(), file.path.clone());
+        if file.change_type == "R" || file.is_binary {
+            if !h.open_diffs.remove(&key) {
+                h.open_diffs.insert(key);
+            }
+            cx.notify();
+            return;
+        }
+        let cached = h.file_diffs.get(&key);
+        if h.open_diffs.contains(&key) && !matches!(cached, None | Some(FileDiff::Error)) {
+            h.open_diffs.remove(&key);
+            cx.notify();
+            return;
+        }
+        h.open_diffs.insert(key.clone());
+        let ready = matches!(cached, Some(FileDiff::Ready(_) | FileDiff::Loading));
+        let large = file.insertions + file.deletions > LARGE_DIFF && !h.forced.contains(&key);
+        if !ready && !large {
+            self.load_file_diff(key, cx);
+        }
+        cx.notify();
+    }
+
+    fn load_file_diff(&mut self, key: (String, String), cx: &mut Context<Self>) {
+        let (Some(live), Some(h)) = (self.live.as_ref(), self.history.as_mut()) else {
+            return;
+        };
+        h.file_diffs.insert(key.clone(), FileDiff::Loading);
+        let http = live.http().clone();
+        let folder = h.folder.clone();
+        let (hash, path) = key.clone();
+        let task = cx.background_spawn(async move {
+            http.git_commit_file_diff(&folder, &hash, &path, false)
+                .ok()
+                .map(|d| {
+                    let patch = pc_diff::patch_from_texts(&path, &d.original, &d.modified, 3);
+                    std::sync::Arc::new(crate::git_diff::prepare(&path, &patch))
+                })
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some(h) = this.history.as_mut() {
+                    h.file_diffs
+                        .insert(key, result.map_or(FileDiff::Error, FileDiff::Ready));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A changed file's row and, open, its diff (`max-h-[400px]`, scrolling).
+    fn commit_file(
+        &self,
+        h: &HistoryDialog,
+        hash: &str,
+        f: &CommitFileEntry,
+        ch: f32,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let ui = Ui::get(cx);
+        let p = ui.palette.clone();
+        let key = (hash.to_owned(), f.path.clone());
+        let open = h.open_diffs.contains(&key);
+        let sidebar = p.c("sidebar");
+        let row = {
+            let (hash, file) = (hash.to_owned(), f.clone());
+            div()
+                .id(SharedString::from(format!("commit-file-{hash}-{}", f.path)))
+                .cursor_pointer()
+                .rounded(px(4.))
+                .when(open, |d| d.bg(sidebar.opacity(0.9)))
+                .when(!open, |d| d.hover(move |s| s.bg(sidebar.opacity(0.4))))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_file_diff(hash.clone(), file.clone(), cx)
+                }))
+                .child(file_row(f, open, &p))
+        };
+        let note = |text: String| {
+            div()
+                .px_3()
+                .py_2()
+                .text_size(px(14.))
+                .text_color(p.c("muted-foreground"))
+                .child(text)
+                .into_any_element()
+        };
+        let body: Option<AnyElement> = open.then(|| {
+            let changed = f.insertions + f.deletions;
+            if f.change_type == "R" {
+                note("Renamed file — diff not supported".into())
+            } else if f.is_binary {
+                note("Binary file — no diff available".into())
+            } else if changed > LARGE_DIFF && !h.forced.contains(&key) {
+                let k = key.clone();
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_1()
+                    .px_3()
+                    .py_2()
+                    .child(
+                        div()
+                            .typo(Typo::UiLabel)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child(format!("Large diff ({changed} changed lines)")),
+                    )
+                    .child(
+                        div()
+                            .typo(Typo::Meta)
+                            .text_color(p.c("muted-foreground"))
+                            .child("Rendering may be slow. You can still view the diff by clicking below."),
+                    )
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("render-anyway-{hash}-{}", f.path)))
+                            .typo(Typo::Meta)
+                            .text_color(p.c("primary"))
+                            .cursor_pointer()
+                            .hover(|s| s.underline())
+                            .child("Render anyway")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Some(h) = this.history.as_mut() {
+                                    h.forced.insert(k.clone());
+                                }
+                                this.load_file_diff(k.clone(), cx);
+                            })),
+                    )
+                    .into_any_element()
+            } else {
+                match h.file_diffs.get(&key) {
+                    None | Some(FileDiff::Loading) => note("Loading diff...".into()),
+                    Some(FileDiff::Error) => {
+                        let (hash, file) = (hash.to_owned(), f.clone());
+                        div()
+                            .id(SharedString::from(format!("diff-retry-{hash}-{}", f.path)))
+                            .px_3()
+                            .py_2()
+                            .text_size(px(14.))
+                            .text_color(p.c("muted-foreground"))
+                            .cursor_pointer()
+                            .child("Failed to load diff. Click to retry.")
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_file_diff(hash.clone(), file.clone(), cx)
+                            }))
+                            .into_any_element()
+                    }
+                    Some(FileDiff::Ready(d)) => {
+                        let mono = SharedString::from(ui.fonts.mono.clone());
+                        let sans = SharedString::from(ui.fonts.sans.clone());
+                        div()
+                            .id(SharedString::from(format!("diff-{hash}-{}", f.path)))
+                            .max_h(px(400.))
+                            .overflow_y_scroll()
+                            .child(crate::git_diff::unified(d, ch, &mono, &sans, &p))
+                            .into_any_element()
+                    }
+                }
+            }
+        });
+        div()
+            .flex()
+            .flex_col()
+            .child(row)
+            .children(body.map(|b| {
+                div()
+                    .mx_2()
+                    .mb_1()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(p.c("border/40"))
+                    .overflow_hidden()
+                    .child(b)
+            }))
+            .into_any_element()
     }
 
     /// A Graph action was confirmed: run it, then reload what it changed.
@@ -450,6 +651,8 @@ impl Shell {
     pub(crate) fn render_history(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let h = self.history.as_ref()?;
         let p = Ui::get(cx).palette.clone();
+        let ch =
+            crate::git_diff::ch_width(&SharedString::from(Ui::get(cx).fonts.mono.clone()), window);
         let backdrop = gpui_kit::hsla(0., 0., 0., if p.dark { 0.4 } else { 0.25 });
         let height = f32::from(window.viewport_size().height) * 0.9 - 32.;
         let title = match h.mode {
@@ -505,7 +708,7 @@ impl Shell {
                     if i > 0 {
                         list = list.child(div().h(px(1.)).bg(p.c("border/60")));
                     }
-                    list = list.child(self.commit_row(h, entry, cx));
+                    list = list.child(self.commit_row(h, entry, ch, cx));
                 }
                 if commits.len() as u32 >= h.max_count {
                     list = list.child(
@@ -617,7 +820,13 @@ impl Shell {
 
     /// `HistoryCommitRow`: the dot, the subject, `author · date · hash` and Copy SHA; open, the
     /// changed files.
-    fn commit_row(&self, h: &HistoryDialog, entry: &GitLogEntry, cx: &Context<Self>) -> AnyElement {
+    fn commit_row(
+        &self,
+        h: &HistoryDialog,
+        entry: &GitLogEntry,
+        ch: f32,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let p = Ui::get(cx).palette.clone();
         let expanded = h.expanded.contains(&entry.hash);
         let hash = entry.hash.clone();
@@ -743,7 +952,7 @@ impl Shell {
                     Some(Ok(files)) if !files.is_empty() => {
                         let mut list = div().flex().flex_col().gap(px(2.)).py_2();
                         for f in files {
-                            list = list.child(file_row(f, &p));
+                            list = list.child(self.commit_file(h, &entry.hash, f, ch, cx));
                         }
                         list.into_any_element()
                     }
@@ -783,7 +992,7 @@ impl Shell {
 }
 
 /// A changed file: its change letter in the status colour, the path, `+a/-d` or Binary.
-fn file_row(f: &CommitFileEntry, p: &pc_ui::Palette) -> impl IntoElement {
+fn file_row(f: &CommitFileEntry, open: bool, p: &pc_ui::Palette) -> impl IntoElement {
     let tone = match f.change_type.as_str() {
         "A" => p.c("status-success"),
         "D" => p.c("status-error"),
@@ -840,6 +1049,15 @@ fn file_row(f: &CommitFileEntry, p: &pc_ui::Palette) -> impl IntoElement {
                         .child(format!("-{}", f.deletions)),
                 )
         })
+        .child(
+            pc_ui::Icon::new(if open {
+                "arrow-down-s"
+            } else {
+                "arrow-right-s"
+            })
+            .size(12.)
+            .color(p.c("muted-foreground")),
+        )
 }
 
 fn centered(text: String, p: &pc_ui::Palette) -> AnyElement {

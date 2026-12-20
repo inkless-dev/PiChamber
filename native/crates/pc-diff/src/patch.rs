@@ -50,6 +50,21 @@ fn has_unified_header(patch: &str) -> bool {
     false
 }
 
+/// A unified patch of `original` to `modified` with `context` lines around each change, as
+/// git would print it (for diffs the server sends as two file versions, such as a commit's).
+pub fn patch_from_texts(path: &str, original: &str, modified: &str, context: usize) -> String {
+    let diff = similar::TextDiff::from_lines(original, modified);
+    let mut out = format!("--- a/{path}\n+++ b/{path}\n");
+    for hunk in diff.unified_diff().context_radius(context).iter_hunks() {
+        let text = hunk.to_string();
+        out.push_str(&text);
+        if !text.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// `withPatchHeader`.
 pub fn with_patch_header(file: &str, patch: &str) -> String {
     if patch.trim().is_empty() || patch.starts_with("diff --git ") || has_unified_header(patch) {
@@ -340,4 +355,18 @@ pub fn split_patch_into_hunks(patch: &str) -> Vec<String> {
 /// `extractHunkPatch`: the standalone patch for hunk `index`.
 pub fn extract_hunk_patch(patch: &str, index: usize) -> Option<String> {
     split_patch_into_hunks(patch).into_iter().nth(index)
+}
+
+#[cfg(test)]
+mod from_texts_tests {
+    use super::*;
+
+    #[test]
+    fn a_patch_from_two_texts_parses_back() {
+        let patch = patch_from_texts("a.txt", "one\ntwo\nthree\n", "one\n2\nthree\nfour\n", 3);
+        assert!(patch.starts_with("--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,4 @@"));
+        let file = crate::parse_patch(&patch).into_iter().next().unwrap();
+        assert_eq!(file.stats().additions, 2);
+        assert_eq!(file.stats().deletions, 1);
+    }
 }

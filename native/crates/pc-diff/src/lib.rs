@@ -25,8 +25,8 @@ pub use intraline::{IntralineCache, LineDiffType, LineRanges, line_ranges};
 pub use model::{ChangeKind, DiffStats, FileDiff, Group, Hunk, Side};
 pub use parse::{parse_patch, parse_patch_arc};
 pub use patch::{
-    extract_hunk_patch, file_diff_from_patch, is_binary_patch, split_patch_into_hunks,
-    trim_patch_context,
+    extract_hunk_patch, file_diff_from_patch, is_binary_patch, patch_from_texts,
+    split_patch_into_hunks, trim_patch_context,
 };
 pub use rows::{
     BuildOptions, DiffRows, DiffStyle, ExpandButtons, ExpandDirection, ExpandedRegion,
