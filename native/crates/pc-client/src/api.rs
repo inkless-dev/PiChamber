@@ -245,6 +245,23 @@ impl HttpClient {
         )
     }
 
+    /// `POST /api/pi/sessions/:id/discard-draft[?directory=]` (`discardDraftSession`): stop a
+    /// draft session that was never sent to. `true` when the server discarded one.
+    pub fn discard_draft(
+        &self,
+        session_id: &str,
+        directory: Option<&str>,
+    ) -> Result<bool, ClientError> {
+        let result: Option<serde_json::Value> = self.json(
+            Method::Post,
+            &session_path(session_id, "/discard-draft"),
+            &dir_query(directory),
+            NO_BODY,
+            CallOptions::default(),
+        )?;
+        Ok(result.is_some_and(|v| v["discarded"] == serde_json::Value::Bool(true)))
+    }
+
     /// `POST /api/pi/sessions/:id/model` (204).
     pub fn set_model(&self, session_id: &str, model: &ModelRef) -> Result<(), ClientError> {
         let body = SetModelInput {

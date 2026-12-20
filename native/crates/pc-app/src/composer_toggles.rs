@@ -75,7 +75,7 @@ pub enum ControlValue {
 }
 
 impl ControlValue {
-    fn json(&self) -> Option<Value> {
+    pub(crate) fn json(&self) -> Option<Value> {
         match self {
             Self::Bool(b) => Some(Value::Bool(*b)),
             Self::Text(s) => Some(Value::String(s.clone())),
@@ -453,18 +453,15 @@ fn pill(
         })
 }
 
-/// The row of pills after the model and thinking triggers (`ml-1.5`, `gap-x-1`).
+/// The row of pills after the model and thinking triggers (`ml-1.5`, `gap-x-1`), for the
+/// open session or the draft: its toggles, and its controls with the value each shows.
 pub fn render(
-    session: &str,
-    directory: &str,
-    state: &mut State,
-    controls: &[ComposerControl],
+    toggles: Vec<(ToggleItem, bool)>,
+    controls: &[(ComposerControl, ControlValue)],
     ui: &crate::model_controls::Controls,
     cx: &Context<Shell>,
 ) -> Option<impl IntoElement + use<>> {
     let p = &Ui::get(cx).palette;
-    let now = Instant::now();
-    let toggles = state.toggles(session, directory);
     if toggles.is_empty() && controls.is_empty() {
         return None;
     }
@@ -490,11 +487,11 @@ pub fn render(
                 .into_any_element(),
         );
     }
-    for c in controls {
+    for (c, shown) in controls {
         if matches!(c.kind, ComposerControlKind::Unknown) {
             continue;
         }
-        let shown = state.shown(session, c, now);
+        let shown = shown.clone();
         let on = matches!(c.kind, ComposerControlKind::Toggle { .. })
             && shown == ControlValue::Bool(true);
         let look = match c.kind {

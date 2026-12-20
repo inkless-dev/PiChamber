@@ -11,6 +11,7 @@ pub mod fonts;
 #[rustfmt::skip]
 mod icons_gen;
 pub mod icon;
+pub mod middle_truncate;
 pub mod motion;
 pub mod palette;
 pub mod popover;

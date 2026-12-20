@@ -12,6 +12,8 @@ pub const DRAFT_KEY: &str = "\u{0}draft";
 /// An open draft.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Draft {
+    /// `newSessionDraft.id`: a new draft gets a new one, moving it keeps it.
+    pub id: String,
     /// Where the session will run (`directoryOverride`, else the focused folder, else `~`).
     pub directory: String,
     /// A create is in flight; further sends wait for it.
@@ -32,7 +34,13 @@ pub struct Draft {
 impl Draft {
     /// `resolveDraftDefaultDirectory`: the focused folder, else the server's home.
     pub fn new(focused_directory: Option<&str>) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
         Self {
+            id: format!("draft-{ms}-{n}"),
             directory: focused_directory
                 .filter(|d| !d.is_empty())
                 .unwrap_or(GLOBAL_SESSION_DIRECTORY)
@@ -70,11 +78,18 @@ pub struct Then {
     /// A New worktree send (`worktreeCreationReceipt`): the session is made in the background
     /// and not opened; its prompt settles the task.
     pub task: Option<TaskSend>,
+    /// The draft it came from and the draft session it adopts, if any: the draft's switches
+    /// and control picks go to the session before the first send.
+    pub draft: Option<(String, Option<String>)>,
 }
 
 impl From<FirstSend> for Then {
     fn from(first: FirstSend) -> Self {
-        Self { first, task: None }
+        Self {
+            first,
+            task: None,
+            draft: None,
+        }
     }
 }
 

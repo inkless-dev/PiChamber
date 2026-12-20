@@ -24,8 +24,11 @@ mod context_usage;
 mod dialog_dock;
 mod draft;
 mod draft_branch;
+mod draft_runtime;
 mod draft_starters;
+mod draft_switches;
 mod draft_view;
+mod draft_wiring;
 mod file_icons;
 mod frame_log;
 mod git_changes;
@@ -51,6 +54,7 @@ mod shell;
 mod sidebar;
 mod starter_chips;
 mod starters_io;
+mod theme_prefs;
 mod timeline;
 mod toast;
 mod worktree_tasks;
@@ -166,6 +170,7 @@ fn main() {
         let toasts = args.toasts;
         let (server, session) = (args.server.clone(), args.session.clone());
         let has_detail = args.detail.is_some();
+        let theme_locked = args.theme.is_some();
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -183,6 +188,8 @@ fn main() {
                 cx.new(|cx| {
                     let mut shell =
                         shell::Shell::new(model::ShellModel::demo(), transcript, window, cx);
+                    // `--theme` wins over the settings' theme.
+                    shell.theme_locked = theme_locked;
                     if let Some(base) = server.as_deref() {
                         shell.connect(base, None);
                         if let Some(id) = session.clone() {

@@ -52,6 +52,10 @@ pub struct Shell {
     pending_scroll: Option<f32>,
     /// The composer's model and thinking controls.
     pub(crate) controls: crate::model_controls::Controls,
+    /// The draft session runtime and remembered controls.
+    pub(crate) draft_rt: crate::draft_wiring::DraftWiring,
+    /// `--theme` was given: the settings' theme is not applied.
+    pub(crate) theme_locked: bool,
     /// The starter picker's search box.
     pub(crate) starter_search: Entity<InputState>,
     /// The draft folder and project the starters last loaded for.
@@ -156,6 +160,9 @@ impl Shell {
             }
         })
         .detach();
+        // System theme mode follows the OS: redraw (and re-resolve) when it flips.
+        cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+            .detach();
         // The web UI autofocuses the composer when a session opens.
         composer.update(cx, |state, cx| state.focus(window, cx));
         let controls = crate::model_controls::Controls::new(window, cx);
@@ -224,6 +231,8 @@ impl Shell {
             controls,
             starter_search,
             starters_for: None,
+            theme_locked: false,
+            draft_rt: crate::draft_wiring::DraftWiring::restore(restored.remembered.clone()),
             autocomplete: Default::default(),
             row_menu: None,
             queue: crate::queue_wiring::QueueState::with_queue(restored.queue),
@@ -312,12 +321,14 @@ impl Shell {
             .controls
             .choices
             .effective(&id, model.as_ref(), thinking.as_ref(), providers);
+        // React adopts a session's model only when the catalog lists it
+        // (`tryApplyModelSelection`); `unknown/unknown` stays "Select model" with the pencil.
+        let unlisted = e
+            .model
+            .as_ref()
+            .is_some_and(|m| live.providers.is_some() && selection::find(providers, m).is_none());
         let label = match &e.model {
-            // React adopts a session's model only when the catalog lists it
-            // (`tryApplyModelSelection`); `unknown/unknown` stays "Select model".
-            Some(m) if live.providers.is_some() && selection::find(providers, m).is_none() => {
-                "Select model".into()
-            }
+            Some(_) if unlisted => "Select model".into(),
             Some(m) if live.providers.is_some() => selection::display_name(providers, m),
             // Until the catalog loads: the footer's id-derived name.
             Some(m) => timeline::model_label(&m.model_id),
@@ -332,6 +343,7 @@ impl Shell {
         let logo = e
             .model
             .as_ref()
+            .filter(|_| !unlisted)
             .and_then(|m| self.icons.logo(&m.provider_id, dark));
         Some(crate::model_controls::View {
             model: e.model,
@@ -346,6 +358,7 @@ impl Shell {
     pub fn connect(&mut self, base: &str, token: Option<pc_client::Secret>) {
         let wake = self.wake.clone();
         let live = Live::connect(base, token, Box::new(move || wake()));
+        self.draft_rt.connect(base);
         self.model = live.shell_model(&self.model);
         self.live = Some(live);
     }
@@ -405,6 +418,9 @@ impl Shell {
         item: &crate::composer_toggles::ToggleItem,
         cx: &mut Context<Self>,
     ) {
+        if self.draft_open() {
+            return self.flip_draft_toggle(item, cx);
+        }
         let Some(session) = self.selected_session() else {
             return;
         };
@@ -421,6 +437,9 @@ impl Shell {
         choice: Option<crate::composer_toggles::ControlValue>,
         cx: &mut Context<Self>,
     ) {
+        if self.draft_open() {
+            return self.pick_draft_control(control, choice, cx);
+        }
         let Some(session) = self.selected_session() else {
             return;
         };
@@ -465,6 +484,11 @@ impl Shell {
     /// The open control list's element, if a control list is open.
     fn control_list(&mut self, cx: &Context<Self>) -> Option<gpui_kit::AnyElement> {
         let id = self.controls.open_control.clone()?;
+        if self.draft_open() {
+            let (_, controls) = self.draft_pills()?;
+            let (control, shown) = controls.into_iter().find(|(c, _)| c.id == id)?;
+            return Some(crate::composer_toggles::list(&control, &shown, cx));
+        }
         let session = self.selected_session()?;
         let live = self.live.as_mut()?;
         let control = live
@@ -1022,9 +1046,11 @@ impl Shell {
                     send.title,
                     send.model,
                     send.thinking,
+                    None,
                     crate::draft::Then {
                         first: send.first,
                         task,
+                        draft: None,
                     },
                 );
             }
@@ -1413,6 +1439,10 @@ impl Shell {
             return;
         };
         live.ensure_composer_data();
+        // The draft's folder's plugin switches.
+        if let Some((folder, _)) = &starters_scope {
+            live.ensure_plugins(folder);
+        }
         // `useDraftStarters`' effects: the draft folder's prompts, and its project's starters
         // whenever the project changes.
         if let Some((folder, project)) = &starters_scope
@@ -1424,6 +1454,20 @@ impl Shell {
         }
         let drained = live.drain(true);
         crate::frame_log::drain(None, drained.remaining);
+        if !self.theme_locked
+            && let Some(prefs) = &live.theme_prefs
+        {
+            let system_dark = matches!(
+                window.appearance(),
+                gpui_kit::WindowAppearance::Dark | gpui_kit::WindowAppearance::VibrantDark
+            );
+            let theme = prefs.resolve(&live.themes, system_dark);
+            if theme.metadata.id != pc_ui::Ui::get(cx).palette.theme_id {
+                log::info!("theme: {}", theme.metadata.id);
+                pc_ui::Ui::set_theme(theme, cx);
+                crate::composer::sync_editor_theme(cx);
+            }
+        }
         if directory != self.git_for {
             self.git_for = directory.clone();
             if let Some(directory) = &directory {
@@ -1458,6 +1502,7 @@ impl Shell {
         let created = std::mem::take(&mut live.created);
         let branch_replies = std::mem::take(&mut live.branch_replies);
         let worktree_done = std::mem::take(&mut live.worktree_done);
+        let prepared = std::mem::take(&mut live.prepared);
         for notice in notices {
             self.show_notice(notice, window, cx);
         }
@@ -1470,6 +1515,10 @@ impl Shell {
         for done in worktree_done {
             self.on_worktree_done(done, cx);
         }
+        for done in prepared {
+            self.on_prepared(done, cx);
+        }
+        self.drive_draft(cx);
         let Some(live) = self.live.as_mut() else {
             return;
         };
@@ -2078,30 +2127,59 @@ impl Shell {
             return;
         };
         draft.creating = true;
-        let directory = draft.directory.clone();
+        self.composer
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.send_from_draft(first, cx);
+        cx.notify();
+    }
+
+    /// The create itself: it adopts the draft's ready draft session, if any
+    /// (`consumeDraftRuntime`), with the draft session's own model when an extension chose
+    /// one the composer does not list.
+    pub(crate) fn create_draft_session(
+        &mut self,
+        first: crate::draft::FirstSend,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self.draft.as_ref() else {
+            return;
+        };
+        let (draft_id, directory) = (draft.id.clone(), draft.directory.clone());
+        let (consumed, effects) = self.draft_rt.rt.consume(&draft_id, Some(&directory));
         let Some(live) = self.live.as_mut() else {
             return;
         };
+        for effect in effects {
+            live.draft_call(effect);
+        }
         let providers = live.providers.as_deref().unwrap_or(&[]);
         let effective =
             self.controls
                 .choices
                 .effective(crate::draft::DRAFT_KEY, None, None, providers);
+        let (model, thinking) = match consumed.as_ref().and_then(|c| c.runtime_selection.clone()) {
+            Some((model, thinking)) => (Some(model), thinking),
+            None => (effective.model, effective.thinking),
+        };
         let title = match &first {
             crate::draft::FirstSend::Prompt(text) => {
                 Some(crate::draft::derive_session_title(text, 50)).filter(|t| !t.is_empty())
             }
             crate::draft::FirstSend::Shell { .. } => None,
         };
+        let adopted = consumed.map(|c| c.session_id);
         live.create_session(
             &directory,
             title,
-            effective.model,
-            effective.thinking,
-            first.into(),
+            model,
+            thinking,
+            adopted.clone(),
+            crate::draft::Then {
+                first,
+                task: None,
+                draft: Some((draft_id, adopted)),
+            },
         );
-        self.composer
-            .update(cx, |state, cx| state.set_value("", window, cx));
         cx.notify();
     }
 
@@ -2120,7 +2198,7 @@ impl Shell {
             Err((message, then)) if then.task.is_some() => {
                 return self.on_worktree_session(Err(message), then, cx);
             }
-            Ok((id, then)) => Ok((id, then.first)),
+            Ok((id, then)) => Ok((id, then.first, then.draft)),
             Err((message, then)) => Err((message, then.first)),
         };
         let draft_mode = self.input_mode();
@@ -2128,7 +2206,7 @@ impl Shell {
             draft.creating = false;
         }
         match created {
-            Ok((id, first)) => {
+            Ok((id, first, from)) => {
                 let was_open = self.draft_open();
                 self.draft = None;
                 if !was_open {
@@ -2139,28 +2217,20 @@ impl Shell {
                     self.input_mode = (Some(id.clone()), draft_mode);
                 }
                 self.select_session(id.clone(), cx);
-                let Some(live) = self.live.as_mut() else {
-                    return;
-                };
-                match first {
-                    crate::draft::FirstSend::Prompt(text) => {
-                        if let Err(refused) = live.send(
-                            &id,
-                            &text,
-                            pc_protocol::enums::SendKind::Prompt,
-                            (None, None),
-                            None,
-                            None,
-                        ) {
-                            log::warn!("first send refused: {refused:?}");
+                // The draft's switches and control picks reach the session first.
+                if let Some((draft_id, adopted)) = from {
+                    let prepare = self.prepare_for(&id, &draft_id, adopted.as_deref());
+                    if !prepare.switches.is_empty() || !prepare.picks.is_empty() {
+                        if let Some(live) = self.live.as_ref() {
+                            let directory =
+                                live.store.catalog().get(&id).map(|e| e.directory.clone());
+                            live.prepare_session(id, directory, prepare, first);
                         }
+                        cx.notify();
+                        return;
                     }
-                    crate::draft::FirstSend::Shell {
-                        command,
-                        exclude_from_context,
-                    } => live.run_bash(&id, &command, exclude_from_context),
                 }
-                self.jump_to_latest(cx);
+                self.send_first(&id, first, cx);
             }
             Err((message, first)) => {
                 if self.draft_open() && self.composer.read(cx).value().trim().is_empty() {
@@ -2172,6 +2242,84 @@ impl Shell {
                     message.unwrap_or_else(|| "Could not reach the server. Try again.".into());
                 self.toast(crate::toast::ToastKind::Error, &message, None, cx);
             }
+        }
+        cx.notify();
+    }
+
+    /// What the new session `id` takes from draft `draft_id` (`applyDraftSwitches`, then
+    /// `applyDraftControlPicks`, skipping values the session already shows).
+    fn prepare_for(
+        &mut self,
+        id: &str,
+        draft_id: &str,
+        adopted: Option<&str>,
+    ) -> crate::live::Prepare {
+        let picks = self.draft_rt.rt.after_create(draft_id, id, adopted);
+        let Some(live) = self.live.as_mut() else {
+            return crate::live::Prepare::default();
+        };
+        let lists: Vec<_> = live.toggles.plugins.values().cloned().collect();
+        let switches = live.draft_switches.take(draft_id, |plugin, key| {
+            crate::draft_switches::switch_label(&lists, plugin, key)
+        });
+        let before = live
+            .store
+            .transcript(id)
+            .map(|t| t.extensions().controls.clone())
+            .unwrap_or_default();
+        let picks = picks
+            .into_iter()
+            .filter(|(cid, value)| {
+                crate::draft_runtime::needs_apply(before.iter().find(|c| &c.id == cid), value)
+            })
+            .collect();
+        crate::live::Prepare { switches, picks }
+    }
+
+    /// A draft's session took its switches and picks: report what did not, then send.
+    fn on_prepared(&mut self, done: crate::live::Prepared, cx: &mut Context<Self>) {
+        if let Some((title, description)) =
+            crate::draft_switches::failure_toast(&done.failed_switches)
+        {
+            self.toast(
+                crate::toast::ToastKind::Error,
+                &title,
+                Some(description),
+                cx,
+            );
+        }
+        if let Some(title) = crate::draft_runtime::apply_failure_toast(done.failed_picks) {
+            self.toast(crate::toast::ToastKind::Error, title, None, cx);
+        }
+        self.send_first(&done.session, done.first, cx);
+    }
+
+    /// The first message of a session made from the draft.
+    fn send_first(&mut self, id: &str, first: crate::draft::FirstSend, cx: &mut Context<Self>) {
+        let id = id.to_string();
+        {
+            let Some(live) = self.live.as_mut() else {
+                return;
+            };
+            match first {
+                crate::draft::FirstSend::Prompt(text) => {
+                    if let Err(refused) = live.send(
+                        &id,
+                        &text,
+                        pc_protocol::enums::SendKind::Prompt,
+                        (None, None),
+                        None,
+                        None,
+                    ) {
+                        log::warn!("first send refused: {refused:?}");
+                    }
+                }
+                crate::draft::FirstSend::Shell {
+                    command,
+                    exclude_from_context,
+                } => live.run_bash(&id, &command, exclude_from_context),
+            }
+            self.jump_to_latest(cx);
         }
         cx.notify();
     }
@@ -2409,24 +2557,31 @@ impl Render for Shell {
 
         let jump = self.jump_button(window, cx);
         let view = self.controls_view(cx);
-        let pills = self.selected_session().and_then(|session| {
-            let live = self.live.as_mut()?;
-            let directory = live.store.catalog().get(&session)?.directory.clone();
-            let controls: Vec<_> = live
-                .store
-                .transcript(&session)
-                .map(|t| t.extensions().controls.clone())
-                .unwrap_or_default();
-            crate::composer_toggles::render(
-                &session,
-                &directory,
-                &mut live.toggles,
-                &controls,
-                &self.controls,
-                cx,
-            )
-            .map(|e| e.into_any_element())
-        });
+        let pills = match self.draft_pills() {
+            Some((toggles, controls)) => {
+                crate::composer_toggles::render(toggles, &controls, &self.controls, cx)
+                    .map(|e| e.into_any_element())
+            }
+            None => self.selected_session().and_then(|session| {
+                let live = self.live.as_mut()?;
+                let directory = live.store.catalog().get(&session)?.directory.clone();
+                let now = std::time::Instant::now();
+                let controls: Vec<_> = live
+                    .store
+                    .transcript(&session)
+                    .map(|t| t.extensions().controls.clone())
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|c| {
+                        let shown = live.toggles.shown(&session, &c, now);
+                        (c, shown)
+                    })
+                    .collect();
+                let toggles = live.toggles.toggles(&session, &directory);
+                crate::composer_toggles::render(toggles, &controls, &self.controls, cx)
+                    .map(|e| e.into_any_element())
+            }),
+        };
         let triggers = view.as_ref().map(|v| {
             div()
                 .flex()

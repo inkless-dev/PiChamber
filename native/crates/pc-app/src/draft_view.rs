@@ -60,6 +60,24 @@ pub struct Target {
 }
 
 /// `truncateWithEllipsis`.
+/// `MiddleTruncate` capped at `max` characters (`maxWidth: {max}ch`): the head is cut so the
+/// whole label fits, the tail kept.
+fn middle_cut(value: &str, max: usize) -> String {
+    if value.chars().count() <= max {
+        return value.to_string();
+    }
+    match pc_ui::middle_truncate::split_middle_truncation(value) {
+        Some((head, tail)) => {
+            let keep = max.saturating_sub(tail.chars().count() + 1);
+            format!(
+                "{}\u{2026}{tail}",
+                head.chars().take(keep).collect::<String>()
+            )
+        }
+        None => truncate(value, max),
+    }
+}
+
 fn truncate(value: &str, max: usize) -> String {
     if value.chars().count() <= max {
         return value.to_string();
@@ -151,7 +169,8 @@ pub fn target_row(target: Target, ui: &DraftUi, cx: &Context<Shell>) -> AnyEleme
                                     .child("from"),
                             )
                         })
-                        .child(div().min_w_0().truncate().child(branch)),
+                        // `MiddleTruncate`: a branch keeps its distinctive end.
+                        .child(pc_ui::middle_truncate::middle_truncate(branch)),
                     true,
                     cx,
                 )
@@ -228,6 +247,8 @@ fn folder_label(
         ),
     };
     let label = match max {
+        // Worktree labels are branch names; keep their distinctive end visible.
+        Some(max) if worktree => middle_cut(label, max),
         Some(max) => truncate(label, max),
         None => label.to_string(),
     };
@@ -580,5 +601,10 @@ mod tests {
     fn folder_labels_cut_at_twenty_characters() {
         assert_eq!(truncate("demo-repo", 20), "demo-repo");
         assert_eq!(truncate(HOME_LABEL, 20), "Don't work in a fol…");
+        assert_eq!(
+            middle_cut("pichamber/server-browser-playwright", 20),
+            "pichamber\u{2026}playwright"
+        );
+        assert_eq!(middle_cut("short", 20), "short");
     }
 }

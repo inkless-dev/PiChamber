@@ -32,8 +32,85 @@ pub enum SessionOp {
     Delete(pc_sync::DeleteTicket),
 }
 
+/// A draft session call's answer (`draft_runtime`), for the shell to feed back.
+#[derive(Debug)]
+pub enum DraftAnswer {
+    Health {
+        generation: u64,
+        result: Result<RuntimeHealth, ()>,
+    },
+    Created {
+        generation: u64,
+        result: Box<Result<SessionDetailResponse, ()>>,
+    },
+    Control {
+        token: crate::draft_runtime::PickToken,
+        result: Result<bool, crate::draft_runtime::ControlError>,
+    },
+    PushFailed {
+        kind: crate::draft_runtime::PushKind,
+        echo_token: u64,
+        session: String,
+        gone: bool,
+    },
+}
+
+/// What a draft session's stream brought since the shell last looked.
+#[derive(Debug, Default)]
+pub struct DraftInbox {
+    /// The stream restarted or missed events: the draft session is gone (`onReset`).
+    pub reset: bool,
+    /// `draft: true` events, oldest first.
+    pub events: Vec<pc_protocol::events::EventEnvelope>,
+    pub answers: Vec<DraftAnswer>,
+    /// Highest draft event sequence heard (`draftSequence`): a replay is dropped.
+    sequence: Option<u64>,
+}
+
+impl DraftInbox {
+    /// What arrived since the last call; the replay guard stays.
+    pub fn take(&mut self) -> Self {
+        Self {
+            reset: std::mem::take(&mut self.reset),
+            events: std::mem::take(&mut self.events),
+            answers: std::mem::take(&mut self.answers),
+            sequence: self.sequence,
+        }
+    }
+}
+
+/// What a new session takes from its draft before the first send.
+#[derive(Debug, Default)]
+pub struct Prepare {
+    /// Plugin switches flipped in the draft (`applyDraftSwitches`).
+    pub switches: Vec<crate::draft_switches::SwitchWrite>,
+    /// Control values chosen in the draft that the session does not show yet
+    /// (`applyDraftControlPicks`).
+    pub picks: Vec<(String, crate::composer_toggles::ControlValue)>,
+}
+
+/// A prepared session: what to send, and what did not carry over.
+#[derive(Debug)]
+pub struct Prepared {
+    pub session: String,
+    pub first: crate::draft::FirstSend,
+    /// Switches the server took: `(plugin, its overrides for the session)`.
+    pub saved: Vec<(
+        String,
+        std::collections::BTreeMap<String, pc_protocol::plugins::PluginStateValue>,
+    )>,
+    /// Labels of the switches that did not save.
+    pub failed_switches: Vec<String>,
+    /// How many control values did not apply.
+    pub failed_picks: usize,
+}
+
 #[derive(Debug)]
 pub enum Reply {
+    /// A draft session call finished.
+    Draft(DraftAnswer),
+    /// A draft's new session took its switches and picks.
+    Prepared(Box<Prepared>),
     /// A call whose only result is a log line.
     Nothing,
     /// Something for the user to see as a toast (and maybe act on).
@@ -55,6 +132,8 @@ pub enum Reply {
     Runtime(Result<RuntimeHealth, ClientError>),
     /// UI settings carry the sidebar's projects (`projects: [{id, path, label}]`).
     Settings(Result<UiSettings, ClientError>),
+    /// `GET /api/pi/themes`: the server's custom themes.
+    Themes(Result<serde_json::Value, ClientError>),
     /// A folder's prompt templates (`GET /api/pi/resources`), for the draft starters.
     Prompts {
         directory: String,
@@ -174,6 +253,16 @@ pub struct Live {
     pub starters: crate::starters_io::Starters,
     /// The `/` palette's catalog per folder (`catalog_from_server`).
     pub commands: std::collections::HashMap<String, Vec<crate::composer_data::CatalogCommand>>,
+    /// The theme choice from the UI settings; `None` until they load.
+    pub theme_prefs: Option<crate::theme_prefs::Prefs>,
+    /// Built-in and server themes.
+    pub themes: pc_theme::ThemeRegistry,
+    /// Draft sessions ready for their first send; the shell drains them.
+    pub prepared: Vec<Prepared>,
+    /// The draft session's stream events and call answers.
+    pub draft_inbox: DraftInbox,
+    /// Plugin switches flipped in the open draft.
+    pub draft_switches: crate::draft_switches::DraftSwitches,
     /// Plugin toggles and extension controls for the composer.
     pub toggles: crate::composer_toggles::State,
     /// Sends the message queue dispatched (by operation id), awaiting their outcome.
@@ -230,6 +319,11 @@ impl Live {
             worktree_done: Vec::new(),
             toggles: Default::default(),
             starters: Default::default(),
+            draft_switches: Default::default(),
+            draft_inbox: DraftInbox::default(),
+            prepared: Vec::new(),
+            theme_prefs: None,
+            themes: pc_theme::ThemeRegistry::new(),
             commands: std::collections::HashMap::new(),
             mentions: None,
             notices: Vec::new(),
@@ -243,6 +337,15 @@ impl Live {
         };
         live.fetch(|h| Reply::Runtime(h.runtime()));
         live.fetch(|h| Reply::Settings(h.ui_settings()));
+        live.fetch(|h| {
+            Reply::Themes(h.json(
+                pc_client::Method::Get,
+                "/api/pi/themes",
+                &[],
+                None::<&()>,
+                pc_client::CallOptions::default(),
+            ))
+        });
         live.fetch(|h| Reply::Providers(Box::new(h.providers())));
         live
     }
@@ -574,6 +677,7 @@ impl Live {
         title: Option<String>,
         model: Option<ModelRef>,
         thinking: Option<ThinkingLevel>,
+        draft_session_id: Option<String>,
         then: crate::draft::Then,
     ) {
         let input = pc_protocol::rest::SessionCreateInput {
@@ -584,11 +688,73 @@ impl Live {
             thinking,
             engine: None,
             draft: None,
-            draft_session_id: None,
+            draft_session_id,
         };
         self.fetch(move |h| Reply::Created {
             result: Box::new(h.create_session(&input)),
             then,
+        });
+    }
+
+    /// Write the draft's switches to the new session, then run its control picks there, one at
+    /// a time, before the first send (React awaits both). The result lands in `prepared`.
+    pub fn prepare_session(
+        &self,
+        session: String,
+        directory: Option<String>,
+        prepare: Prepare,
+        first: crate::draft::FirstSend,
+    ) {
+        self.fetch(move |h| {
+            let mut done = Prepared {
+                session: session.clone(),
+                first,
+                saved: Vec::new(),
+                failed_switches: Vec::new(),
+                failed_picks: 0,
+            };
+            for w in prepare.switches {
+                let input = pc_protocol::plugins::PluginSessionStateInput {
+                    key: w.key.clone(),
+                    value: Some(w.value),
+                };
+                match h.set_plugin_session_state(&w.plugin, &session, &input) {
+                    Ok(update) => done.saved.push((w.plugin, update.overrides)),
+                    Err(e) => {
+                        log::warn!("draft switch {}.{} for {session}: {e}", w.plugin, w.key);
+                        done.failed_switches.push(w.label);
+                    }
+                }
+            }
+            for (id, value) in prepare.picks {
+                let input = pc_protocol::plugins::ExtensionControlInput {
+                    session_id: session.clone(),
+                    id: id.clone(),
+                    value: value.json(),
+                    client_id: None,
+                    directory: directory.clone(),
+                };
+                let ok = match h.run_extension_control(&input) {
+                    Ok(true) => true,
+                    // Nothing ran: applied if the session shows the value anyway.
+                    Ok(false) => h.session(&session, directory.as_deref()).is_ok_and(|d| {
+                        let after = d
+                            .extras
+                            .extension_controls
+                            .as_deref()
+                            .and_then(|cs| cs.iter().find(|c| c.id == id));
+                        crate::draft_runtime::applied(after, &value)
+                    }),
+                    Err(e) => {
+                        log::warn!("draft control {id} for {session}: {e}");
+                        false
+                    }
+                };
+                if !ok {
+                    done.failed_picks += 1;
+                }
+            }
+            Reply::Prepared(Box::new(done))
         });
     }
 
@@ -859,6 +1025,17 @@ impl Live {
         }
     }
 
+    /// Load `directory`'s plugin list once per connection (a draft's composer switches).
+    pub fn ensure_plugins(&mut self, directory: &str) {
+        if self.requested.insert(format!("dir:{directory}")) {
+            let directory = directory.to_string();
+            self.fetch(move |h| Reply::Plugins {
+                result: Box::new(h.plugins(Some(&directory))),
+                directory,
+            });
+        }
+    }
+
     /// Flip a plugin toggle for `session`: shown now, written on a worker.
     pub fn flip_toggle(&mut self, session: &str, item: &crate::composer_toggles::ToggleItem) {
         let Some((stored, before)) = self.toggles.begin_flip(session, item) else {
@@ -933,6 +1110,11 @@ impl Live {
         let selected = self.store.selected().map(str::to_string);
         for item in items {
             let changes = match item {
+                // A draft session's events stay out of the list and transcripts.
+                Item::Event { event, .. } if event.draft == Some(true) => {
+                    self.on_draft_event(event);
+                    Changes::default()
+                }
                 Item::Event { event, .. } => self.store.apply_event(&event),
                 Item::Reply(reply) => self.on_reply(reply),
                 Item::Opened { reconnect, .. } => {
@@ -951,6 +1133,11 @@ impl Live {
                 }
                 Item::Resync { reason, .. } => {
                     log::info!("stream resync: {reason:?}");
+                    if reason != pc_client::ResyncReason::Malformed {
+                        // Events were lost: the draft may have missed its reports or its end.
+                        self.draft_inbox.reset = true;
+                        self.draft_inbox.sequence = None;
+                    }
                     if let Some(id) = selected.as_deref() {
                         self.fetch_detail(id);
                     }
@@ -971,8 +1158,149 @@ impl Live {
         out
     }
 
+    /// `emitDraftEvent`: only the current daemon lifetime's draft events, each once.
+    fn on_draft_event(&mut self, event: pc_protocol::events::EventEnvelope) {
+        log::debug!("draft event #{} {}", event.sequence, event.name());
+        if let pc_sync::StreamEpoch::Established(epoch) = self.store.epoch() {
+            if event.stream_epoch.as_deref().is_some_and(|e| e != epoch) {
+                return;
+            }
+            if self
+                .draft_inbox
+                .sequence
+                .is_some_and(|s| event.sequence <= s)
+            {
+                return;
+            }
+            self.draft_inbox.sequence = Some(event.sequence);
+        }
+        self.draft_inbox.events.push(event);
+    }
+
+    /// Perform a draft runtime's HTTP effect on a worker; the answer lands in `draft_inbox`.
+    /// Other effects are the shell's.
+    pub fn draft_call(&self, effect: crate::draft_runtime::Effect) {
+        use crate::draft_runtime::{ControlError, Effect, PushKind};
+        let gone =
+            |e: &ClientError| e.code() == Some(&pc_protocol::enums::ErrorCode::InvalidSession);
+        log::debug!("draft: {effect:?}");
+        match effect {
+            Effect::Health { generation } => self.fetch(move |h| {
+                Reply::Draft(DraftAnswer::Health {
+                    generation,
+                    result: h.runtime().map_err(|e| log::warn!("draft health: {e}")),
+                })
+            }),
+            Effect::Create {
+                generation,
+                directory,
+                model,
+                thinking,
+            } => {
+                let input = pc_protocol::rest::SessionCreateInput {
+                    cwd: directory,
+                    parent_id: None,
+                    title: None,
+                    model,
+                    thinking,
+                    engine: None,
+                    draft: Some(true),
+                    draft_session_id: None,
+                };
+                self.fetch(move |h| {
+                    Reply::Draft(DraftAnswer::Created {
+                        generation,
+                        result: Box::new(
+                            h.create_session(&input)
+                                .map_err(|e| log::warn!("draft session: {e}")),
+                        ),
+                    })
+                });
+            }
+            Effect::Discard { session, directory } => self.fetch(move |h| {
+                if let Err(e) = h.discard_draft(&session, Some(&directory)) {
+                    log::info!("discard draft {session}: {e}");
+                }
+                Reply::Nothing
+            }),
+            Effect::SetModel {
+                session,
+                model,
+                echo_token,
+                ..
+            } => self.fetch(move |h| match h.set_model(&session, &model) {
+                Ok(()) => Reply::Nothing,
+                Err(e) => Reply::Draft(DraftAnswer::PushFailed {
+                    kind: PushKind::Model,
+                    echo_token,
+                    gone: gone(&e),
+                    session,
+                }),
+            }),
+            Effect::SetThinking {
+                session,
+                thinking,
+                echo_token,
+                ..
+            } => self.fetch(move |h| match h.set_thinking(&session, &thinking) {
+                Ok(()) => Reply::Nothing,
+                Err(e) => Reply::Draft(DraftAnswer::PushFailed {
+                    kind: PushKind::Thinking,
+                    echo_token,
+                    gone: gone(&e),
+                    session,
+                }),
+            }),
+            Effect::RunControl {
+                session,
+                directory,
+                id,
+                value,
+                pick_token,
+            } => {
+                let input = pc_protocol::plugins::ExtensionControlInput {
+                    session_id: session,
+                    id,
+                    value: value.json(),
+                    client_id: None,
+                    directory: Some(directory),
+                };
+                self.fetch(move |h| {
+                    Reply::Draft(DraftAnswer::Control {
+                        token: pick_token,
+                        result: h.run_extension_control(&input).map_err(|e| {
+                            log::warn!("draft control {}: {e}", input.id);
+                            if gone(&e) {
+                                ControlError::Gone
+                            } else {
+                                ControlError::Other
+                            }
+                        }),
+                    })
+                });
+            }
+            other => log::warn!("draft effect not for Live: {other:?}"),
+        }
+    }
+
     fn on_reply(&mut self, reply: Reply) -> Changes {
         match reply {
+            Reply::Draft(answer) => {
+                self.draft_inbox.answers.push(answer);
+                Changes::default()
+            }
+            Reply::Prepared(done) => {
+                if let Some(own) = self.toggles.overrides.get_mut(&done.session) {
+                    for (plugin, values) in &done.saved {
+                        own.insert(plugin.clone(), values.clone());
+                    }
+                }
+                self.prepared.push(*done);
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
             Reply::Created { result, then } => {
                 let outcome = match *result {
                     Ok(detail) => {
@@ -1021,6 +1349,12 @@ impl Live {
             Reply::Settings(Ok(settings)) => {
                 self.projects = projects_from_settings(&settings);
                 self.starters.apply_settings(&settings);
+                self.theme_prefs = Some(
+                    self.theme_prefs
+                        .clone()
+                        .unwrap_or_default()
+                        .synced(&settings),
+                );
                 self.relist_all();
                 // `WorktreeDiscovery`: sessions in linked worktrees resolve to their project.
                 let roots: Vec<String> =
@@ -1143,6 +1477,25 @@ impl Live {
                         self.mentions = Some((token, rows));
                     }
                     Err(e) => log::warn!("file search: {e}"),
+                }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::Themes(result) => {
+                match result {
+                    Ok(body) => {
+                        let documents = crate::theme_prefs::custom_theme_documents(&body);
+                        for e in self
+                            .themes
+                            .set_custom_json(documents.iter().map(String::as_str))
+                        {
+                            log::warn!("custom theme skipped: {e:#}");
+                        }
+                    }
+                    // React keeps the built-ins only; nothing to retry.
+                    Err(e) => log::warn!("themes: {e}"),
                 }
                 Changes {
                     catalog_changed: true,

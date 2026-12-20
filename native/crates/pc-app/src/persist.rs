@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 
 pub const QUEUE_DOC: &str = "message-queue-store";
 pub const PREFS_DOC: &str = "ui-preferences";
+/// `pichamber:remembered-composer-controls:v1`: what each folder's extensions last declared,
+/// per server (`rememberedControls.ts`).
+pub const REMEMBERED_DOC: &str = "remembered-composer-controls";
 
 /// How long a queued send waits for its delivery-attempt marker to reach disk.
 pub const QUEUE_FLUSH: Duration = Duration::from_secs(2);
@@ -30,6 +33,8 @@ pub struct Persist {
 pub struct Restored {
     pub queue: crate::message_queue::MessageQueue,
     pub ask_before_delete: bool,
+    /// The remembered composer controls document, by server.
+    pub remembered: Value,
 }
 
 impl Persist {
@@ -50,6 +55,7 @@ impl Persist {
         let mut restored = Restored {
             queue: crate::message_queue::MessageQueue::new(),
             ask_before_delete: true,
+            remembered: Value::Null,
         };
         let Some(store) = store else {
             return (persist, restored);
@@ -83,6 +89,10 @@ impl Persist {
                 restored.ask_before_delete = ask;
             }
             persist.last.insert(PREFS_DOC, value);
+        }
+        if let Some(value) = persist.load(&store, REMEMBERED_DOC) {
+            restored.remembered = value.clone();
+            persist.last.insert(REMEMBERED_DOC, value);
         }
         persist.writer = Some(Arc::new(pc_store::Writer::new(store)));
         (persist, restored)
@@ -130,6 +140,11 @@ impl Persist {
             PREFS_DOC,
             json!({ "askBeforeDeletingSession": ask_before_delete }),
         );
+    }
+
+    /// Save the remembered composer controls document (all servers).
+    pub fn save_remembered(&mut self, value: Value) {
+        self.save(REMEMBERED_DOC, value);
     }
 
     /// Waits (on the calling thread) until the queue is on disk; for the send worker, so
