@@ -38,6 +38,9 @@ pub struct Shell {
     pub(crate) panels: crate::context_panel::ContextPanels,
     pub(crate) panel_focus: FocusHandle,
     pub(crate) git_panel: crate::git_panel::GitPanel,
+    /// The Files surface's tree and search, and the file open in its editor.
+    pub(crate) files_panel: crate::files_panel::FilesPanel,
+    pub(crate) file_editor: Option<crate::file_editor::OpenFile>,
     /// The transcript, focused by a click in it, scrolls with the keyboard.
     pub(crate) transcript_focus: FocusHandle,
     /// A keyboard scroll in flight.
@@ -263,6 +266,8 @@ impl Shell {
             panels: crate::context_panel::ContextPanels::restore(&restored.context_panel),
             panel_focus: cx.focus_handle(),
             git_panel: Default::default(),
+            files_panel: Default::default(),
+            file_editor: None,
             transcript_focus: cx.focus_handle(),
             glide: None,
             sidebar_scroll: Default::default(),
@@ -3351,6 +3356,7 @@ impl Render for Shell {
             .on_mouse_move(
                 cx.listener(move |this, e: &gpui_kit::MouseMoveEvent, window, cx| {
                     this.sidebar_drag(f32::from(e.position.x), cx);
+                    this.files_tree_drag(f32::from(e.position.x), cx);
                     let area = this.panel_area(window);
                     this.panel_drag(f32::from(e.position.x), area, cx);
                 }),
@@ -3360,6 +3366,7 @@ impl Render for Shell {
                 cx.listener(|this, _, _, cx| {
                     this.sidebar_drop(cx);
                     this.panel_drop(cx);
+                    this.files_tree_drop();
                     this.reorder_drop(cx);
                 }),
             )

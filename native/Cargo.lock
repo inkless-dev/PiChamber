@@ -5407,6 +5407,7 @@ dependencies = [
  "pc-client",
  "pc-diff",
  "pc-ext",
+ "pc-files",
  "pc-git",
  "pc-markdown",
  "pc-protocol",

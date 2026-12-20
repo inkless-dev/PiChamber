@@ -476,10 +476,18 @@ impl Shell {
         if state.surface == Surface::Git {
             self.git_panel_sync(&folder, window, cx);
         }
+        if state.surface == Surface::Files {
+            self.files_panel.panel_width = layout.content_width;
+            self.files_panel_sync(&folder, window, cx);
+        }
         // The slot is the header less its actions (`gap-1 px-1.5`, two 32 px buttons) and its
         // own `px-1`.
         let slot_width = layout.content_width - 80. - 8.;
-        let slot = (state.surface == Surface::Git).then(|| self.git_header(slot_width, cx));
+        let slot = match state.surface {
+            Surface::Git => Some(self.git_header(slot_width, cx)),
+            Surface::Files => Some(self.files_header(cx)),
+            _ => None,
+        };
         let body = self.panel_body(state.surface, window, cx);
         let p = &Ui::get(cx).palette;
         let (border, background) = (p.c("border"), p.c("background"));
@@ -586,6 +594,9 @@ impl Shell {
     ) -> AnyElement {
         if surface == Surface::Git {
             return self.git_body(_window, cx);
+        }
+        if surface == Surface::Files {
+            return self.files_body(cx);
         }
         let p = &Ui::get(cx).palette;
         // Surfaces are ported one at a time; until then the panel says which is coming.

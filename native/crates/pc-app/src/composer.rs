@@ -58,6 +58,14 @@ pub fn sync_editor_theme(cx: &mut gpui_kit::App) {
     theme.colors.muted_foreground = p.c("surface-muted-foreground");
     theme.colors.caret = p.c("surface-foreground");
     theme.colors.selection = p.c("interactive-selection").opacity(0.55);
+    // The Files editor: the panel's background throughout, line numbers muted.
+    let style = &mut std::sync::Arc::make_mut(&mut theme.highlight_theme).style;
+    style.editor_background = Some(p.c("background"));
+    style.editor_gutter_background = Some(p.c("background"));
+    style.editor_foreground = Some(p.c("foreground"));
+    style.editor_active_line = Some(p.c("interactive-hover").opacity(0.35));
+    style.editor_line_number = Some(p.c("muted-foreground").opacity(0.7));
+    style.editor_active_line_number = Some(p.c("foreground"));
     // Chrome's 500 ms caret blink, stopping after 5 s idle so a quiet window draws nothing.
     theme.cursor_blink =
         gpui_kit::component::input::CursorBlink::blinking(std::time::Duration::from_millis(500))
