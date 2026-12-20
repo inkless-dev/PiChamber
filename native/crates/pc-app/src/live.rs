@@ -55,6 +55,16 @@ pub enum Reply {
     Runtime(Result<RuntimeHealth, ClientError>),
     /// UI settings carry the sidebar's projects (`projects: [{id, path, label}]`).
     Settings(Result<UiSettings, ClientError>),
+    /// A folder's prompt templates (`GET /api/pi/resources`), for the draft starters.
+    Prompts {
+        directory: String,
+        result: Box<Result<Vec<crate::draft_starters::PromptTemplate>, ClientError>>,
+    },
+    /// A project's pinned starters, read from its config.
+    ProjectStarters {
+        project: String,
+        refs: Vec<crate::draft_starters::StarterRef>,
+    },
     Sessions {
         directory: String,
         result: Result<SessionListResponse, ClientError>,
@@ -160,6 +170,8 @@ pub struct Live {
     pub worktrees: crate::worktree_tasks::WorktreeList,
     /// Finished worktree runs; the shell drains them.
     pub worktree_done: Vec<WorktreeDone>,
+    /// The draft starters' lists and prompt catalogs (`useDraftStarters`).
+    pub starters: crate::starters_io::Starters,
     /// The `/` palette's catalog per folder (`catalog_from_server`).
     pub commands: std::collections::HashMap<String, Vec<crate::composer_data::CatalogCommand>>,
     /// Plugin toggles and extension controls for the composer.
@@ -217,6 +229,7 @@ impl Live {
             worktrees: Default::default(),
             worktree_done: Vec::new(),
             toggles: Default::default(),
+            starters: Default::default(),
             commands: std::collections::HashMap::new(),
             mentions: None,
             notices: Vec::new(),
@@ -619,6 +632,60 @@ impl Live {
         });
     }
 
+    /// The draft starters for a draft in `directory` of `project`: `loadPrompts` for the folder
+    /// (unless fresh) and, when `reload_project`, `getProjectDraftStarters`.
+    pub fn load_starters(&mut self, directory: &str, project: Option<&str>, reload_project: bool) {
+        if self.starters.begin_prompts(directory) {
+            let directory = directory.to_string();
+            self.fetch(move |h| Reply::Prompts {
+                result: Box::new(crate::starters_io::load_prompts(h, &directory)),
+                directory,
+            });
+        }
+        if reload_project && let Some(project) = project {
+            let project = project.to_string();
+            self.fetch(move |h| Reply::ProjectStarters {
+                refs: crate::starters_io::load_project_starters(h, &project),
+                project,
+            });
+        }
+    }
+
+    /// `persistGlobal`: the list takes effect now and is saved to the UI settings (the server
+    /// merges the one key).
+    pub fn save_global_starters(&mut self, refs: Vec<crate::draft_starters::StarterRef>) {
+        let mut patch = serde_json::Map::new();
+        patch.insert(
+            "draftStarters".into(),
+            crate::draft_starters::refs_to_json(&refs),
+        );
+        self.starters.global = Some(refs);
+        self.fetch(move |h| {
+            if let Err(e) = h.put_ui_settings(&UiSettings(patch)) {
+                log::warn!("draft starters: {e}");
+            }
+            Reply::Nothing
+        });
+    }
+
+    /// `persistProject`: the list takes effect now and is merged into the project's config.
+    pub fn save_project_starters(
+        &mut self,
+        project: &str,
+        refs: Vec<crate::draft_starters::StarterRef>,
+    ) {
+        self.starters
+            .project
+            .insert(project.to_string(), refs.clone());
+        let project = project.to_string();
+        self.fetch(move |h| {
+            if !crate::starters_io::save_project_starters(h, &project, &refs) {
+                log::warn!("draft starters: could not save {project}'s config");
+            }
+            Reply::Nothing
+        });
+    }
+
     /// Load (or reload) a folder's branches unless a load is already running.
     pub fn load_branches(&mut self, directory: &str) {
         use pc_git::GitHistoryApi;
@@ -953,6 +1020,7 @@ impl Live {
             }
             Reply::Settings(Ok(settings)) => {
                 self.projects = projects_from_settings(&settings);
+                self.starters.apply_settings(&settings);
                 self.relist_all();
                 // `WorktreeDiscovery`: sessions in linked worktrees resolve to their project.
                 let roots: Vec<String> =
@@ -1076,6 +1144,20 @@ impl Live {
                     }
                     Err(e) => log::warn!("file search: {e}"),
                 }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::Prompts { directory, result } => {
+                self.starters.finish_prompts(directory, *result);
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::ProjectStarters { project, refs } => {
+                self.starters.project.insert(project, refs);
                 Changes {
                     catalog_changed: true,
                     ..Changes::default()

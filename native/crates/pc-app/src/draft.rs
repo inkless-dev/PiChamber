@@ -104,42 +104,6 @@ impl FirstSend {
     }
 }
 
-/// One built-in text starter (`BUILTIN_TEXT_STARTERS`).
-pub struct Starter {
-    pub label: &'static str,
-    pub icon: &'static str,
-    pub text: &'static str,
-}
-
-/// `DEFAULT_GLOBAL_STARTERS`: the fresh-install chips, in order.
-pub const STARTERS: [Starter; 5] = [
-    Starter {
-        label: "Explore the codebase",
-        icon: "compass-3",
-        text: "Explore this codebase and explain how it works. Start with an overview, then key files and data flow.",
-    },
-    Starter {
-        label: "Plan the work",
-        icon: "list-check-2",
-        text: "Plan this work before coding. Break it into small steps, list files to change, and call out risks.",
-    },
-    Starter {
-        label: "Review my changes",
-        icon: "file-search",
-        text: "Review my current changes for bugs, edge cases, and regressions. Suggest specific fixes.",
-    },
-    Starter {
-        label: "Find bugs",
-        icon: "bug",
-        text: "Find bugs in the current selection. List each issue with what is wrong and a minimal fix.",
-    },
-    Starter {
-        label: "Write tests",
-        icon: "flask",
-        text: "Write tests for the current selection. Cover the happy path, edge cases, and failure modes.",
-    },
-];
-
 /// `insertStarterText`: the starter goes first, before whatever the composer holds. Returns the
 /// new value and the caret offset (bytes).
 pub fn insert_starter(current: &str, starter: &str) -> (String, usize) {
@@ -148,6 +112,21 @@ pub fn insert_starter(current: &str, starter: &str) -> (String, usize) {
         return (clean.to_string(), clean.len());
     }
     (format!("{clean} {}", current.trim_start()), clean.len() + 1)
+}
+
+/// `insertStarterPrompt`: `/name ` goes first, so the draft becomes its arguments, and the
+/// caret lands after the space. `None` for a blank name.
+pub fn insert_prompt_starter(current: &str, name: &str) -> Option<(String, usize)> {
+    let clean = name.trim();
+    if clean.is_empty() {
+        return None;
+    }
+    let prefix = format!("/{clean} ");
+    let caret = prefix.len();
+    if current.trim().is_empty() {
+        return Some((prefix, caret));
+    }
+    Some((format!("{prefix}{}", current.trim_start()), caret))
 }
 
 /// `deriveSessionTitle`: the prompt's first meaningful line, without code, attachment
@@ -302,6 +281,15 @@ mod tests {
 
     #[test]
     fn starters_go_before_the_draft_text() {
+        assert_eq!(
+            insert_prompt_starter("", " review "),
+            Some(("/review ".into(), 8))
+        );
+        assert_eq!(
+            insert_prompt_starter("  the parser", "review"),
+            Some(("/review the parser".into(), 8))
+        );
+        assert_eq!(insert_prompt_starter("x", "  "), None);
         assert_eq!(insert_starter("", " Plan it "), ("Plan it".into(), 7));
         assert_eq!(
             insert_starter("  the parser", "Plan it"),

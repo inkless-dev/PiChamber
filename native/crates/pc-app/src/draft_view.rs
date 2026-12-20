@@ -1,6 +1,6 @@
 //! The new-session draft's chrome around the composer: the target row above it
-//! (`DraftTargetSelectors`: folder, branch, New worktree, pending changes) and the starter
-//! chips below it (`DraftPresetChips`).
+//! (`DraftTargetSelectors`: folder, branch, New worktree, pending changes). The starter chips
+//! below it are `starter_chips`.
 
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -23,6 +23,8 @@ pub struct DraftUi {
     /// The open select's highlighted item (`data-highlighted`): the pointer's, or the one the
     /// arrow keys moved to. Opening starts it on the selected item.
     pub highlight: Option<usize>,
+    /// The starter chips' drag and the "+" picker.
+    pub chips: crate::starter_chips::ChipsUi,
     /// The branch checkout dialog (`DraftBranchCheckoutDialog`'s state).
     pub checkout: Option<crate::draft_branch::Pending>,
 }
@@ -567,59 +569,6 @@ pub fn checkout_dialog(pending: &crate::draft_branch::Pending, cx: &Context<Shel
             }),
         )
         .child(card)
-        .into_any_element()
-}
-
-/// `DraftPresetChips` (`mt-3 flex-wrap justify-center gap-2`): quiet until hovered; a click
-/// puts the starter's text in front of the draft.
-pub fn starters(cx: &Context<Shell>) -> AnyElement {
-    let p = Ui::get(cx).palette.clone();
-    let muted = p.c("muted-foreground");
-    let fg = p.c("foreground");
-    let hover_bg = p.c("interactive-hover");
-    div()
-        .mt_3()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .children(crate::draft::STARTERS.iter().enumerate().map(|(i, s)| {
-            let group: gpui_kit::SharedString = format!("starter-{i}").into();
-            div()
-                .id(("starter", i))
-                .group(group.clone())
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(6.))
-                .px_3()
-                .py(px(6.))
-                .rounded_full()
-                .border_1()
-                .border_color(gpui_kit::transparent_black())
-                .cursor_pointer()
-                .text_size(px(14.))
-                .line_height(px(20.))
-                .text_color(muted)
-                .hover(move |st| st.bg(hover_bg).text_color(fg))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.insert_starter(i, window, cx)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .opacity(0.7)
-                        .group_hover(group.clone(), |st| st.opacity(1.))
-                        .child(
-                            Icon::new(s.icon)
-                                .size(14.)
-                                .color(muted)
-                                .group_hover_color(group, fg),
-                        ),
-                )
-                .child(div().whitespace_nowrap().child(s.label))
-        }))
         .into_any_element()
 }
 

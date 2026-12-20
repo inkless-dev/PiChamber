@@ -2,7 +2,7 @@
 //! (`MainLayout.tsx` desktop arrangement).
 
 use futures::StreamExt;
-use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, ParentElement, Render,
@@ -52,6 +52,10 @@ pub struct Shell {
     pending_scroll: Option<f32>,
     /// The composer's model and thinking controls.
     pub(crate) controls: crate::model_controls::Controls,
+    /// The starter picker's search box.
+    pub(crate) starter_search: Entity<InputState>,
+    /// The draft folder and project the starters last loaded for.
+    starters_for: Option<(String, Option<String>)>,
     pub(crate) autocomplete: crate::autocomplete::Autocomplete,
     pub(crate) row_menu: Option<crate::session_menu::RowMenu>,
     pub(crate) queue: crate::queue_wiring::QueueState,
@@ -165,6 +169,18 @@ impl Shell {
             },
         )
         .detach();
+        let starter_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Search prompts\u{2026}"));
+        cx.subscribe_in(
+            &starter_search,
+            window,
+            |this, _, event: &InputEvent, _, cx| {
+                if let InputEvent::Change = event {
+                    this.starter_search_changed(cx);
+                }
+            },
+        )
+        .detach();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
         // Transport and asset threads ping this channel; the UI thread then redraws, and the
         // redraw drains whatever arrived.
@@ -206,6 +222,8 @@ impl Shell {
             persist,
             pending_scroll: None,
             controls,
+            starter_search,
+            starters_for: None,
             autocomplete: Default::default(),
             row_menu: None,
             queue: crate::queue_wiring::QueueState::with_queue(restored.queue),
@@ -572,7 +590,7 @@ impl Shell {
     }
 
     /// The draft folder's project (`None` for "Don't work in a folder").
-    fn draft_project(&self) -> Option<&crate::model::Project> {
+    pub(crate) fn draft_project(&self) -> Option<&crate::model::Project> {
         let directory = &self.draft.as_ref()?.directory;
         self.model
             .projects
@@ -1300,16 +1318,6 @@ impl Shell {
 
     /// A starter chip: its text goes in front of the draft, the caret after it, and the
     /// editor takes focus.
-    pub fn insert_starter(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(starter) = crate::draft::STARTERS.get(index) else {
-            return;
-        };
-        let current = self.composer.read(cx).value().to_string();
-        let (text, cursor) = crate::draft::insert_starter(&current, starter.text);
-        self.set_composer(&crate::composer_data::Edit { text, cursor }, window, cx);
-        self.composer.update(cx, |s, cx| s.focus(window, cx));
-    }
-
     fn session_directory(&self) -> Option<String> {
         if self.draft_open() {
             return self.draft.as_ref().map(|d| d.directory.clone());
@@ -1393,10 +1401,27 @@ impl Shell {
     fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pump_local();
         let directory = self.session_directory();
+        let starters_scope = self.draft_open().then(|| {
+            let draft = self
+                .draft
+                .as_ref()
+                .map(|d| d.directory.clone())
+                .unwrap_or_default();
+            (draft, self.draft_project().map(|p| p.directory.clone()))
+        });
         let Some(live) = self.live.as_mut() else {
             return;
         };
         live.ensure_composer_data();
+        // `useDraftStarters`' effects: the draft folder's prompts, and its project's starters
+        // whenever the project changes.
+        if let Some((folder, project)) = &starters_scope
+            && self.starters_for.as_ref() != starters_scope.as_ref()
+        {
+            let new_project = self.starters_for.as_ref().map(|s| &s.1) != Some(project);
+            live.load_starters(folder, project.as_deref(), new_project);
+            self.starters_for = starters_scope.clone();
+        }
         let drained = live.drain(true);
         crate::frame_log::drain(None, drained.remaining);
         if directory != self.git_for {
@@ -2472,6 +2497,7 @@ impl Render for Shell {
             _ => None,
         };
         let draft_target = draft_open.then(|| self.draft_target(window, cx));
+        let starters = draft_open.then(|| self.starter_view()).flatten();
         let composer = composer::render(
             viewport_width,
             focused && !locked,
@@ -2515,7 +2541,9 @@ impl Render for Shell {
                         .into_any_element()
                 })
             },
-            draft_open.then(|| crate::draft_view::starters(cx)),
+            starters
+                .as_ref()
+                .map(|v| crate::starter_chips::row(v, &self.draft_ui, window, cx)),
             cx,
         );
         let chat = div()
@@ -2659,6 +2687,9 @@ impl Render for Shell {
         let branch_menu = (draft_open && self.draft_ui.branch_open)
             .then(|| self.draft_branch_menu(cx))
             .flatten();
+        let starter_picker = starters.as_ref().and_then(|v| {
+            crate::starter_chips::picker(v, &self.draft_ui, &self.starter_search, window, cx)
+        });
         let dialog = self
             .delete_confirm
             .as_ref()
@@ -2670,6 +2701,7 @@ impl Render for Shell {
             .children(folder_menu)
             .children(branch_menu)
             .children(checkout_dialog)
+            .children(starter_picker)
             .children(tasks_menu)
             .children(dialog)
             .children(toaster);
