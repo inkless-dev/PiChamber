@@ -103,6 +103,9 @@ pub struct ProjectIcon {
     label: String,
     image: Option<IconImage>,
     size: f32,
+    /// The letter's colour when the context forces one (a select item's
+    /// `[&_svg:not([class*='text-'])]:text-muted-foreground`); the tint stays.
+    letter: Option<gpui_kit::Hsla>,
 }
 
 impl ProjectIcon {
@@ -111,6 +114,7 @@ impl ProjectIcon {
             label: label.into(),
             image: None,
             size: 16.0,
+            letter: None,
         }
     }
 
@@ -121,6 +125,11 @@ impl ProjectIcon {
 
     pub fn size(mut self, size: f32) -> Self {
         self.size = size;
+        self
+    }
+
+    pub fn letter_color(mut self, color: gpui_kit::Hsla) -> Self {
+        self.letter = Some(color);
         self
     }
 }
@@ -181,7 +190,7 @@ impl RenderOnce for ProjectIcon {
             .overflow_hidden()
             .rounded(radius)
             .bg(color.opacity(0.2))
-            .text_color(color)
+            .text_color(self.letter.unwrap_or(color))
             .text_size(px(font))
             .line_height(px(s))
             .font_weight(FontWeight::BOLD)

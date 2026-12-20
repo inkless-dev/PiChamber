@@ -8,8 +8,25 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, div, px,
 };
 use pc_ui::{Icon, ProjectIcon, Typo, TypoExt, Ui};
+use std::cell::Cell;
+use std::rc::Rc;
 
 use crate::shell::Shell;
+
+/// The draft row's open menu and where its trigger is.
+#[derive(Default)]
+pub struct DraftUi {
+    pub folder_open: bool,
+    pub folder_anchor: Rc<Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
+}
+
+/// One folder the draft can target (`DraftTargetProject`): a project, or the server's home.
+pub struct FolderOption {
+    pub directory: String,
+    /// `None`: "Don't work in a folder".
+    pub project: Option<(String, Option<pc_ui::IconImage>)>,
+    pub selected: bool,
+}
 
 /// `FOLDER_LABEL_MAX_LENGTH`.
 const FOLDER_LABEL_MAX: usize = 20;
@@ -76,45 +93,21 @@ fn select_trigger(
 }
 
 /// The row above the draft's composer (`mb-3 pl-2 pr-1`).
-pub fn target_row(target: Target, cx: &Context<Shell>) -> AnyElement {
+pub fn target_row(target: Target, ui: &DraftUi, cx: &Context<Shell>) -> AnyElement {
     let p = Ui::get(cx).palette.clone();
     let muted = p.c("muted-foreground");
-    let folder = match &target.project {
-        Some((label, icon)) => div()
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                div().flex_none().child(
-                    ProjectIcon::new(label.clone())
-                        .image(icon.clone())
-                        .size(14.),
-                ),
-            )
-            .child(div().truncate().child(truncate(label, FOLDER_LABEL_MAX))),
-        None => div()
-            .flex()
-            .min_w_0()
-            .items_center()
-            .gap(px(6.))
-            .child(
-                div()
-                    .flex_none()
-                    .child(Icon::new("home").size(14.).color(muted)),
-            )
-            .child(
-                div()
-                    .truncate()
-                    .child(truncate(HOME_LABEL, FOLDER_LABEL_MAX)),
-            ),
-    };
+    let folder = folder_label(target.project.as_ref(), Some(FOLDER_LABEL_MAX), muted);
     let left = div()
         .flex()
         .min_w_0()
         .items_center()
         .gap_1()
-        .child(select_trigger("draft-folder", folder, false, cx))
+        .child(
+            select_trigger("draft-folder", folder, false, cx)
+                .relative()
+                .child(crate::model_controls::anchor_probe(&ui.folder_anchor))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_draft_folders(cx))),
+        )
         .when_some(target.branch, |d, branch| {
             d.child(select_trigger(
                 "draft-branch",
@@ -157,6 +150,128 @@ pub fn target_row(target: Target, cx: &Context<Shell>) -> AnyElement {
         .when_some(target.changes, |d, changes| {
             d.child(div().min_w_0().flex_none().child(changes))
         })
+        .into_any_element()
+}
+
+/// `ProjectLabel`: the project's icon (home for "Don't work in a folder") and its label in
+/// muted text, cut at `max` characters on the trigger.
+fn folder_label(
+    project: Option<&(String, Option<pc_ui::IconImage>)>,
+    max: Option<usize>,
+    muted: gpui_kit::Hsla,
+) -> gpui_kit::Div {
+    let in_menu = max.is_none();
+    let (icon, label) = match project {
+        Some((label, icon)) => (
+            ProjectIcon::new(label.clone())
+                .image(icon.clone())
+                .size(14.)
+                .when(in_menu, |i| i.letter_color(muted))
+                .into_any_element(),
+            label.as_str(),
+        ),
+        None => (
+            Icon::new("home").size(14.).color(muted).into_any_element(),
+            HOME_LABEL,
+        ),
+    };
+    let label = match max {
+        Some(max) => truncate(label, max),
+        None => label.to_string(),
+    };
+    div()
+        .flex()
+        .min_w_0()
+        .items_center()
+        .gap(px(6.))
+        .text_color(muted)
+        .child(div().flex_none().child(icon))
+        .child(div().truncate().child(label))
+}
+
+/// The folder select's popup (`SelectContent className="w-max min-w-48"`), centred 4 px below
+/// its trigger: one `SelectItem` per folder, the current one selected and checked.
+pub fn folder_menu(options: Vec<FolderOption>, ui: &DraftUi, cx: &Context<Shell>) -> AnyElement {
+    use gpui_kit::{MouseButton, anchored, deferred, point};
+    let p = Ui::get(cx).palette.clone();
+    let muted = p.c("muted-foreground");
+    let hover = p.c("interactive-hover");
+    let selection = p.c("interactive-selection");
+    let rows = options.into_iter().enumerate().map(|(i, o)| {
+        let directory = o.directory.clone();
+        div()
+            .id(("draft-folder-option", i))
+            .relative()
+            .flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .py(px(6.))
+            .pl_2()
+            .pr(px(32.))
+            .rounded(px(9.))
+            .cursor_pointer()
+            .typo(Typo::UiLabel)
+            .when(o.selected, |d| d.bg(selection))
+            .when(!o.selected, |d| d.hover(move |s| s.bg(hover)))
+            .on_click(
+                cx.listener(move |this, _, _, cx| this.choose_draft_folder(directory.clone(), cx)),
+            )
+            // The item text box is 22 px (`ItemText` around the 20 px label).
+            .child(folder_label(o.project.as_ref(), None, muted).h(px(22.)))
+            .when(o.selected, |d| {
+                // `absolute right-2 size-3.5`, the 16 px check centred in it.
+                d.child(
+                    div()
+                        .absolute()
+                        .right(px(7.))
+                        .top(px(9.))
+                        .child(Icon::new("check").size(16.).color(muted)),
+                )
+            })
+    });
+    let surface = pc_ui::popover::surface(&p, None)
+        .min_w(px(192.))
+        .p_1()
+        .flex()
+        .flex_col()
+        .occlude()
+        .children(rows);
+    let scrim = deferred(
+        div()
+            .id("draft-folder-scrim")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.close_draft_menus(cx)),
+            ),
+    )
+    .with_priority(1);
+    // `data-[side=bottom]:translate-y-1` below the trigger's border box (the probe covers its
+    // padding box), at whole pixels as base-ui places it.
+    let b = ui.folder_anchor.get();
+    let popover = deferred(
+        anchored()
+            .position(point(
+                b.center().x.round(),
+                (b.bottom() + px(1. + 4.)).round(),
+            ))
+            .anchor(gpui_kit::Anchor::TopCenter)
+            .snap_to_window_with_margin(px(8.))
+            .child(surface),
+    )
+    .with_priority(2);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .child(scrim)
+        .child(popover)
         .into_any_element()
 }
 

@@ -71,6 +71,7 @@ pub struct Shell {
     git_for: Option<String>,
     /// The open new-session draft (`newSessionDraft`); shown while no session is selected.
     pub(crate) draft: Option<crate::draft::Draft>,
+    pub(crate) draft_ui: crate::draft_view::DraftUi,
     /// Mutating tools seen running in the open session (git refresh hints).
     tool_watch: crate::git_changes::ToolWatch,
     /// The changed-files popover is open.
@@ -192,6 +193,7 @@ impl Shell {
             placeholder: crate::composer::PLACEHOLDER,
             git_for: None,
             draft: None,
+            draft_ui: Default::default(),
             tool_watch: Default::default(),
             changes_open: false,
             toasts: Default::default(),
@@ -573,6 +575,54 @@ impl Shell {
                 cx,
             ),
         }
+    }
+
+    /// The folder select: open or close it.
+    pub fn toggle_draft_folders(&mut self, cx: &mut Context<Self>) {
+        self.draft_ui.folder_open = !self.draft_ui.folder_open;
+        cx.notify();
+    }
+
+    pub fn close_draft_menus(&mut self, cx: &mut Context<Self>) {
+        if self.draft_ui.folder_open {
+            self.draft_ui.folder_open = false;
+            cx.notify();
+        }
+    }
+
+    /// `handleDraftProjectChange`: the draft moves to the folder; its branch and changes follow.
+    pub fn choose_draft_folder(&mut self, directory: String, cx: &mut Context<Self>) {
+        self.draft_ui.folder_open = false;
+        if let Some(draft) = self.draft.as_mut().filter(|d| !d.creating) {
+            draft.directory = directory;
+            self.changes_open = false;
+        }
+        cx.notify();
+    }
+
+    /// The folder select's options: "Don't work in a folder", then every project.
+    fn draft_folder_options(&self) -> Vec<crate::draft_view::FolderOption> {
+        let current = self
+            .draft
+            .as_ref()
+            .map(|d| d.directory.trim_end_matches('/'));
+        let home = crate::draft::GLOBAL_SESSION_DIRECTORY;
+        std::iter::once(crate::draft_view::FolderOption {
+            directory: home.to_string(),
+            project: None,
+            selected: current == Some(home),
+        })
+        .chain(
+            self.model
+                .projects
+                .iter()
+                .map(|p| crate::draft_view::FolderOption {
+                    directory: p.directory.clone(),
+                    project: Some((p.label.clone(), p.icon.clone())),
+                    selected: current == Some(p.directory.trim_end_matches('/')),
+                }),
+        )
+        .collect()
     }
 
     /// A starter chip: its text goes in front of the draft, the caret after it, and the
@@ -1714,7 +1764,7 @@ impl Render for Shell {
                     .queue_view()
                     .map(|v| crate::queue_chips::render(&v, cx));
                 let changes = match draft_target {
-                    Some(target) => Some(crate::draft_view::target_row(target, cx)),
+                    Some(target) => Some(crate::draft_view::target_row(target, &self.draft_ui, cx)),
                     None => crate::git_changes::bar(
                         &self.changed_files(),
                         self.changes_open,
@@ -1818,6 +1868,7 @@ impl Render for Shell {
             .relative()
             .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" && !this.rename_key("escape", window, cx) {
+                    this.close_draft_menus(cx);
                     this.close_controls(window, cx);
                 }
             }))
@@ -1844,6 +1895,9 @@ impl Render for Shell {
                 cx,
             ));
         }
+        let folder_menu = (draft_open && self.draft_ui.folder_open).then(|| {
+            crate::draft_view::folder_menu(self.draft_folder_options(), &self.draft_ui, cx)
+        });
         let dialog = self
             .delete_confirm
             .as_ref()
@@ -1852,6 +1906,7 @@ impl Render for Shell {
         let root = root
             .child(main)
             .children(overlay)
+            .children(folder_menu)
             .children(dialog)
             .children(toaster);
         chrome::frame(root.into_any_element(), window, cx)
