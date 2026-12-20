@@ -59,6 +59,9 @@ mod starters_io;
 mod theme_prefs;
 mod timeline;
 mod toast;
+mod wallpaper;
+mod wallpaper_prefs;
+mod wallpaper_view;
 mod worktree_tasks;
 
 use gpui_kit::*;

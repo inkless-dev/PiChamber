@@ -37,6 +37,9 @@ pub struct Shell {
     hovered_assistant: Option<String>,
     /// How many sessions the sidebar lists before Show more (`allFoldersLimit`).
     pub(crate) sessions_limit: usize,
+    /// `DraftWallpaper` and `SessionWallpaper`.
+    wallpaper: crate::wallpaper_view::WallpaperView,
+    session_wallpaper: crate::wallpaper_view::WallpaperView,
     pub(crate) message_files: crate::message_files::MessageFiles,
     /// The "Scroll to bottom" button's fade (`transition-all duration-150`).
     jump: pc_ui::motion::Toggle,
@@ -226,6 +229,10 @@ impl Shell {
             focus: cx.focus_handle(),
             hovered_assistant: None,
             sessions_limit: crate::sidebar::SESSIONS_PAGE,
+            wallpaper: crate::wallpaper_view::WallpaperView::new(|s| &mut s.wallpaper),
+            session_wallpaper: crate::wallpaper_view::WallpaperView::new(|s| {
+                &mut s.session_wallpaper
+            }),
             message_files: Default::default(),
             jump: pc_ui::motion::Toggle::new(false, pc_ui::motion::tween::FAST),
             reveal_timer: None,
@@ -276,6 +283,56 @@ impl Shell {
     }
 
     /// The new-session draft is on screen: open, with no session selected.
+    /// The new-session screen's wallpaper, or an open session's when Show in open sessions is
+    /// on (`DraftWallpaper`, `SessionWallpaper`).
+    fn wallpaper_element(
+        &mut self,
+        draft_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        use crate::wallpaper::{Fade, Wallpaper};
+        let live = self.live.as_ref()?;
+        let prefs = &live.wallpaper;
+        let wallpaper = Wallpaper::from_setting(&prefs.wallpaper).unwrap_or(Wallpaper::None);
+        let session = !draft_open && self.selected_session().is_some();
+        let wanted = draft_open || (session && prefs.in_sessions);
+        // Nothing while the picture loads, rather than the pattern without it and then with it.
+        let picture = live.wallpaper_picture_now();
+        let (Ok(picture), true) = (picture, wanted) else {
+            self.wallpaper.pause();
+            self.session_wallpaper.pause();
+            return None;
+        };
+        if wallpaper == Wallpaper::None && picture.is_none() {
+            return None;
+        }
+        let ui = Ui::get(cx);
+        let ink = ui.palette.c("foreground").to_rgb();
+        let to_byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+        let input = crate::wallpaper_view::Input {
+            wallpaper,
+            moving: draft_open && prefs.motion && wallpaper.can_move(),
+            picture: picture.cloned(),
+            fade: if draft_open {
+                Fade::None
+            } else {
+                Fade::Session
+            },
+            ink: [to_byte(ink.r), to_byte(ink.g), to_byte(ink.b)],
+            dark: ui.palette.dark,
+            mono: ui.fonts.mono.clone().into(),
+            opacity: if draft_open { 1. } else { 0.25 },
+        };
+        if draft_open {
+            self.session_wallpaper.pause();
+            self.wallpaper.element(&input, window, cx)
+        } else {
+            self.wallpaper.pause();
+            self.session_wallpaper.element(&input, window, cx)
+        }
+    }
+
     pub(crate) fn draft_open(&self) -> bool {
         self.draft.is_some() && self.selected_session().is_none()
     }
@@ -2751,6 +2808,7 @@ impl Render for Shell {
         let draft_target = draft_open.then(|| self.draft_target(window, cx));
         let starters = draft_open.then(|| self.starter_view()).flatten();
         let attachment_strip = self.attachment_strip(window, cx);
+        let wallpaper = self.wallpaper_element(draft_open, window, cx);
         let composer = composer::render(
             viewport_width,
             focused && !locked,
@@ -2802,6 +2860,7 @@ impl Render for Shell {
             cx,
         );
         let chat = div()
+            .relative()
             .flex()
             .flex_col()
             .flex_1()
@@ -2809,7 +2868,8 @@ impl Render for Shell {
             .overflow_hidden()
             .border_t_1()
             .border_color(border)
-            .bg(bg);
+            .bg(bg)
+            .children(wallpaper);
         let chat = if empty_session || draft_open {
             // `flex-1 items-center justify-center pb-[6vh]`.
             let viewport_height = f32::from(window.viewport_size().height);

@@ -143,6 +143,12 @@ pub enum Reply {
     Settings(Result<UiSettings, ClientError>),
     /// `GET /api/pi/themes`: the server's custom themes.
     Themes(Result<serde_json::Value, ClientError>),
+    /// The server's wallpaper picture (`GET /api/wallpaper-image`), decoded; `None` when it
+    /// could not be loaded.
+    WallpaperPicture {
+        version: String,
+        picture: Option<Arc<crate::wallpaper_view::DecodedPicture>>,
+    },
     /// A folder's prompt templates (`GET /api/pi/resources`), for the draft starters.
     Prompts {
         directory: String,
@@ -264,6 +270,12 @@ pub struct Live {
     pub commands: std::collections::HashMap<String, Vec<crate::composer_data::CatalogCommand>>,
     /// The theme choice from the UI settings; `None` until they load.
     pub theme_prefs: Option<crate::theme_prefs::Prefs>,
+    /// The `draftWallpaper*` settings.
+    pub wallpaper: crate::wallpaper_prefs::WallpaperPrefs,
+    /// The loaded picture, and the version being fetched or that failed.
+    pub wallpaper_picture: Option<Arc<crate::wallpaper_view::DecodedPicture>>,
+    wallpaper_loading: Option<String>,
+    wallpaper_failed: Option<String>,
     /// Built-in and server themes.
     pub themes: pc_theme::ThemeRegistry,
     /// Attachment upload progress and results; the shell drains them.
@@ -335,6 +347,10 @@ impl Live {
             prepared: Vec::new(),
             uploads: Vec::new(),
             theme_prefs: None,
+            wallpaper: Default::default(),
+            wallpaper_picture: None,
+            wallpaper_loading: None,
+            wallpaper_failed: None,
             themes: pc_theme::ThemeRegistry::new(),
             commands: std::collections::HashMap::new(),
             mentions: None,
@@ -879,6 +895,54 @@ impl Live {
             let result = Box::new(h.git_status(&directory, false));
             Reply::GitStatus { directory, result }
         });
+    }
+
+    /// Fetch the wallpaper picture the settings ask for, unless it is loaded, loading or failed.
+    fn want_wallpaper_picture(&mut self) {
+        let Some(version) = self.wallpaper.picture_version().map(str::to_owned) else {
+            return;
+        };
+        let have = self.wallpaper_picture.as_ref().map(|p| p.version.as_str());
+        if have == Some(version.as_str())
+            || self.wallpaper_loading.as_deref() == Some(version.as_str())
+            || self.wallpaper_failed.as_deref() == Some(version.as_str())
+        {
+            return;
+        }
+        self.wallpaper_loading = Some(version.clone());
+        self.fetch(move |h| {
+            // `MAX_WALLPAPER_IMAGE_BYTES` is 8 MB.
+            let picture = h
+                .get_bytes(
+                    "/api/wallpaper-image",
+                    &[],
+                    &[],
+                    9 * 1024 * 1024,
+                    pc_client::CallOptions::default(),
+                )
+                .ok()
+                .filter(|r| !r.oversized && !r.body.is_empty())
+                .and_then(|r| {
+                    crate::wallpaper_view::DecodedPicture::decode(version.clone(), &r.body)
+                })
+                .map(Arc::new);
+            Reply::WallpaperPicture { version, picture }
+        });
+    }
+
+    /// The wallpaper's picture for this frame: `Err(())` while the wanted one loads (React
+    /// draws nothing then), `Ok(None)` without one or when it failed.
+    pub fn wallpaper_picture_now(
+        &self,
+    ) -> Result<Option<&Arc<crate::wallpaper_view::DecodedPicture>>, ()> {
+        let Some(version) = self.wallpaper.picture_version() else {
+            return Ok(None);
+        };
+        match &self.wallpaper_picture {
+            Some(p) if p.version == version => Ok(Some(p)),
+            _ if self.wallpaper_failed.as_deref() == Some(version) => Ok(None),
+            _ => Err(()),
+        }
     }
 
     /// The draft starters for a draft in `directory` of `project`: `loadPrompts` for the folder
@@ -1442,6 +1506,8 @@ impl Live {
                         .unwrap_or_default()
                         .synced(&settings),
                 );
+                self.wallpaper = self.wallpaper.synced(&settings);
+                self.want_wallpaper_picture();
                 self.relist_all();
                 // `WorktreeDiscovery`: sessions in linked worktrees resolve to their project.
                 let roots: Vec<String> =
@@ -1584,6 +1650,22 @@ impl Live {
                     // React keeps the built-ins only; nothing to retry.
                     Err(e) => log::warn!("themes: {e}"),
                 }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::WallpaperPicture { version, picture } => {
+                self.wallpaper_loading = None;
+                if self.wallpaper.picture_version() == Some(version.as_str()) {
+                    if picture.is_none() {
+                        log::warn!("wallpaper picture {version} could not be loaded");
+                        self.wallpaper_failed = Some(version);
+                    } else {
+                        self.wallpaper_picture = picture;
+                    }
+                }
+                self.want_wallpaper_picture();
                 Changes {
                     catalog_changed: true,
                     ..Changes::default()
