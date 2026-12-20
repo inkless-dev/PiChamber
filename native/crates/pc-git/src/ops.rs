@@ -403,6 +403,90 @@ pub fn create_branch<A: GitHistoryApi>(
     Ok(toasts)
 }
 
+/// A Graph row's action on its commit (`HistoryCommitRow`'s `PendingAction`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommitAction {
+    Checkout,
+    CherryPick,
+    Revert,
+    Merge,
+    Rebase,
+    Reset(crate::model::ResetMode),
+}
+
+impl CommitAction {
+    /// `PENDING_ACTION_CONFIRM_MESSAGES`.
+    pub fn confirm_message(self) -> &'static str {
+        use crate::model::ResetMode;
+        match self {
+            Self::Checkout => "Check out this commit as detached HEAD?",
+            Self::CherryPick => "Cherry-pick this commit onto the current branch?",
+            Self::Revert => "Stage a revert of this commit?",
+            Self::Merge => "Merge this commit into the current branch?",
+            Self::Rebase => "Rebase current branch onto this commit?",
+            Self::Reset(ResetMode::Soft) => "Soft reset — HEAD moves, staged changes preserved.",
+            Self::Reset(ResetMode::Mixed) => "Mixed reset — HEAD moves, changes unstaged.",
+            Self::Reset(ResetMode::Hard) => {
+                "Hard reset — HEAD moves, all uncommitted changes permanently discarded."
+            }
+        }
+    }
+
+    fn operation(self) -> &'static str {
+        match self {
+            Self::CherryPick => "cherry-pick",
+            Self::Revert => "revert",
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+            Self::Checkout | Self::Reset(_) => "operation",
+        }
+    }
+}
+
+/// Run a confirmed Graph action (`confirmPendingAction`). Returns the toasts; refresh the
+/// status, branches and log afterwards either way (`onActionSuccess`). A hard reset is
+/// forced, as the user already confirmed. A conflict is reported as a warning listing the
+/// files (React opens its conflict dialog instead).
+pub fn run_commit_action<A: GitHistoryApi>(
+    api: &A,
+    directory: &str,
+    hash: &str,
+    action: CommitAction,
+) -> Vec<Toast> {
+    let fail = |e: ClientError| vec![Toast::error(error_text(&e, "Operation failed"))];
+    let outcome = match action {
+        CommitAction::Checkout => {
+            return match api.git_checkout_commit(directory, hash) {
+                Ok(_) => vec![Toast::success("Checked out (detached HEAD)")],
+                Err(e) => fail(e),
+            };
+        }
+        CommitAction::Reset(mode) => {
+            let force = mode == crate::model::ResetMode::Hard;
+            return match api.git_reset_to_commit(directory, hash, mode, force) {
+                Ok(_) => Vec::new(),
+                Err(e) => fail(e),
+            };
+        }
+        CommitAction::CherryPick => api.git_cherry_pick(directory, hash),
+        CommitAction::Revert => api.git_revert_commit(directory, hash),
+        CommitAction::Merge => api.git_merge(directory, hash),
+        CommitAction::Rebase => api.git_rebase(directory, hash),
+    };
+    match outcome {
+        Ok(result) if result.has_conflict() => {
+            let files = result.conflict_files.unwrap_or_default();
+            vec![Toast {
+                kind: ToastKind::Warning,
+                text: format!("Conflicts during {}", action.operation()),
+                detail: (!files.is_empty()).then(|| files.join("\n")),
+            }]
+        }
+        Ok(_) => Vec::new(),
+        Err(e) => fail(e),
+    }
+}
+
 /// `BranchSelector`'s `sanitizeBranchNameInput`: spaces and unsupported characters become
 /// `-`, runs of `-` and `/` collapse, and none are left at either end.
 pub fn sanitize_branch_name(value: &str) -> String {
@@ -659,23 +743,35 @@ mod tests {
                 current_branch: Some(branch.to_owned()),
             })
         }
-        fn git_checkout_commit(&self, _: &str, _: &str) -> Result<GitSuccess, ClientError> {
-            unimplemented!()
+        fn git_checkout_commit(&self, _: &str, hash: &str) -> Result<GitSuccess, ClientError> {
+            self.log(&format!("checkout-commit {hash}"))?;
+            Ok(GitSuccess { success: true })
         }
-        fn git_cherry_pick(&self, _: &str, _: &str) -> Result<GitOperationResult, ClientError> {
-            unimplemented!()
+        fn git_cherry_pick(&self, _: &str, h: &str) -> Result<GitOperationResult, ClientError> {
+            self.log(&format!("cherry-pick {h}"))?;
+            Ok(GitOperationResult {
+                success: false,
+                conflict: Some(true),
+                conflict_files: Some(vec!["a.rs".into(), "b.rs".into()]),
+            })
         }
-        fn git_revert_commit(&self, _: &str, _: &str) -> Result<GitOperationResult, ClientError> {
-            unimplemented!()
+        fn git_revert_commit(&self, _: &str, h: &str) -> Result<GitOperationResult, ClientError> {
+            self.log(&format!("revert-commit {h}"))?;
+            Ok(GitOperationResult {
+                success: true,
+                conflict: None,
+                conflict_files: None,
+            })
         }
         fn git_reset_to_commit(
             &self,
             _: &str,
-            _: &str,
-            _: ResetMode,
-            _: bool,
+            h: &str,
+            mode: ResetMode,
+            force: bool,
         ) -> Result<GitSuccess, ClientError> {
-            unimplemented!()
+            self.log(&format!("reset {h} {mode:?} {force}"))?;
+            Ok(GitSuccess { success: true })
         }
         fn git_log(&self, _: &str, _: &GitLogOptions) -> Result<GitLogResponse, ClientError> {
             unimplemented!()
@@ -860,6 +956,38 @@ mod tests {
         assert_eq!(
             toasts[1].detail.as_deref(),
             Some("Upstream setup failed: boom")
+        );
+    }
+
+    #[test]
+    fn commit_actions_toast_like_react() {
+        let api = Fake::new(vec![]);
+        assert_eq!(
+            run_commit_action(&api, "/r", "abc", CommitAction::Checkout),
+            [Toast::success("Checked out (detached HEAD)")]
+        );
+        assert!(run_commit_action(&api, "/r", "abc", CommitAction::Revert).is_empty());
+        let conflict = run_commit_action(&api, "/r", "abc", CommitAction::CherryPick);
+        assert_eq!(conflict[0].kind, ToastKind::Warning);
+        assert_eq!(conflict[0].text, "Conflicts during cherry-pick");
+        assert_eq!(conflict[0].detail.as_deref(), Some("a.rs\nb.rs"));
+        assert!(
+            run_commit_action(
+                &api,
+                "/r",
+                "abc",
+                CommitAction::Reset(crate::model::ResetMode::Hard)
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            api.calls(),
+            [
+                "checkout-commit abc",
+                "revert-commit abc",
+                "cherry-pick abc",
+                "reset abc Hard true"
+            ]
         );
     }
 

@@ -4,13 +4,17 @@
 
 use std::collections::{HashMap, HashSet};
 
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnimationExt as _, AnyElement, AppContext as _, Context, InteractiveElement, IntoElement,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
+use gpui_kit::{Entity, Focusable as _};
 use pc_git::GitHistoryApi as _;
+use pc_git::model::ResetMode;
 use pc_git::model::{CommitFileEntry, GitLogEntry, GitLogOptions};
+use pc_git::ops::CommitAction;
 use pc_ui::text_button::{Button, Size, Variant};
 use pc_ui::{IconButton, Typo, TypoExt as _, Ui};
 
@@ -40,6 +44,12 @@ pub struct HistoryDialog {
     expanded: HashSet<String>,
     files: HashMap<String, Result<Vec<CommitFileEntry>, String>>,
     loading_files: HashSet<String>,
+    /// Graph actions: the one awaiting Confirm, the commit with one running, the commit
+    /// choosing a reset mode, and the "Create branch here" field.
+    pending: Option<(String, CommitAction)>,
+    busy: Option<String>,
+    reset_choice: Option<String>,
+    branch_here: Option<(String, Entity<InputState>)>,
     scroll: (gpui_kit::ScrollHandle, pc_ui::smooth_scroll::SmoothScroll),
 }
 
@@ -62,6 +72,10 @@ impl Shell {
             expanded: HashSet::new(),
             files: HashMap::new(),
             loading_files: HashSet::new(),
+            pending: None,
+            busy: None,
+            reset_choice: None,
+            branch_here: None,
             scroll: Default::default(),
         });
         self.load_history(cx);
@@ -151,6 +165,286 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    /// A Graph action was confirmed: run it, then reload what it changed.
+    fn run_commit_action(&mut self, hash: String, action: CommitAction, cx: &mut Context<Self>) {
+        let (Some(live), Some(h)) = (self.live.as_ref(), self.history.as_mut()) else {
+            return;
+        };
+        if h.busy.is_some() {
+            return;
+        }
+        h.pending = None;
+        h.busy = Some(hash.clone());
+        let http = live.http().clone();
+        let folder = h.folder.clone();
+        let task = cx.background_spawn(async move {
+            pc_git::ops::run_commit_action(&http, &folder, &hash, action)
+        });
+        cx.spawn(async move |this, cx| {
+            let toasts = task.await;
+            let _ = this.update(cx, |this, cx| this.commit_action_done(toasts, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn commit_action_done(&mut self, toasts: Vec<pc_git::ops::Toast>, cx: &mut Context<Self>) {
+        for t in &toasts {
+            let kind = match t.kind {
+                pc_git::ops::ToastKind::Success => crate::toast::ToastKind::Success,
+                pc_git::ops::ToastKind::Warning => crate::toast::ToastKind::Warning,
+                pc_git::ops::ToastKind::Error => crate::toast::ToastKind::Error,
+            };
+            self.toast(kind, &t.text, t.detail.as_deref(), cx);
+        }
+        let Some(h) = self.history.as_mut() else {
+            return;
+        };
+        h.busy = None;
+        h.branch_here = None;
+        let folder = h.folder.clone();
+        // `onActionSuccess`: status, branches and the log again.
+        if let Some(live) = self.live.as_mut() {
+            live.ensure_git_status(&folder, true);
+            live.load_branches(&folder);
+        }
+        self.load_history(cx);
+    }
+
+    fn show_branch_here(&mut self, hash: String, window: &mut Window, cx: &mut Context<Self>) {
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Branch name"));
+        cx.subscribe_in(&input, window, |this, _, e: &InputEvent, _, cx| match e {
+            InputEvent::PressEnter { .. } => this.create_branch_here(cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        })
+        .detach();
+        input.read(cx).focus_handle(cx).focus(window, cx);
+        if let Some(h) = self.history.as_mut() {
+            h.branch_here = Some((hash, input));
+        }
+        cx.notify();
+    }
+
+    /// `handleCreateBranch`: a branch at this commit (no checkout, no toast on success).
+    fn create_branch_here(&mut self, cx: &mut Context<Self>) {
+        let (Some(live), Some(h)) = (self.live.as_ref(), self.history.as_mut()) else {
+            return;
+        };
+        let Some((hash, input)) = &h.branch_here else {
+            return;
+        };
+        let name = input.read(cx).value().trim().to_owned();
+        if name.is_empty() || h.busy.is_some() {
+            return;
+        }
+        let hash = hash.clone();
+        h.busy = Some(hash.clone());
+        let http = live.http().clone();
+        let folder = h.folder.clone();
+        let task = cx.background_spawn(async move {
+            match http.git_create_branch(&folder, &name, Some(&hash)) {
+                Ok(_) => Vec::new(),
+                Err(e) => vec![pc_git::ops::Toast::error(pc_git::ops::error_text(
+                    &e,
+                    "Failed to create branch",
+                ))],
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            let toasts = task.await;
+            let _ = this.update(cx, |this, cx| this.commit_action_done(toasts, cx));
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Graph mode's action row (or its confirmation banner) for an open commit.
+    fn commit_actions(&self, h: &HistoryDialog, hash: &str, cx: &Context<Self>) -> AnyElement {
+        let p = Ui::get(cx).palette.clone();
+        let busy = h.busy.is_some();
+        let bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .py_2()
+            .mb_2()
+            .border_b_1()
+            .border_color(p.c("border/30"));
+        let small = |id: String, label: &'static str| {
+            Button::new(SharedString::from(id), label)
+                .variant(Variant::Outline)
+                .size(Size::Xs)
+                .disabled(busy)
+        };
+        if let Some((_, action)) = h.pending.as_ref().filter(|(p, _)| p == hash) {
+            let (hash, action) = (hash.to_owned(), *action);
+            let destructive = p.c("destructive");
+            return bar
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .typo(Typo::Micro)
+                        .text_color(p.c("muted-foreground"))
+                        .child(action.confirm_message()),
+                )
+                .child(
+                    div()
+                        .id("commit-confirm")
+                        .flex()
+                        .items_center()
+                        .h(px(24.))
+                        .px_2()
+                        .rounded(px(7.))
+                        .typo(Typo::Meta)
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .bg(destructive)
+                        .text_color(gpui_kit::white())
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(destructive.opacity(0.9)))
+                        .when(busy, |d| d.opacity(0.5))
+                        .child("Confirm")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.run_commit_action(hash.clone(), action, cx)
+                        })),
+                )
+                .child(
+                    Button::new("commit-cancel", "Cancel")
+                        .variant(Variant::Ghost)
+                        .size(Size::Xs)
+                        .disabled(busy)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(h) = this.history.as_mut() {
+                                h.pending = None;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element();
+        }
+        let ask = |action: CommitAction| {
+            let hash = hash.to_owned();
+            cx.listener(
+                move |this: &mut Shell,
+                      _: &gpui_kit::ClickEvent,
+                      _: &mut Window,
+                      cx: &mut Context<Shell>| {
+                    if let Some(h) = this.history.as_mut() {
+                        h.pending = Some((hash.clone(), action));
+                        h.reset_choice = None;
+                    }
+                    cx.notify();
+                },
+            )
+        };
+        if h.reset_choice.as_deref() == Some(hash) {
+            // React picks the mode from a small menu; here the three modes replace the row.
+            let mut bar = bar;
+            for (mode, label) in [
+                (ResetMode::Soft, "Soft — keep staged"),
+                (ResetMode::Mixed, "Mixed — unstage changes"),
+                (ResetMode::Hard, "Hard — discard all changes"),
+            ] {
+                bar = bar.child(
+                    small(format!("reset-{mode:?}"), label)
+                        .on_click(ask(CommitAction::Reset(mode))),
+                );
+            }
+            return bar
+                .child(
+                    Button::new("reset-cancel", "Cancel")
+                        .variant(Variant::Ghost)
+                        .size(Size::Xs)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            if let Some(h) = this.history.as_mut() {
+                                h.reset_choice = None;
+                            }
+                            cx.notify();
+                        })),
+                )
+                .into_any_element();
+        }
+        let branch_here = h
+            .branch_here
+            .as_ref()
+            .filter(|(p, _)| p == hash)
+            .map(|(_, i)| i);
+        let create: AnyElement = match branch_here {
+            Some(input) => {
+                let ready = !input.read(cx).value().trim().is_empty();
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .w(px(128.))
+                            .h(px(24.))
+                            .flex()
+                            .items_center()
+                            .px_2()
+                            .rounded(px(4.))
+                            .border_1()
+                            .border_color(p.c("border/60"))
+                            .bg(p.c("background"))
+                            .text_size(px(12.))
+                            .child(
+                                Input::new(input)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .px_0()
+                                    .text_size(px(12.)),
+                            ),
+                    )
+                    .child(
+                        small("branch-here-create".into(), "Create")
+                            .disabled(!ready || busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.create_branch_here(cx))),
+                    )
+                    .into_any_element()
+            }
+            None => {
+                let hash = hash.to_owned();
+                Button::new("branch-here", "Create branch here")
+                    .variant(Variant::Outline)
+                    .size(Size::Xs)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show_branch_here(hash.clone(), window, cx)
+                    }))
+                    .into_any_element()
+            }
+        };
+        let reset_hash = hash.to_owned();
+        bar.child(small("commit-checkout".into(), "Checkout").on_click(ask(CommitAction::Checkout)))
+            .child(create)
+            .child(
+                small("commit-cherry-pick".into(), "Cherry-pick")
+                    .on_click(ask(CommitAction::CherryPick)),
+            )
+            .child(small("commit-revert".into(), "Revert").on_click(ask(CommitAction::Revert)))
+            .child(
+                small("commit-reset".into(), "Reset...").on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if let Some(h) = this.history.as_mut() {
+                            h.reset_choice = Some(reset_hash.clone());
+                        }
+                        cx.notify();
+                    },
+                )),
+            )
+            .child(
+                small("commit-merge".into(), "Merge into current")
+                    .on_click(ask(CommitAction::Merge)),
+            )
+            .child(
+                small("commit-rebase".into(), "Rebase onto this")
+                    .on_click(ask(CommitAction::Rebase)),
+            )
+            .into_any_element()
     }
 
     pub(crate) fn render_history(&self, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
@@ -473,6 +767,9 @@ impl Shell {
                 .pl(px(32.))
                 .border_t_1()
                 .border_color(p.c("border/40"))
+                .when(h.mode == HistoryMode::Graph, |d| {
+                    d.child(self.commit_actions(h, &entry.hash, cx))
+                })
                 .child(content)
                 .into_any_element()
         });
