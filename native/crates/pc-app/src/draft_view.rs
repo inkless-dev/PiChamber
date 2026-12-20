@@ -20,6 +20,9 @@ pub struct DraftUi {
     pub folder_anchor: Rc<Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
     pub branch_open: bool,
     pub branch_anchor: Rc<Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
+    /// The open select's highlighted item (`data-highlighted`): the pointer's, or the one the
+    /// arrow keys moved to. Opening starts it on the selected item.
+    pub highlight: Option<usize>,
     /// The branch checkout dialog (`DraftBranchCheckoutDialog`'s state).
     pub checkout: Option<crate::draft_branch::Pending>,
 }
@@ -241,10 +244,12 @@ fn folder_label(
 fn select_item(
     id: (&'static str, usize),
     selected: bool,
+    highlighted: bool,
     content: gpui_kit::Div,
     on_click: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
     cx: &Context<Shell>,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let index = id.1;
     let p = &Ui::get(cx).palette;
     let hover = p.c("interactive-hover");
     let muted = p.c("muted-foreground");
@@ -262,7 +267,14 @@ fn select_item(
         .cursor_pointer()
         .typo(Typo::UiLabel)
         .when(selected, |d| d.bg(p.c("interactive-selection")))
-        .when(!selected, |d| d.hover(move |s| s.bg(hover)))
+        .when(!selected && highlighted, |d| d.bg(hover))
+        // base-ui moves the highlight with the pointer; one item is highlighted at a time.
+        .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            if *hovered && this.draft_ui.highlight != Some(index) {
+                this.draft_ui.highlight = Some(index);
+                cx.notify();
+            }
+        }))
         .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
         .child(content)
         .when(selected, |d| {
@@ -346,6 +358,7 @@ pub fn folder_menu(options: Vec<FolderOption>, ui: &DraftUi, cx: &Context<Shell>
         select_item(
             ("draft-folder-option", i),
             o.selected,
+            ui.highlight == Some(i),
             label,
             move |this, cx| this.choose_draft_folder(directory.clone(), cx),
             cx,
@@ -386,6 +399,7 @@ pub fn branch_menu(
         select_item(
             ("draft-branch-option", i),
             is_selected,
+            ui.highlight == Some(i),
             label,
             move |this, cx| this.choose_draft_branch(branch.clone(), cx),
             cx,

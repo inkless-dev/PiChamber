@@ -666,6 +666,7 @@ impl Shell {
     pub fn toggle_draft_folders(&mut self, cx: &mut Context<Self>) {
         self.draft_ui.folder_open = !self.draft_ui.folder_open;
         self.draft_ui.branch_open = false;
+        self.draft_ui.highlight = self.draft_folder_options().iter().position(|o| o.selected);
         // `WorktreeDiscovery`: opening the list revalidates each project's worktrees (at
         // most every 30 s).
         if self.draft_ui.folder_open
@@ -682,6 +683,8 @@ impl Shell {
     pub fn toggle_draft_branches(&mut self, cx: &mut Context<Self>) {
         self.draft_ui.branch_open = !self.draft_ui.branch_open;
         self.draft_ui.folder_open = false;
+        let (options, selected) = self.draft_branch_options();
+        self.draft_ui.highlight = options.iter().position(|b| Some(b) == selected.as_ref());
         if self.draft_ui.branch_open
             && let Some(directory) = self.draft.as_ref().map(|d| d.directory.clone())
             && let Some(live) = self.live.as_mut()
@@ -1181,18 +1184,71 @@ impl Shell {
             .map(str::to_string)
     }
 
+    /// The branch select's options and the shown branch.
+    fn draft_branch_options(&self) -> (Vec<String>, Option<String>) {
+        let selected = self.draft_branch();
+        let all = self
+            .draft
+            .as_ref()
+            .zip(self.live.as_ref())
+            .and_then(|(d, l)| l.branches.get(&d.directory))
+            .map(|b| b.all.as_slice())
+            .unwrap_or_default();
+        (
+            crate::draft::branch_options(all, selected.as_deref()),
+            selected,
+        )
+    }
+
+    /// Keys while a draft select is open (base-ui's list navigation): Up and Down move the
+    /// highlight (without wrapping), Home and End jump, Enter or Space picks. `true` when the
+    /// key was the select's.
+    fn draft_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let ui = &self.draft_ui;
+        if !(ui.folder_open || ui.branch_open) {
+            return false;
+        }
+        let folders = ui.folder_open.then(|| self.draft_folder_options());
+        let branches = ui.branch_open.then(|| self.draft_branch_options().0);
+        let len = folders
+            .as_ref()
+            .map_or_else(|| branches.as_ref().map_or(0, Vec::len), Vec::len);
+        if len == 0 {
+            return matches!(key, "up" | "down" | "home" | "end" | "enter" | "space");
+        }
+        let current = self.draft_ui.highlight.filter(|&i| i < len);
+        let next = match key {
+            "down" => Some(current.map_or(0, |i| (i + 1).min(len - 1))),
+            "up" => Some(current.map_or(len - 1, |i| i.saturating_sub(1))),
+            "home" => Some(0),
+            "end" => Some(len - 1),
+            "enter" | "space" => {
+                if let Some(i) = current {
+                    if let Some(o) = folders.and_then(|f| f.into_iter().nth(i)) {
+                        self.choose_draft_folder(o.directory, cx);
+                    } else if let Some(b) = branches.and_then(|b| b.into_iter().nth(i)) {
+                        self.choose_draft_branch(b, cx);
+                    }
+                }
+                return true;
+            }
+            _ => return false,
+        };
+        self.draft_ui.highlight = next;
+        cx.notify();
+        true
+    }
+
     /// The branch select's popup: the folder's local branches, the shown one selected.
     fn draft_branch_menu(&self, cx: &Context<Self>) -> Option<gpui_kit::AnyElement> {
         let directory = &self.draft.as_ref()?.directory;
         let live = self.live.as_ref()?;
-        let selected = self.draft_branch();
-        let all = live
-            .branches
-            .get(directory)
-            .map(|b| b.all.as_slice())
-            .unwrap_or_default();
-        let options = crate::draft::branch_options(all, selected.as_deref());
-        let loading = live.branches_loading.contains(directory) && all.is_empty();
+        let (options, selected) = self.draft_branch_options();
+        let loading = live.branches_loading.contains(directory)
+            && live
+                .branches
+                .get(directory)
+                .is_none_or(|b| b.all.is_empty());
         Some(crate::draft_view::branch_menu(
             options,
             selected.as_deref(),
@@ -2546,6 +2602,12 @@ impl Render for Shell {
         let mut root = div()
             .track_focus(&self.focus)
             .relative()
+            // An open draft select takes the list keys before the composer sees them.
+            .capture_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
+                if !e.keystroke.modifiers.modified() && this.draft_menu_key(&e.keystroke.key, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, window, cx| {
                 if e.keystroke.key == "escape" && !this.rename_key("escape", window, cx) {
                     this.close_draft_menus(cx);
