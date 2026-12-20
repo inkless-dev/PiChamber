@@ -21,6 +21,7 @@ mod dialog_dock;
 mod frame_log;
 mod header;
 mod icons;
+mod input_mode;
 mod live;
 mod local_server;
 mod md_view;

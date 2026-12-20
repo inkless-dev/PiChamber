@@ -62,6 +62,10 @@ pub struct Shell {
     pub(crate) delete_confirm: Option<crate::session_menu::DeleteConfirm>,
     /// `showDeletionDialog`: ask before deleting ("Never ask" turns it off).
     pub(crate) ask_before_delete: bool,
+    /// The composer's mode and the session it was set in (`inputMode`).
+    input_mode: (Option<String>, crate::input_mode::InputMode),
+    /// The mode whose placeholder the editor shows.
+    placeholder_mode: crate::input_mode::InputMode,
 }
 
 impl Shell {
@@ -81,7 +85,7 @@ impl Shell {
                     secondary: false,
                     shift: false,
                 } => this.submit(window, cx),
-                InputEvent::Change => this.composer_changed(cx),
+                InputEvent::Change => this.composer_changed(window, cx),
                 _ => {}
             },
         )
@@ -89,10 +93,16 @@ impl Shell {
         // The open picker takes its keys before the editor's bindings (Enter would send).
         let shell = cx.entity().downgrade();
         cx.intercept_keystrokes(move |event, window, cx| {
-            let Some(key) = crate::autocomplete::Key::from_keystroke(&event.keystroke) else {
+            let Some(shell) = shell.upgrade() else {
                 return;
             };
-            let Some(shell) = shell.upgrade() else {
+            if shell.update(cx, |this, cx| {
+                this.input_mode_key(&event.keystroke, window, cx)
+            }) {
+                cx.stop_propagation();
+                return;
+            }
+            let Some(key) = crate::autocomplete::Key::from_keystroke(&event.keystroke) else {
                 return;
             };
             let handled = shell.update(cx, |this, cx| this.autocomplete_key(key, window, cx));
@@ -163,6 +173,8 @@ impl Shell {
             renaming: None,
             delete_confirm: None,
             ask_before_delete: restored.ask_before_delete,
+            input_mode: (None, Default::default()),
+            placeholder_mode: Default::default(),
         }
     }
 
@@ -359,11 +371,29 @@ impl Shell {
     }
 
     /// The editor's text or caret changed: re-resolve the picker and load what it lists.
-    fn composer_changed(&mut self, cx: &mut Context<Self>) {
+    fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (value, cursor) = {
             let state = self.composer.read(cx);
             (state.value().to_string(), state.cursor())
         };
+        let mode = self.input_mode();
+        if let Some((next, text)) = mode.consume_bang(&value) {
+            // The `!` is consumed: the caret stays where it was in the remaining text.
+            let at = cursor.saturating_sub(1).min(text.len());
+            self.set_input_mode(next, cx);
+            self.composer.update(cx, |state, cx| {
+                state.set_value(text, window, cx);
+                state.set_selected_range(at..at, cx);
+            });
+            self.autocomplete.close();
+            return;
+        }
+        if mode.is_shell() {
+            // No pickers in shell mode: `/` and `@` are shell text.
+            self.autocomplete.close();
+            cx.notify();
+            return;
+        }
         let search = self.autocomplete.update(&value, cursor);
         let command = self
             .autocomplete
@@ -668,6 +698,67 @@ impl Shell {
     }
 
     /// The composer has text and there is a session to send it to.
+    /// The composer's mode for the open session; opening another session leaves shell
+    /// mode (`onIdentityChange`).
+    pub(crate) fn input_mode(&self) -> crate::input_mode::InputMode {
+        if self.input_mode.0.is_some() && self.input_mode.0 == self.selected_session() {
+            self.input_mode.1
+        } else {
+            Default::default()
+        }
+    }
+
+    fn set_input_mode(&mut self, mode: crate::input_mode::InputMode, cx: &mut Context<Self>) {
+        self.input_mode = (self.selected_session(), mode);
+        cx.notify();
+    }
+
+    /// Escape leaves shell mode; Backspace in an empty editor undoes one `!`
+    /// (`useComposerKeyNavigation`). Only while the composer has focus.
+    fn input_mode_key(
+        &mut self,
+        keystroke: &gpui_kit::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let mode = self.input_mode();
+        if !mode.is_shell()
+            || keystroke.modifiers.modified()
+            || !gpui_kit::Focusable::focus_handle(self.composer.read(cx), cx).is_focused(window)
+        {
+            return false;
+        }
+        let next = match keystroke.key.as_str() {
+            "escape" => crate::input_mode::InputMode::Normal,
+            "backspace" if self.composer.read(cx).value().is_empty() => {
+                match mode.backspace_empty() {
+                    Some(next) => next,
+                    None => return false,
+                }
+            }
+            _ => return false,
+        };
+        self.set_input_mode(next, cx);
+        true
+    }
+
+    /// Run the composer's text as a shell command (`!cmd`): never a prompt, never queued,
+    /// whatever the turn is doing.
+    fn run_shell_command(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(session) = self.selected_session() else {
+            return;
+        };
+        let exclude = self.input_mode().excludes_from_context();
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        live.run_bash(&session, text, exclude);
+        self.composer
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.jump_to_latest(cx);
+        cx.notify();
+    }
+
     fn can_send(&self, cx: &gpui_kit::App) -> bool {
         self.live
             .as_ref()
@@ -687,6 +778,7 @@ impl Shell {
         composer::Action {
             can_send: self.can_send(cx),
             can_abort: self.lifecycle().is_some_and(|l| pc_sync::can_abort(&l)),
+            shell: self.input_mode().is_shell(),
         }
     }
 
@@ -705,6 +797,12 @@ impl Shell {
     /// The follow-up button while a turn runs (`handleQueueMessage`): into the queue.
     pub fn queue_follow_up(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).value().trim().to_string();
+        if self.input_mode().is_shell() {
+            if !text.is_empty() {
+                self.run_shell_command(&text, window, cx);
+            }
+            return;
+        }
         if !text.is_empty() {
             self.enqueue_draft(&text, window, cx);
         }
@@ -726,6 +824,10 @@ impl Shell {
     ) {
         let text = self.composer.read(cx).value().trim().to_string();
         if text.is_empty() {
+            return;
+        }
+        if self.input_mode().is_shell() {
+            self.run_shell_command(&text, window, cx);
             return;
         }
         let kind = match kind {
@@ -890,6 +992,13 @@ impl Render for Shell {
         // `focus-within:ring-1`: the editor has focus.
         let focused = gpui_kit::Focusable::focus_handle(self.composer.read(cx), cx)
             .contains_focused(window, cx);
+        let input_mode = self.input_mode();
+        if self.placeholder_mode != input_mode {
+            self.placeholder_mode = input_mode;
+            self.composer.update(cx, |state, cx| {
+                state.set_placeholder(input_mode.placeholder(), window, cx)
+            });
+        }
         // Borrow the transcript next to (not through) `self.timeline`.
         let transcript = match &self.live {
             Some(live) => live
@@ -1031,6 +1140,7 @@ impl Render for Shell {
             .child(composer::render(
                 viewport_width,
                 focused,
+                input_mode,
                 &self.composer,
                 self.action(cx),
                 triggers,

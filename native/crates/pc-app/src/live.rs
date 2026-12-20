@@ -456,6 +456,18 @@ impl Live {
         });
     }
 
+    /// Run a user shell command in the session (`runBash`). Its row arrives on the stream.
+    pub fn run_bash(&mut self, session_id: &str, command: &str, exclude_from_context: bool) {
+        let id = session_id.to_string();
+        let command = command.to_string();
+        self.fetch(move |h| {
+            if let Err(e) = h.run_bash(&id, &command, exclude_from_context) {
+                log::warn!("run shell command {id}: {e}");
+            }
+            Reply::Nothing
+        });
+    }
+
     /// Stop the session's running shell command (`abortShellCommand`).
     pub fn abort_bash(&mut self, session_id: &str) {
         let id = session_id.to_string();

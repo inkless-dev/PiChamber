@@ -52,6 +52,7 @@ pub fn editor_state(
 pub fn render(
     viewport_width: f32,
     focused: bool,
+    mode: crate::input_mode::InputMode,
     editor_state: &Entity<TextareaState>,
     action: Action,
     // The model and thinking triggers (`model_controls::triggers`); `None` without a session.
@@ -82,10 +83,15 @@ pub fn render(
             inset: false,
         },
     ];
+    let shell = mode.is_shell();
     if focused {
-        // focus-within:ring-1 ring-primary/30
+        // focus-within:ring-1 ring-primary/30; shell mode rings in `status-info` at 45%.
         shadows.push(BoxShadow {
-            color: p.c("primary/30"),
+            color: if shell {
+                p.c("status-info").opacity(0.45)
+            } else {
+                p.c("primary/30")
+            },
             offset: point(px(0.), px(0.)),
             blur_radius: px(0.),
             spread_radius: px(1.),
@@ -97,6 +103,7 @@ pub fn render(
     let editor = div()
         .flex_1()
         .min_h(px(52.))
+        .when(shell, |d| d.font_family(ui.fonts.mono.clone()))
         .pt(px(12. - 2.))
         .px(px(12. - 8.))
         .pb(px(8. - 2.))
@@ -106,30 +113,33 @@ pub fn render(
                 .bordered(false)
                 .with_size(Size::Size(px(16.))),
         );
-    let model = triggers.unwrap_or_else(|| {
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.))
-            .h(px(28.))
-            .child(
-                Icon::new("pencil-ai")
-                    .size(14.)
-                    .color(p.c("muted-foreground")),
-            )
-            .child(
-                div()
-                    .typo(Typo::Meta)
-                    .text_color(p.c("foreground"))
-                    .child("Select model"),
-            )
-            .child(
-                Icon::new("arrow-down-s")
-                    .size(14.)
-                    .color(p.c("muted-foreground")),
-            )
-            .into_any_element()
+    // A shell command runs without the model, so its picker and the toggles step aside.
+    let model = (!shell).then(|| {
+        triggers.unwrap_or_else(|| {
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(6.))
+                .h(px(28.))
+                .child(
+                    Icon::new("pencil-ai")
+                        .size(14.)
+                        .color(p.c("muted-foreground")),
+                )
+                .child(
+                    div()
+                        .typo(Typo::Meta)
+                        .text_color(p.c("foreground"))
+                        .child("Select model"),
+                )
+                .child(
+                    Icon::new("arrow-down-s")
+                        .size(14.)
+                        .color(p.c("muted-foreground")),
+                )
+                .into_any_element()
+        })
     });
     let controls = div()
         .flex()
@@ -153,7 +163,7 @@ pub fn render(
                         .tone(Tone::Foreground)
                         .radius(0.),
                 )
-                .child(model),
+                .children(model),
         )
         .child(action_buttons(action, cx));
     let card = div()
@@ -164,6 +174,7 @@ pub fn render(
         .rounded(px(RADIUS))
         .bg(p.c("surface-elevated"))
         .shadow(shadows)
+        .when(shell, |d| d.child(shell_banner(mode, cx)))
         .child(editor)
         .child(controls)
         .children(popup);
@@ -178,6 +189,34 @@ pub fn render(
     )
 }
 
+/// The shell-mode line above the editor (`chat-input-shell-mode`).
+fn shell_banner(mode: crate::input_mode::InputMode, cx: &Context<Shell>) -> impl IntoElement {
+    let p = &Ui::get(cx).palette;
+    let fg = p.c("foreground");
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px_3()
+        .pt_2()
+        .typo(Typo::Micro)
+        .text_color(p.c("muted-foreground"))
+        .child(
+            div()
+                .flex_none()
+                .child(Icon::new("terminal-box").size(14.).color(fg)),
+        )
+        .child(
+            div()
+                .flex_none()
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .text_color(fg)
+                .child("Shell"),
+        )
+        .child(div().min_w_0().truncate().child(mode.context_note()))
+        .child(div().ml_auto().flex_none().child("Esc to exit"))
+}
+
 /// What the composer's primary control can do (`ComposerActionButtons` props).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Action {
@@ -185,6 +224,8 @@ pub struct Action {
     pub can_send: bool,
     /// `canAbort`: an agent turn is running.
     pub can_abort: bool,
+    /// Shell mode: the send button reads Run.
+    pub shell: bool,
 }
 
 /// `ComposerActionButtons`: idle sends; a running turn shows Stop, plus the follow-up
@@ -200,6 +241,38 @@ fn action_buttons(action: Action, cx: &Context<Shell>) -> gpui_kit::AnyElement {
             .items_center()
             .justify_center()
     };
+    if !action.can_abort && action.shell {
+        // A shell command runs rather than sends, and the button says so.
+        let ready = action.can_send;
+        let (bg, hover) = (p.c("primary-base"), p.c("primary-hover"));
+        let fg = if ready {
+            p.c("primary-foreground")
+        } else {
+            p.c("foreground")
+        };
+        return div()
+            .id("send")
+            .h(px(24.))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px(px(10.))
+            .rounded_full()
+            .typo(Typo::UiLabel)
+            .font_weight(gpui_kit::FontWeight::MEDIUM)
+            .text_color(fg)
+            .when(ready, |d| {
+                d.bg(bg)
+                    .hover(move |s| s.bg(hover))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
+            })
+            .when(!ready, |d| d.opacity(0.3))
+            .child(Icon::new("play").size(14.).color(fg))
+            .child("Run")
+            .into_any_element();
+    }
     if !action.can_abort {
         // Ready to send, it fills like the other finishing actions; otherwise a faint glyph.
         let ready = action.can_send;
