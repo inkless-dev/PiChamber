@@ -14,13 +14,23 @@ use crate::shell::Shell;
 
 pub fn render(
     model: &ShellModel,
+    // The open new-session draft's folder label and branch (`None` without a draft).
+    draft: Option<(String, Option<String>)>,
     sidebar_open: bool,
     window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let p = Ui::get(cx).palette.clone();
     let session = model.selected();
-    let project = session.and_then(|s| model.project(&s.project_id));
+    // Title, folder and branch: the open session's, else the draft's ("New session").
+    let crumbs = match session {
+        Some(s) => Some((
+            s.title.clone(),
+            model.project(&s.project_id).map(|p| p.label.clone()),
+            s.branch.clone(),
+        )),
+        None => draft.map(|(label, branch)| ("New session".to_string(), Some(label), branch)),
+    };
     // `leading-tight` (1.25) on the breadcrumb labels.
     let crumb = |text: String, color| {
         div()
@@ -32,8 +42,8 @@ pub fn render(
             .child(text)
     };
     let mut trail = div().flex().min_w_0().items_center().gap(px(6.)).px_1();
-    if let Some(s) = session {
-        trail = trail.child(crumb(s.title.clone(), p.c("foreground")));
+    if let Some((title, project, branch)) = crumbs {
+        trail = trail.child(crumb(title, p.c("foreground")));
         if let Some(project) = project {
             trail = trail
                 .child(div().h(px(12.)).w(px(1.)).flex_none().bg(p.c("border")))
@@ -43,8 +53,8 @@ pub fn render(
                         .min_w_0()
                         .items_center()
                         .gap(px(6.))
-                        .child(crumb(project.label.clone(), p.c("subtle-foreground")))
-                        .when_some(s.branch.clone(), |d, branch| {
+                        .child(crumb(project, p.c("subtle-foreground")))
+                        .when_some(branch, |d, branch| {
                             d.child(
                                 div()
                                     .flex()

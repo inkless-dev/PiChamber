@@ -38,6 +38,11 @@ pub enum Reply {
     Nothing,
     /// Something for the user to see as a toast (and maybe act on).
     Notice(Notice),
+    /// `POST /api/pi/sessions` for a draft's first send.
+    Created {
+        result: Box<Result<pc_protocol::rest::SessionDetailResponse, ClientError>>,
+        then: crate::draft::FirstSend,
+    },
     Runtime(Result<RuntimeHealth, ClientError>),
     /// UI settings carry the sidebar's projects (`projects: [{id, path, label}]`).
     Settings(Result<UiSettings, ClientError>),
@@ -126,6 +131,9 @@ pub struct Live {
     pub mentions: Option<(u64, crate::composer_data::MentionRows)>,
     /// Failures to show as toasts, oldest first; the shell drains them.
     pub notices: Vec<Notice>,
+    /// Finished draft creates: the new session and what to send to it, or the error copy (`None`
+    /// for a soft network failure) and the send to give back to the composer.
+    pub created: Vec<CreatedSession>,
     /// The `/` palette's catalog per folder (`catalog_from_server`).
     pub commands: std::collections::HashMap<String, Vec<crate::composer_data::CatalogCommand>>,
     /// Plugin toggles and extension controls for the composer.
@@ -180,6 +188,7 @@ impl Live {
             commands: std::collections::HashMap::new(),
             mentions: None,
             notices: Vec::new(),
+            created: Vec::new(),
             requested: BTreeSet::new(),
             queued_ops: BTreeSet::new(),
             queued_results: Vec::new(),
@@ -512,6 +521,32 @@ impl Live {
         });
     }
 
+    /// Create a session for a draft's first send (`createSession` with the derived title and the
+    /// composer's model and thinking). The result lands in `created`.
+    pub fn create_session(
+        &mut self,
+        directory: &str,
+        title: Option<String>,
+        model: Option<ModelRef>,
+        thinking: Option<ThinkingLevel>,
+        then: crate::draft::FirstSend,
+    ) {
+        let input = pc_protocol::rest::SessionCreateInput {
+            cwd: directory.to_string(),
+            parent_id: None,
+            title,
+            model,
+            thinking,
+            engine: None,
+            draft: None,
+            draft_session_id: None,
+        };
+        self.fetch(move |h| Reply::Created {
+            result: Box::new(h.create_session(&input)),
+            then,
+        });
+    }
+
     /// Run a user shell command in the session (`runBash`). Its row arrives on the stream.
     pub fn run_bash(&mut self, session_id: &str, command: &str, exclude_from_context: bool) {
         let id = session_id.to_string();
@@ -706,6 +741,31 @@ impl Live {
 
     fn on_reply(&mut self, reply: Reply) -> Changes {
         match reply {
+            Reply::Created { result, then } => {
+                let outcome = match *result {
+                    Ok(detail) => {
+                        let id = detail.session.id.clone();
+                        let changes = self.store.apply_detail(&detail).unwrap_or_else(|rejected| {
+                            log::warn!("created session {id} rejected: {rejected:?}");
+                            Changes::default()
+                        });
+                        self.created.push(Ok((id, then)));
+                        return Changes {
+                            catalog_changed: true,
+                            ..changes
+                        };
+                    }
+                    Err(e) => {
+                        log::warn!("create session: {e}");
+                        Err((send_error_message(&e), then))
+                    }
+                };
+                self.created.push(outcome);
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
             Reply::Notice(notice) => {
                 self.notices.push(notice);
                 Changes {
@@ -928,6 +988,23 @@ impl Live {
                 if let SendOutcome::Rejected { message, .. } = &outcome {
                     log::warn!("send rejected: {message}");
                 }
+                // A direct send's refusal is the composer's to report; the queue reports its own.
+                if !self.queued_ops.contains(&operation_id)
+                    && let Err(SendError::Rejected(e)) = result.as_ref()
+                    && let Some((title, description)) = send_failure_copy(e)
+                    && let Some(entry) = self
+                        .store
+                        .outbox()
+                        .iter()
+                        .find(|o| o.operation_id == operation_id)
+                {
+                    self.notices.push(Notice::SendFailed {
+                        session: entry.session_id.clone(),
+                        text: entry.text.clone(),
+                        title,
+                        description,
+                    });
+                }
                 if self.queued_ops.remove(&operation_id) {
                     self.queued_results
                         .push((operation_id.clone(), queued_result(&outcome, &result)));
@@ -1047,6 +1124,10 @@ pub struct LoadFailure {
     pub reason: Option<String>,
 }
 
+/// A draft create's outcome: the session and its first send, or why it failed.
+pub type CreatedSession =
+    Result<(String, crate::draft::FirstSend), (Option<String>, crate::draft::FirstSend)>;
+
 /// A failure the user hears about (a toast).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Notice {
@@ -1056,6 +1137,13 @@ pub enum Notice {
         command: String,
         exclude_from_context: bool,
         message: String,
+    },
+    /// A prompt the server refused: the text comes back to the composer.
+    SendFailed {
+        session: String,
+        text: String,
+        title: String,
+        description: Option<String>,
     },
 }
 
@@ -1067,8 +1155,63 @@ pub fn send_error_message(e: &ClientError) -> Option<String> {
         ClientError::Server {
             message: Some(m), ..
         } if !m.trim().is_empty() => Some(m.clone()),
+        // `PiRequestError`'s default message.
+        ClientError::Server { code, .. } => Some(format!(
+            "Pi request failed: {}",
+            code.as_ref()
+                .map_or("DAEMON_REQUEST_FAILED", |c| c.as_str())
+        )),
         other => Some(other.to_string()),
     }
+}
+
+/// ChatInput's toast for a refused send: `(title, description)`, or `None` for a soft network
+/// failure. Sandbox refusals say why (`describeSandboxSendError`); a too-large body names the
+/// attachments; anything else shows the error's message.
+pub fn send_failure_copy(e: &ClientError) -> Option<(String, Option<String>)> {
+    use pc_protocol::enums::ErrorCode;
+    match e.code() {
+        Some(ErrorCode::SandboxUnavailable) => {
+            return Some((
+                "Message not sent".into(),
+                Some(format!(
+                    "This project is sandboxed, but its sandbox cannot start. {}",
+                    crate::sandbox_text::reason_text(e.reason())
+                )),
+            ));
+        }
+        Some(ErrorCode::SessionInUse) if e.reason() == Some("SESSION_SWITCHING") => {
+            return Some((
+                "Message not sent".into(),
+                Some(
+                    "This session is finishing its turn before its project's sandbox setting \
+                     applies. Send again when the turn ends."
+                        .into(),
+                ),
+            ));
+        }
+        _ => {}
+    }
+    let message = send_error_message(e)?;
+    let normalized = message.to_lowercase();
+    if normalized.contains("payload too large")
+        || normalized.contains("413")
+        || matches!(e, ClientError::Server { status: 413, .. })
+        || normalized.contains("entity too large")
+    {
+        return Some((
+            "Attachments are too large to send. Please try reducing the number or size of images."
+                .into(),
+            None,
+        ));
+    }
+    if normalized.contains("runtime changed") {
+        return Some((
+            "Message failed to send. Attachments remain available.".into(),
+            None,
+        ));
+    }
+    Some((message, None))
 }
 
 /// `hasPendingInput`: open requests the daemon reported.
@@ -1166,12 +1309,46 @@ mod tests {
         );
         assert_eq!(
             send_error_message(&server(None)).as_deref(),
-            Some("server answered 409 (no code)")
+            Some("Pi request failed: DAEMON_REQUEST_FAILED")
         );
         assert_eq!(send_error_message(&ClientError::Timeout), None);
         assert_eq!(
             send_error_message(&ClientError::Network("reset".into())),
             None
         );
+    }
+
+    #[test]
+    fn refused_sends_explain_sandboxes_and_name_the_code() {
+        let coded = |status, body: &str| ClientError::from_response(status, body, None);
+        assert_eq!(
+            send_failure_copy(&coded(400, r#"{"error":{"code":"INVALID_REQUEST"}}"#)),
+            Some(("Pi request failed: INVALID_REQUEST".into(), None))
+        );
+        let (title, description) = send_failure_copy(&coded(
+            503,
+            r#"{"error":{"code":"SANDBOX_UNAVAILABLE","reason":"NOT_INSTALLED"}}"#,
+        ))
+        .unwrap();
+        assert_eq!(title, "Message not sent");
+        assert_eq!(
+            description.as_deref(),
+            Some(
+                "This project is sandboxed, but its sandbox cannot start. nono is not installed \
+                 on the server machine."
+            )
+        );
+        let switching = send_failure_copy(&coded(
+            409,
+            r#"{"error":{"code":"SESSION_IN_USE","reason":"SESSION_SWITCHING"}}"#,
+        ))
+        .unwrap();
+        assert!(
+            switching
+                .1
+                .unwrap()
+                .starts_with("This session is finishing its turn")
+        );
+        assert_eq!(send_failure_copy(&ClientError::Timeout), None);
     }
 }

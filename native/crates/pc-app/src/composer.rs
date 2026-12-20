@@ -63,6 +63,8 @@ pub fn render(
     popup: Option<gpui_kit::AnyElement>,
     // The follow-up queue, stacked above the card (`QueuedMessageChips`).
     dock: Option<gpui_kit::AnyElement>,
+    // Below the card, in the same column (the draft's starter chips).
+    below: Option<gpui_kit::AnyElement>,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
     let ui = Ui::get(cx);
@@ -188,7 +190,8 @@ pub fn render(
             .mx_auto()
             .px(px(pad))
             .children(dock)
-            .child(card),
+            .child(card)
+            .children(below),
     )
 }
 

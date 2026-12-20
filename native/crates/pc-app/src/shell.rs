@@ -69,6 +69,8 @@ pub struct Shell {
     placeholder: &'static str,
     /// The folder whose git status was last ensured.
     git_for: Option<String>,
+    /// The open new-session draft (`newSessionDraft`); shown while no session is selected.
+    pub(crate) draft: Option<crate::draft::Draft>,
     /// Mutating tools seen running in the open session (git refresh hints).
     tool_watch: crate::git_changes::ToolWatch,
     /// The changed-files popover is open.
@@ -189,6 +191,7 @@ impl Shell {
             input_mode: (None, Default::default()),
             placeholder: crate::composer::PLACEHOLDER,
             git_for: None,
+            draft: None,
             tool_watch: Default::default(),
             changes_open: false,
             toasts: Default::default(),
@@ -199,6 +202,19 @@ impl Shell {
 
     pub fn selected_session(&self) -> Option<String> {
         self.live.as_ref()?.store.selected().map(str::to_string)
+    }
+
+    /// The new-session draft is on screen: open, with no session selected.
+    pub(crate) fn draft_open(&self) -> bool {
+        self.draft.is_some() && self.selected_session().is_none()
+    }
+
+    /// What the composer's choices and mode are keyed by: the open session, else the draft.
+    pub(crate) fn composer_key(&self) -> Option<String> {
+        self.selected_session().or_else(|| {
+            self.draft_open()
+                .then(|| crate::draft::DRAFT_KEY.to_string())
+        })
     }
 
     /// The open session's committed model and thinking level.
@@ -212,7 +228,7 @@ impl Shell {
 
     /// What the composer's controls show for the open session.
     pub fn controls_view(&mut self, cx: &gpui_kit::App) -> Option<crate::model_controls::View> {
-        let id = self.selected_session()?;
+        let id = self.composer_key()?;
         let (model, thinking) = self.committed(&id);
         let live = self.live.as_ref()?;
         let providers = live.providers.as_deref().unwrap_or(&[]);
@@ -497,7 +513,84 @@ impl Shell {
         cx.notify();
     }
 
+    /// The draft folder's project (`None` for "Don't work in a folder").
+    fn draft_project(&self) -> Option<&crate::model::Project> {
+        let directory = &self.draft.as_ref()?.directory;
+        self.model
+            .projects
+            .iter()
+            .find(|p| p.directory.trim_end_matches('/') == directory.trim_end_matches('/'))
+    }
+
+    /// The draft folder's branch when it is a repository (`selectedDraftBranchLabel`).
+    fn draft_branch(&self) -> Option<String> {
+        let directory = &self.draft.as_ref()?.directory;
+        let status = self.live.as_ref()?.git.status(directory)?;
+        if !status.is_repository() {
+            return None;
+        }
+        Some(match status.current() {
+            Some(b) if b != "HEAD" => b.to_string(),
+            _ => "Detached HEAD".to_string(),
+        })
+    }
+
+    /// The header's crumbs for the draft: folder label and branch.
+    fn draft_crumbs(&self) -> Option<(String, Option<String>)> {
+        let draft = self.draft.as_ref()?;
+        let label = match self.draft_project() {
+            Some(p) => p.label.clone(),
+            None if draft.directory == crate::draft::GLOBAL_SESSION_DIRECTORY => {
+                crate::draft_view::HOME_LABEL.to_string()
+            }
+            None => draft
+                .directory
+                .trim_end_matches('/')
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        };
+        Some((label, self.draft_branch()))
+    }
+
+    /// The draft's target row: folder, branch and pending changes.
+    fn draft_target(&self, window: &Window, cx: &Context<Self>) -> crate::draft_view::Target {
+        let project = match self.draft_project() {
+            Some(p) => Some((p.label.clone(), p.icon.clone())),
+            None => self
+                .draft_crumbs()
+                .filter(|(l, _)| l != crate::draft_view::HOME_LABEL)
+                .map(|(l, _)| (l, None)),
+        };
+        crate::draft_view::Target {
+            project,
+            branch: self.draft_branch(),
+            changes: crate::git_changes::summary_trigger(
+                &self.changed_files(),
+                self.changes_open,
+                window.scale_factor(),
+                cx,
+            ),
+        }
+    }
+
+    /// A starter chip: its text goes in front of the draft, the caret after it, and the
+    /// editor takes focus.
+    pub fn insert_starter(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(starter) = crate::draft::STARTERS.get(index) else {
+            return;
+        };
+        let current = self.composer.read(cx).value().to_string();
+        let (text, cursor) = crate::draft::insert_starter(&current, starter.text);
+        self.set_composer(&crate::composer_data::Edit { text, cursor }, window, cx);
+        self.composer.update(cx, |s, cx| s.focus(window, cx));
+    }
+
     fn session_directory(&self) -> Option<String> {
+        if self.draft_open() {
+            return self.draft.as_ref().map(|d| d.directory.clone());
+        }
         let live = self.live.as_ref()?;
         let id = live.store.selected()?;
         Some(live.store.catalog().get(id)?.directory.clone())
@@ -614,8 +707,12 @@ impl Shell {
             window.request_animation_frame();
         }
         let notices = std::mem::take(&mut live.notices);
+        let created = std::mem::take(&mut live.created);
         for notice in notices {
             self.show_notice(notice, window, cx);
+        }
+        for c in created {
+            self.on_created(c, window, cx);
         }
         let Some(live) = self.live.as_mut() else {
             return;
@@ -701,6 +798,7 @@ impl Shell {
     }
 
     pub fn select_session(&mut self, id: String, cx: &mut Context<Self>) {
+        self.draft = None;
         if let Some(live) = self.live.as_mut() {
             live.open_session(Some(&id));
         }
@@ -744,7 +842,7 @@ impl Shell {
     /// The composer's mode for the open session; opening another session leaves shell
     /// mode (`onIdentityChange`).
     pub(crate) fn input_mode(&self) -> crate::input_mode::InputMode {
-        if self.input_mode.0.is_some() && self.input_mode.0 == self.selected_session() {
+        if self.input_mode.0.is_some() && self.input_mode.0 == self.composer_key() {
             self.input_mode.1
         } else {
             Default::default()
@@ -752,7 +850,7 @@ impl Shell {
     }
 
     fn set_input_mode(&mut self, mode: crate::input_mode::InputMode, cx: &mut Context<Self>) {
-        self.input_mode = (self.selected_session(), mode);
+        self.input_mode = (self.composer_key(), mode);
         cx.notify();
     }
 
@@ -812,6 +910,25 @@ impl Shell {
                         .update(cx, |state, cx| state.set_value(command, window, cx));
                 }
                 self.toast(crate::toast::ToastKind::Error, &message, None, cx);
+            }
+            crate::live::Notice::SendFailed {
+                session,
+                text,
+                title,
+                description,
+            } => {
+                // `setMessage(inputSnapshot.message)` while the composer is still empty.
+                let empty = self.composer.read(cx).value().trim().is_empty();
+                if empty && self.selected_session().as_deref() == Some(session.as_str()) {
+                    let cursor = text.len();
+                    self.set_composer(&crate::composer_data::Edit { text, cursor }, window, cx);
+                }
+                self.toast(
+                    crate::toast::ToastKind::Error,
+                    &title,
+                    description.as_deref(),
+                    cx,
+                );
             }
         }
     }
@@ -915,11 +1032,10 @@ impl Shell {
     }
 
     fn can_send(&self, cx: &gpui_kit::App) -> bool {
-        self.live
-            .as_ref()
-            .and_then(|l| l.store.selected())
-            .is_some()
-            && !self.composer.read(cx).value().trim().is_empty()
+        let target = self.live.is_some()
+            && (self.selected_session().is_some()
+                || (self.draft_open() && self.draft.as_ref().is_some_and(|d| !d.creating)));
+        target && !self.composer.read(cx).value().trim().is_empty()
     }
 
     /// The open session's lifecycle, if it is resident.
@@ -987,6 +1103,19 @@ impl Shell {
     ) {
         let text = self.composer.read(cx).value().trim().to_string();
         if text.is_empty() || self.session_in_use() {
+            return;
+        }
+        if self.draft_open() {
+            let first = match self.input_mode() {
+                crate::input_mode::InputMode::Shell {
+                    exclude_from_context,
+                } => crate::draft::FirstSend::Shell {
+                    command: text,
+                    exclude_from_context,
+                },
+                _ => crate::draft::FirstSend::Prompt(text),
+            };
+            self.create_from_draft(first, window, cx);
             return;
         }
         if self.input_mode().is_shell() {
@@ -1133,8 +1262,119 @@ impl Shell {
         cx.notify();
     }
 
+    /// "New session": open a draft in the focused folder (the open session's, else the
+    /// selected project's).
     pub fn new_session(&mut self, cx: &mut Context<Self>) {
+        let focused = self.session_directory().or_else(|| {
+            let id = self.model.selected_project.as_deref()?;
+            Some(self.model.project(id)?.directory.clone())
+        });
+        if !self.draft_open() {
+            self.draft = Some(crate::draft::Draft::new(focused.as_deref()));
+        }
+        if let Some(live) = self.live.as_mut() {
+            live.open_session(None);
+        }
         self.model.selected_session = None;
+        cx.notify();
+    }
+
+    /// `materializeOpenDraftSession`: create the session (titled from the prompt, with the
+    /// composer's model and thinking), then send the first message to it.
+    fn create_from_draft(
+        &mut self,
+        first: crate::draft::FirstSend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = self.draft.as_mut().filter(|d| !d.creating) else {
+            return;
+        };
+        draft.creating = true;
+        let directory = draft.directory.clone();
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let providers = live.providers.as_deref().unwrap_or(&[]);
+        let effective =
+            self.controls
+                .choices
+                .effective(crate::draft::DRAFT_KEY, None, None, providers);
+        let title = match &first {
+            crate::draft::FirstSend::Prompt(text) => {
+                Some(crate::draft::derive_session_title(text, 50)).filter(|t| !t.is_empty())
+            }
+            crate::draft::FirstSend::Shell { .. } => None,
+        };
+        live.create_session(
+            &directory,
+            title,
+            effective.model,
+            effective.thinking,
+            first,
+        );
+        self.composer
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        cx.notify();
+    }
+
+    /// A draft create finished: open the session and send to it, or give the text back.
+    fn on_created(
+        &mut self,
+        created: crate::live::CreatedSession,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let draft_mode = self.input_mode();
+        if let Some(draft) = self.draft.as_mut() {
+            draft.creating = false;
+        }
+        match created {
+            Ok((id, first)) => {
+                let was_open = self.draft_open();
+                self.draft = None;
+                if !was_open {
+                    // The user moved on while it was created; it waits in the list.
+                    return;
+                }
+                if draft_mode.is_shell() {
+                    self.input_mode = (Some(id.clone()), draft_mode);
+                }
+                self.select_session(id.clone(), cx);
+                let Some(live) = self.live.as_mut() else {
+                    return;
+                };
+                match first {
+                    crate::draft::FirstSend::Prompt(text) => {
+                        if let Err(refused) = live.send(
+                            &id,
+                            &text,
+                            pc_protocol::enums::SendKind::Prompt,
+                            (None, None),
+                            None,
+                            None,
+                        ) {
+                            log::warn!("first send refused: {refused:?}");
+                        }
+                    }
+                    crate::draft::FirstSend::Shell {
+                        command,
+                        exclude_from_context,
+                    } => live.run_bash(&id, &command, exclude_from_context),
+                }
+                self.jump_to_latest(cx);
+            }
+            Err((message, first)) => {
+                if self.draft_open() && self.composer.read(cx).value().trim().is_empty() {
+                    let text = first.text().to_string();
+                    let cursor = text.len();
+                    self.set_composer(&crate::composer_data::Edit { text, cursor }, window, cx);
+                }
+                let message =
+                    message.unwrap_or_else(|| "Could not reach the server. Try again.".into());
+                self.toast(crate::toast::ToastKind::Error, &message, None, cx);
+            }
+        }
         cx.notify();
     }
 }
@@ -1300,8 +1540,12 @@ impl Render for Shell {
         let input_mode = self.input_mode();
         // `isSessionInUse`: another instance holds the session; the composer is locked.
         let locked = self.session_in_use();
+        let draft_open = self.draft_open();
         let placeholder = if locked {
             "Session is open elsewhere"
+        } else if draft_open && !input_mode.is_shell() {
+            // `isNewSessionStackedComposer`.
+            "Plan, build, / for skills, @ for context"
         } else {
             input_mode.placeholder()
         };
@@ -1444,6 +1688,7 @@ impl Render for Shell {
             }
             _ => None,
         };
+        let draft_target = draft_open.then(|| self.draft_target(window, cx));
         let composer = composer::render(
             viewport_width,
             focused && !locked,
@@ -1468,12 +1713,15 @@ impl Render for Shell {
                 let chips = self
                     .queue_view()
                     .map(|v| crate::queue_chips::render(&v, cx));
-                let changes = crate::git_changes::bar(
-                    &self.changed_files(),
-                    self.changes_open,
-                    window.scale_factor(),
-                    cx,
-                );
+                let changes = match draft_target {
+                    Some(target) => Some(crate::draft_view::target_row(target, cx)),
+                    None => crate::git_changes::bar(
+                        &self.changed_files(),
+                        self.changes_open,
+                        window.scale_factor(),
+                        cx,
+                    ),
+                };
                 (dialog.is_some() || chips.is_some() || changes.is_some()).then(|| {
                     div()
                         .flex()
@@ -1484,6 +1732,7 @@ impl Render for Shell {
                         .into_any_element()
                 })
             },
+            draft_open.then(|| crate::draft_view::starters(cx)),
             cx,
         );
         let chat = div()
@@ -1495,7 +1744,7 @@ impl Render for Shell {
             .border_t_1()
             .border_color(border)
             .bg(bg);
-        let chat = if empty_session {
+        let chat = if empty_session || draft_open {
             // `flex-1 items-center justify-center pb-[6vh]`.
             let viewport_height = f32::from(window.viewport_size().height);
             chat.child(
@@ -1555,7 +1804,13 @@ impl Render for Shell {
             .min_w_0()
             .overflow_hidden()
             .bg(bg)
-            .child(header::render(&self.model, self.sidebar_open, window, cx))
+            .child(header::render(
+                &self.model,
+                draft_open.then(|| self.draft_crumbs()).flatten(),
+                self.sidebar_open,
+                window,
+                cx,
+            ))
             .child(body);
 
         let mut root = div()

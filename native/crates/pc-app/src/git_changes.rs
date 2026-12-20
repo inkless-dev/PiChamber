@@ -186,10 +186,9 @@ impl ToolWatch {
     }
 }
 
-/// The bar's row (`mb-3 flex justify-between gap-2 pl-2 pr-1`) with the trigger at its end:
-/// branch icon, `N files changed`, `+added -removed`, and the chevron (`typography-meta`).
-/// Pressing it toggles the changed-files popover above it.
-pub fn bar(
+/// The pending-changes summary: branch icon, `N files changed`, `+added -removed`, and the
+/// chevron (`typography-meta`). Pressing it toggles the changed-files popover above it.
+pub fn summary_trigger(
     files: &[ChangedFile],
     open: bool,
     // The window scale factor (file-type icons rasterise at device pixels).
@@ -198,7 +197,7 @@ pub fn bar(
 ) -> Option<gpui_kit::AnyElement> {
     use gpui_kit::prelude::FluentBuilder;
     use gpui_kit::{
-        InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
+        InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
     };
     use pc_ui::{Icon, Typo, TypoExt, Ui};
     let s = summary(files)?;
@@ -238,6 +237,26 @@ pub fn bar(
         );
     Some(
         div()
+            .relative()
+            .min_w_0()
+            .child(trigger)
+            .when(open, |d| d.child(popover(files, scale, cx)))
+            .into_any_element(),
+    )
+}
+
+/// The pending-changes bar above an open session's composer: the summary, right-aligned
+/// (`mb-3 pl-2 pr-1`).
+pub fn bar(
+    files: &[ChangedFile],
+    open: bool,
+    scale: f32,
+    cx: &gpui_kit::Context<crate::shell::Shell>,
+) -> Option<gpui_kit::AnyElement> {
+    use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
+    let summary = summary_trigger(files, open, scale, cx)?;
+    Some(
+        div()
             .mb_3()
             .flex()
             .w_full()
@@ -247,13 +266,7 @@ pub fn bar(
             .gap_2()
             .pl_2()
             .pr(px(4.))
-            .child(
-                div()
-                    .relative()
-                    .min_w_0()
-                    .child(trigger)
-                    .when(open, |d| d.child(popover(files, scale, cx))),
-            )
+            .child(summary)
             .into_any_element(),
     )
 }

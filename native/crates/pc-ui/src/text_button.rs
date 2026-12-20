@@ -26,6 +26,8 @@ pub enum Variant {
     Secondary,
     /// `text-foreground hover:bg-interactive-hover`.
     Ghost,
+    /// `border-border/60 bg-transparent text-foreground hover:bg-interactive-hover`.
+    Chip,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +48,7 @@ pub struct Button {
     disabled: bool,
     muted: bool,
     pad_x: Option<f32>,
+    icon_size: Option<f32>,
     on_click: Option<ClickHandler>,
 }
 
@@ -60,6 +63,7 @@ impl Button {
             disabled: false,
             muted: false,
             pad_x: None,
+            icon_size: None,
             on_click: None,
         }
     }
@@ -93,6 +97,12 @@ impl Button {
     /// Override the horizontal padding (a call site's `px-*`).
     pub fn pad_x(mut self, pad: f32) -> Self {
         self.pad_x = Some(pad);
+        self
+    }
+
+    /// Override the icon's size (a call site's `size-3.5`).
+    pub fn icon_size(mut self, size: f32) -> Self {
+        self.icon_size = Some(size);
         self
     }
 
@@ -134,6 +144,12 @@ impl RenderOnce for Button {
                 Some(p.c("interactive-active")),
                 p.c("foreground"),
                 None,
+            ),
+            Variant::Chip => (
+                None,
+                Some(p.c("interactive-hover")),
+                p.c("foreground"),
+                Some(p.c("border/60")),
             ),
             Variant::Ghost => (
                 None,
@@ -194,7 +210,11 @@ impl RenderOnce for Button {
                 })
             })
             .when_some(self.icon, |d, icon| {
-                d.child(Icon::new(icon).size(icon_size).color(fg))
+                d.child(
+                    Icon::new(icon)
+                        .size(self.icon_size.unwrap_or(icon_size))
+                        .color(fg),
+                )
             })
             .child(self.label)
             .when_some(self.on_click.filter(|_| !disabled), |d, f| {

@@ -754,7 +754,7 @@ impl Shell {
     }
 
     fn pick_model(&mut self, model: ModelRef, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(session) = self.selected_session() {
+        if let Some(session) = self.composer_key() {
             self.controls.choices.choose_model(&session, model);
         }
         self.close_controls(window, cx);
@@ -762,7 +762,7 @@ impl Shell {
 
     /// Move the slider to the stop nearest window x.
     fn slide_to(&mut self, x: f32, cx: &mut Context<Self>) {
-        let Some(session) = self.selected_session() else {
+        let Some(session) = self.composer_key() else {
             return;
         };
         let Some(view) = self.controls_view(cx) else {
