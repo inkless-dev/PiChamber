@@ -1092,6 +1092,13 @@ impl Render for Shell {
             None => self.transcript.as_ref(),
         };
         let has_transcript = transcript.is_some();
+        // ChatContainer's transcript-less session: no messages and nothing running. The
+        // composer (and the dialog dock above it) is centred instead of docked at the bottom.
+        let empty_session = transcript.is_some_and(|t| {
+            t.messages().is_empty()
+                && !t.lifecycle().is_active()
+                && !matches!(t.lifecycle(), pc_sync::Lifecycle::Interrupted)
+        });
         if let Some(t) = transcript {
             let instant = self.jump.is_on();
             let schedule = self.timeline.sync(t, instant);
@@ -1196,6 +1203,40 @@ impl Render for Shell {
             }
             _ => None,
         };
+        let composer = composer::render(
+            viewport_width,
+            focused,
+            input_mode,
+            &self.composer,
+            self.action(cx),
+            triggers,
+            popup,
+            {
+                // Without a transcript React draws the dock in its own column (`mb-2`)
+                // a `gap-2` above the composer form: 8 px more than inside it.
+                let dialog = crate::dialog_dock::render(&self.dialogs, cx)
+                    .map(|d| div().when(empty_session, |d| d.pb_2()).child(d));
+                let chips = self
+                    .queue_view()
+                    .map(|v| crate::queue_chips::render(&v, cx));
+                let changes = crate::git_changes::bar(
+                    &self.changed_files(),
+                    self.changes_open,
+                    window.scale_factor(),
+                    cx,
+                );
+                (dialog.is_some() || chips.is_some() || changes.is_some()).then(|| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .children(dialog)
+                        .children(chips)
+                        .children(changes)
+                        .into_any_element()
+                })
+            },
+            cx,
+        );
         let chat = div()
             .flex()
             .flex_col()
@@ -1204,8 +1245,22 @@ impl Render for Shell {
             .overflow_hidden()
             .border_t_1()
             .border_color(border)
-            .bg(bg)
-            .child(
+            .bg(bg);
+        let chat = if empty_session {
+            // `flex-1 items-center justify-center pb-[6vh]`.
+            let viewport_height = f32::from(window.viewport_size().height);
+            chat.child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .items_center()
+                    .justify_center()
+                    .pb(px(viewport_height * 0.06))
+                    .child(div().w_full().min_w_0().child(composer)),
+            )
+        } else {
+            chat.child(
                 div()
                     .relative()
                     .flex()
@@ -1221,37 +1276,8 @@ impl Render for Shell {
                     })
                     .children(jump),
             )
-            .child(composer::render(
-                viewport_width,
-                focused,
-                input_mode,
-                &self.composer,
-                self.action(cx),
-                triggers,
-                popup,
-                {
-                    let dialog = crate::dialog_dock::render(&self.dialogs, cx);
-                    let chips = self
-                        .queue_view()
-                        .map(|v| crate::queue_chips::render(&v, cx));
-                    let changes = crate::git_changes::bar(
-                        &self.changed_files(),
-                        self.changes_open,
-                        window.scale_factor(),
-                        cx,
-                    );
-                    (dialog.is_some() || chips.is_some() || changes.is_some()).then(|| {
-                        div()
-                            .flex()
-                            .flex_col()
-                            .children(dialog)
-                            .children(chips)
-                            .children(changes)
-                            .into_any_element()
-                    })
-                },
-                cx,
-            ));
+            .child(composer)
+        };
         let body = div()
             .flex()
             .flex_1()
