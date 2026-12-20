@@ -46,8 +46,9 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 | N1.9 replay/bench | done | `tools/replay-server` serves recorded fixtures to the app (`--server`); `tools/bench` runs idle, stream, stream-long and scroll and prints the frame-time report (dt and render percentiles, gaps over 33 ms, CPU). Latest on the software-rendered test VM: idle 0 frames, stream-long 60 fps with no gaps |
 | N1.10 parity pass | ongoing | |
 | N2.10 pc-terminal core | done (core) | protocol, alacritty grid snapshots; no view yet |
-| N2.6 context panel | partial | frame done: per-folder open state, rail toggles, Mod+B/Mod+J/prefix digits, resize, expand, width and fade motion; surfaces other than Git are placeholders; to do: tabs, rail reorder, number badges, extension panels |
-| N2.7 Git | partial | REST client, view model and ops; panel: branch label, scope, sync/fetch, stacked file list with stage/unstage/revert, commit box; to do: branch menu, History/Graph/Stashes, PR row, merge/rebase banner, not-a-repo turn view |
+| N2.5 Files | partial | tree, search, Git marks, tabs with one editor each (persisted), syntect-highlighted code editor, guarded save, unsaved-changes dialog, create/rename/delete/copy/reveal; to do: save-conflict dialog, image/PDF/Markdown preview, 8 s poll, reveal from path bar, go to line, drag to composer |
+| N2.6 context panel | partial | frame done: per-folder open state, rail toggles, Mod+B/Mod+J/prefix digits, resize, expand, width and fade motion; Git and Files built; Terminal, Browser and Context are placeholders; to do: rail reordering, held-prefix badges, extension panels |
+| N2.7 Git | partial | panel, branch menu, History, Graph with commit actions, per-file commit diffs, Stashes; to do: conflict dialog and in-progress banner, PR row, split view |
 | N2.8 diff viewer | partial | parse + rows 4 ms for 20k lines; unified view in the Git panel (2.8% vs React); to do: split view, hanging indent on wrap, full-file context expansion, per-file buttons |
 
 ## Findings
@@ -178,10 +179,13 @@ Restart point after any context reset: read [`PLAN.md`](PLAN.md), then this file
 - `pixdiff … --native-dy <n>` compares a scrolled native capture with a taller reference.
 
 ## Next
-1. Timeline rows from `pc-timeline`: tools rail, thinking, header status, error banners, then virtualization and the follow state machine.
-2. Pacer and word fade on the live tail; drive it with replay-server.
-3. Composer editor and sending through the outbox.
-4. Local server mode as the default; favicons and provider logos once the asset service lands.
+Paused on 2026-12-20 (break). Last release tag `native-v0.1.5` (Git views); Files work since then is on `native-client`, untagged.
+
+1. Files: save-conflict dialog (`FileSaveConflictDialog`: reload, overwrite, compare), image and Markdown preview, the 8 s stat poll, the narrow toolbar's combined menu.
+2. Terminal surface over `pc-terminal`.
+3. Rest of stage 2: settings, extensions, desktop wiring, updater.
+4. Smaller items: exit fades for menus; remaining hand-rolled `.hover()` rows; wheel easing in menus and diff bodies; sign-in gaps (passkeys, tunnel, cookie fallback, 401 on SSE alone); idle pooled connections; Git gaps (split view, hanging indent, per-file buttons, full context, PR row, merge banner).
+5. Open question from the user: share the UI across web and phone. Finding: GPUI 0.3.0 has web (`gpui_platform_web`, canvas) and iOS backends but no Android; web would need a fetch-based transport in `pc-client` (it uses blocking `ureq` on threads) and cross-origin isolation headers for wasm threads, and loses native text selection, find and accessibility. Proposed next step if wanted: a 1–2 day spike running the native app in the browser and on a phone. Not started; waiting on the user.
 
 ## Log
 - **2026-12-19.**
