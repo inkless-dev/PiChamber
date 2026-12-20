@@ -473,6 +473,8 @@ pub struct ItemCx<'a> {
     pub bash_scroll: &'a BashScroll,
     /// The window scale factor (file-type icons rasterise at device pixels).
     pub scale: f32,
+    /// The user message whose attachments popover is open.
+    pub files_open: Option<&'a str>,
 }
 
 /// The provider whose logo item `item` shows, if any.
@@ -494,7 +496,7 @@ pub fn render_item(item: &Item, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
             .h(px(24. + c.viewport_height * 0.1))
             .into_any_element(),
         Item::Row(ix) => match c.rows.get(*ix) {
-            Some(row) => render_row(row, c.t, c.logos, c.now, c.bash_scroll, c.scale, cx),
+            Some(row) => render_row(row, c, cx),
             None => div().into_any_element(),
         },
         Item::Block(b) => match c.rows.get(b.row) {
@@ -512,21 +514,22 @@ pub fn render_item(item: &Item, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
     }
 }
 
-fn render_row(
-    row: &Row,
-    t: &Transcript,
-    _logos: &Logos,
-    now: Ms,
-    bash_scroll: &BashScroll,
-    scale: f32,
-    cx: &Context<Shell>,
-) -> AnyElement {
+fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
+    let (t, now, bash_scroll, scale) = (c.t, c.now, c.bash_scroll, c.scale);
     {
         match &row.kind {
             RowKind::User {
                 parts, created_at, ..
             } => column()
-                .child(user_row(&row.key, parts, *created_at, t, cx))
+                .child(user_row(
+                    &row.key,
+                    parts,
+                    *created_at,
+                    c.files_open == Some(row.key.as_str()),
+                    t,
+                    scale,
+                    cx,
+                ))
                 .into_any_element(),
             RowKind::Header { status, toggle } => column()
                 .mt(px(8.))
@@ -757,8 +760,10 @@ fn user_row(
     key: &str,
     parts: &[BodyPart],
     created_at: Option<Ms>,
+    files_open: bool,
     t: &Transcript,
-    cx: &App,
+    scale: f32,
+    cx: &Context<Shell>,
 ) -> impl IntoElement {
     let ui = Ui::get(cx);
     let p = &ui.palette;
@@ -797,6 +802,14 @@ fn user_row(
         .rounded_br(px(4.))
         .rounded_bl(px(12.))
         .child(body);
+    let files: Vec<&pc_timeline::body::FileChip> = parts
+        .iter()
+        .filter_map(|b| match &b.kind {
+            BodyKind::File(f) => Some(f),
+            _ => None,
+        })
+        .collect();
+    let files = crate::message_files::trigger(key, &files, files_open, scale, cx);
     let actions = div()
         .flex()
         .items_start()
@@ -806,30 +819,40 @@ fn user_row(
         .child(
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap_3()
-                .opacity(0.)
-                .group_hover(group.clone(), |s| s.opacity(1.))
-                .when_some(created_at, |d, ms| {
-                    d.child(timestamp(format!("time-{key}"), ms, cx))
-                })
+                .justify_between()
+                .gap_x_3()
+                .gap_y_1()
                 .child(
                     div()
                         .flex()
-                        .gap(px(6.))
+                        .items_center()
+                        .gap_3()
+                        .opacity(0.)
+                        .group_hover(group.clone(), |s| s.opacity(1.))
+                        .when_some(created_at, |d, ms| {
+                            d.child(timestamp(format!("time-{key}"), ms, cx))
+                        })
                         .child(
-                            round_button(format!("revert-{key}"), "arrow-go-back", 14.)
-                                .tooltip("Revert to here", MESSAGE_TIP),
-                        )
-                        .child(
-                            round_button(format!("fork-{key}"), "git-branch", 14.)
-                                .tooltip("Fork to new session", MESSAGE_TIP),
-                        )
-                        .child(
-                            round_button(format!("copy-{key}"), "file-copy", 14.)
-                                .tooltip("Copy message", MESSAGE_TIP),
+                            div()
+                                .flex()
+                                .gap(px(6.))
+                                .child(
+                                    round_button(format!("revert-{key}"), "arrow-go-back", 14.)
+                                        .tooltip("Revert to here", MESSAGE_TIP),
+                                )
+                                .child(
+                                    round_button(format!("fork-{key}"), "git-branch", 14.)
+                                        .tooltip("Fork to new session", MESSAGE_TIP),
+                                )
+                                .child(
+                                    round_button(format!("copy-{key}"), "file-copy", 14.)
+                                        .tooltip("Copy message", MESSAGE_TIP),
+                                ),
                         ),
-                ),
+                )
+                .children(files),
         );
     div()
         .id(SharedString::from(format!("row-{key}")))

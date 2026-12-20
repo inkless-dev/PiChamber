@@ -35,6 +35,7 @@ pub struct Shell {
     focus: FocusHandle,
     /// The assistant message under the pointer (its items share one hover).
     hovered_assistant: Option<String>,
+    pub(crate) message_files: crate::message_files::MessageFiles,
     /// The "Scroll to bottom" button's fade (`transition-all duration-150`).
     jump: pc_ui::motion::Toggle,
     /// Wakes the reveal at the next word boundary (dropping it cancels).
@@ -222,6 +223,7 @@ impl Shell {
             sidebar_open: true,
             focus: cx.focus_handle(),
             hovered_assistant: None,
+            message_files: Default::default(),
             jump: pc_ui::motion::Toggle::new(false, pc_ui::motion::tween::FAST),
             reveal_timer: None,
             composer,
@@ -1651,6 +1653,7 @@ impl Shell {
             reveal: &self.timeline.reveal,
             bash_scroll: &self.timeline.bash_scroll,
             scale: window.scale_factor(),
+            files_open: self.message_files.open_for(),
         };
         // Each item is a layout root; this wrapper gives the column (`mx_auto`) a parent to centre in.
         div()
