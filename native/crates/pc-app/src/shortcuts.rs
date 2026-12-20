@@ -6,7 +6,10 @@ use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 use gpui_kit::{Context, Keystroke, Window};
-use pc_settings::shortcuts::{KeyEvent, Platform, effective_combo, event_matches};
+use pc_settings::shortcuts::{
+    KeyEvent, Platform, SWITCH_CONTEXT_SURFACE, effective_combo, effective_prefix, event_matches,
+    event_matches_prefix,
+};
 
 use crate::shell::Shell;
 
@@ -67,6 +70,19 @@ pub fn matches(ks: &Keystroke, action: &str, overrides: &BTreeMap<String, String
         &effective_combo(action, overrides),
         Platform::current(),
     )
+}
+
+/// `switch_context_surface`: the prefix held with a digit, as the rail index (1 is the first,
+/// 0 the tenth).
+fn surface_digit(ks: &Keystroke, overrides: &BTreeMap<String, String>) -> Option<usize> {
+    let digit = ks
+        .key
+        .parse::<usize>()
+        .ok()
+        .filter(|d| *d <= 9 && ks.key.len() == 1)?;
+    let prefix = effective_prefix(SWITCH_CONTEXT_SURFACE, overrides);
+    event_matches_prefix(&key_event(ks), &prefix, None, Platform::current())
+        .then(|| if digit == 0 { 9 } else { digit - 1 })
 }
 
 /// Double-Escape abort: armed by the first press, spent by the second.
@@ -156,6 +172,16 @@ impl Shell {
                 return false;
             }
             return self.cycle_thinking(cx);
+        } else if is("open_right_sidebar") {
+            return self.open_panel(window, cx);
+        } else if is("toggle_terminal") {
+            let Some(folder) = self.panel_folder() else {
+                return false;
+            };
+            let _ = folder;
+            self.rail_click(crate::context_panel::Surface::Terminal, window, cx);
+        } else if let Some(n) = surface_digit(ks, &overrides) {
+            return self.switch_surface(n, window, cx);
         } else if is("cycle_session_folder") {
             return self.cycle_session_folder(cx);
         } else if is("cycle_draft_folder") {

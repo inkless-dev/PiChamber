@@ -57,10 +57,14 @@ pub const DEFAULT_ITEMS: [RailItem; 5] = [
     },
 ];
 
+/// What a rail button does, given its item id.
+pub type OnRailClick = std::rc::Rc<dyn Fn(&'static str, &mut gpui_kit::Window, &mut App)>;
+
 pub fn render(
     items: &[RailItem],
     active: Option<&str>,
     usage: &RailUsage,
+    on_click: OnRailClick,
     cx: &App,
 ) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
@@ -80,6 +84,10 @@ pub fn render(
                 .size(36.)
                 .icon_size(18.)
                 .active(active == Some(item.id))
+                .on_click({
+                    let (on_click, id) = (on_click.clone(), item.id);
+                    move |_, window, cx| on_click(id, window, cx)
+                })
                 // `ContextProgressIcon` once the session has reported usage.
                 .when_some(
                     usage.chart_percentage.filter(|_| item.id == "context"),

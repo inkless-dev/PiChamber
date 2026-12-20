@@ -34,6 +34,9 @@ pub struct Shell {
     /// The left sidebar's width, slide and resize drag.
     pub(crate) sidebar: crate::sidebar_frame::SidebarFrame,
     pub(crate) focus: FocusHandle,
+    /// The right-hand panel, per folder.
+    pub(crate) panels: crate::context_panel::ContextPanels,
+    pub(crate) panel_focus: FocusHandle,
     /// The transcript, focused by a click in it, scrolls with the keyboard.
     pub(crate) transcript_focus: FocusHandle,
     /// A keyboard scroll in flight.
@@ -248,6 +251,8 @@ impl Shell {
             wake,
             sidebar: crate::sidebar_frame::SidebarFrame::new(restored.sidebar_width),
             focus: cx.focus_handle(),
+            panels: crate::context_panel::ContextPanels::restore(&restored.context_panel),
+            panel_focus: cx.focus_handle(),
             transcript_focus: cx.focus_handle(),
             glide: None,
             hovered_assistant: None,
@@ -1538,7 +1543,7 @@ impl Shell {
 
     /// A starter chip: its text goes in front of the draft, the caret after it, and the
     /// editor takes focus.
-    fn session_directory(&self) -> Option<String> {
+    pub(crate) fn session_directory(&self) -> Option<String> {
         if self.draft_open() {
             return self.draft.as_ref().map(|d| d.directory.clone());
         }
@@ -2013,6 +2018,16 @@ impl Shell {
             fallback.as_ref(),
             false,
         )
+    }
+
+    /// The chat and panel row's width: the window less the sidebar and the rail.
+    pub(crate) fn panel_area(&self, window: &Window) -> f32 {
+        let sidebar = self
+            .sidebar
+            .layout(std::time::Instant::now())
+            .map_or(0., |l| l.width);
+        (f32::from(window.viewport_size().width) - sidebar - pc_ui::tokens::chrome::RAIL_WIDTH)
+            .max(0.)
     }
 
     fn rail_items(&self) -> [rail::RailItem; 5] {
@@ -3149,13 +3164,29 @@ impl Render for Shell {
             )
             .child(composer)
         };
+        let panel_area = self.panel_area(window);
+        let panel = self.context_panel(panel_area, window, cx);
+        let open_surface = self
+            .panel_folder()
+            .and_then(|f| self.panels.open_surface(&f));
         let body = div()
             .flex()
             .flex_1()
             .min_h_0()
             .overflow_hidden()
             .bg(bg)
-            .child(chat)
+            .child(
+                // The chat and the panel share this row; an expanded panel covers it.
+                div()
+                    .relative()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(chat)
+                    .children(panel),
+            )
             .child(
                 div()
                     .h_full()
@@ -3163,8 +3194,18 @@ impl Render for Shell {
                     .border_color(border)
                     .child(rail::render(
                         &self.rail_items(),
-                        None,
+                        open_surface.map(|s| s.id()),
                         &self.rail_usage(),
+                        {
+                            let shell = cx.entity().downgrade();
+                            std::rc::Rc::new(move |id, window, cx| {
+                                if let Some(surface) = crate::context_panel::Surface::from_id(id) {
+                                    let _ = shell.update(cx, |this, cx| {
+                                        this.rail_click(surface, window, cx)
+                                    });
+                                }
+                            })
+                        },
                         cx,
                     )),
             );
@@ -3251,16 +3292,21 @@ impl Render for Shell {
             cx,
         );
         let root = root
-            .when(self.sidebar.resizing(), |d| {
+            .when(self.sidebar.resizing() || self.panels.resizing(), |d| {
                 d.cursor(gpui_kit::CursorStyle::ResizeLeftRight)
             })
-            .on_mouse_move(cx.listener(|this, e: &gpui_kit::MouseMoveEvent, _, cx| {
-                this.sidebar_drag(f32::from(e.position.x), cx);
-            }))
+            .on_mouse_move(
+                cx.listener(move |this, e: &gpui_kit::MouseMoveEvent, window, cx| {
+                    this.sidebar_drag(f32::from(e.position.x), cx);
+                    let area = this.panel_area(window);
+                    this.panel_drag(f32::from(e.position.x), area, cx);
+                }),
+            )
             .on_mouse_up(
                 gpui_kit::MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
                     this.sidebar_drop(cx);
+                    this.panel_drop(cx);
                     this.reorder_drop(cx);
                 }),
             )

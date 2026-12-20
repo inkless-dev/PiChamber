@@ -18,6 +18,8 @@ pub const REMEMBERED_DOC: &str = "remembered-composer-controls";
 /// Sidebar turn timing (`session-activity-timing.ts`'s persisted starts), per server: React's
 /// copy lives in each origin's `localStorage`, so one server's starts never reach another.
 pub const ACTIVITY_DOC: &str = "session-activity-timing";
+/// The context panel per folder (`ui-store`'s `contextPanelByDirectory`).
+pub const CONTEXT_PANEL_DOC: &str = "context-panel";
 
 /// How long a queued send waits for its delivery-attempt marker to reach disk.
 pub const QUEUE_FLUSH: Duration = Duration::from_secs(2);
@@ -42,6 +44,8 @@ pub struct Restored {
     pub sidebar_width: Option<f32>,
     /// The remembered composer controls document, by server.
     pub remembered: Value,
+    /// The context panel document.
+    pub context_panel: Value,
 }
 
 impl Persist {
@@ -64,6 +68,7 @@ impl Persist {
             ask_before_delete: true,
             sidebar_width: None,
             remembered: Value::Null,
+            context_panel: Value::Null,
         };
         let Some(store) = store else {
             return (persist, restored);
@@ -102,6 +107,10 @@ impl Persist {
         if let Some(value) = persist.load(&store, REMEMBERED_DOC) {
             restored.remembered = value.clone();
             persist.last.insert(REMEMBERED_DOC, value);
+        }
+        if let Some(value) = persist.load(&store, CONTEXT_PANEL_DOC) {
+            restored.context_panel = value.clone();
+            persist.last.insert(CONTEXT_PANEL_DOC, value);
         }
         if let Some(value) = persist.load(&store, ACTIVITY_DOC) {
             if let Value::Object(map) = &value {
@@ -161,6 +170,10 @@ impl Persist {
     /// Save the remembered composer controls document (all servers).
     pub fn save_remembered(&mut self, value: Value) {
         self.save(REMEMBERED_DOC, value);
+    }
+
+    pub fn save_context_panel(&mut self, value: Value) {
+        self.save(CONTEXT_PANEL_DOC, value);
     }
 
     /// The saved turn timing for one server, to restore when connecting to it.
