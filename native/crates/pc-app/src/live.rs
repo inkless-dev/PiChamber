@@ -36,6 +36,8 @@ pub enum SessionOp {
 pub enum Reply {
     /// A call whose only result is a log line.
     Nothing,
+    /// Something for the user to see as a toast (and maybe act on).
+    Notice(Notice),
     Runtime(Result<RuntimeHealth, ClientError>),
     /// UI settings carry the sidebar's projects (`projects: [{id, path, label}]`).
     Settings(Result<UiSettings, ClientError>),
@@ -122,6 +124,8 @@ pub struct Live {
     pub git: crate::git_changes::GitCache,
     /// The latest mention search answer: `(token, rows)`; failures keep the previous rows.
     pub mentions: Option<(u64, crate::composer_data::MentionRows)>,
+    /// Failures to show as toasts, oldest first; the shell drains them.
+    pub notices: Vec<Notice>,
     /// The `/` palette's catalog per folder (`catalog_from_server`).
     pub commands: std::collections::HashMap<String, Vec<crate::composer_data::CatalogCommand>>,
     /// Plugin toggles and extension controls for the composer.
@@ -175,6 +179,7 @@ impl Live {
             toggles: Default::default(),
             commands: std::collections::HashMap::new(),
             mentions: None,
+            notices: Vec::new(),
             requested: BTreeSet::new(),
             queued_ops: BTreeSet::new(),
             queued_results: Vec::new(),
@@ -511,12 +516,23 @@ impl Live {
     pub fn run_bash(&mut self, session_id: &str, command: &str, exclude_from_context: bool) {
         let id = session_id.to_string();
         let command = command.to_string();
-        self.fetch(move |h| {
-            if let Err(e) = h.run_bash(&id, &command, exclude_from_context) {
-                log::warn!("run shell command {id}: {e}");
-            }
-            Reply::Nothing
-        });
+        self.fetch(
+            move |h| match h.run_bash(&id, &command, exclude_from_context) {
+                Ok(_) => Reply::Nothing,
+                Err(e) => {
+                    log::warn!("run shell command {id}: {e}");
+                    match send_error_message(&e) {
+                        Some(message) => Reply::Notice(Notice::ShellFailed {
+                            session: id,
+                            command,
+                            exclude_from_context,
+                            message,
+                        }),
+                        None => Reply::Nothing,
+                    }
+                }
+            },
+        );
     }
 
     /// Load `directory`'s git status unless one is under 5 s old; `force` (a refresh hint)
@@ -690,6 +706,13 @@ impl Live {
 
     fn on_reply(&mut self, reply: Reply) -> Changes {
         match reply {
+            Reply::Notice(notice) => {
+                self.notices.push(notice);
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
             Reply::Runtime(Ok(health)) => {
                 if let Some(epoch) = health.stream_epoch.as_deref() {
                     self.store.establish_epoch(epoch);
@@ -1014,6 +1037,30 @@ impl Live {
     }
 }
 
+/// A failure the user hears about (a toast).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Notice {
+    /// `runBash` was refused: the command comes back to the composer.
+    ShellFailed {
+        session: String,
+        command: String,
+        exclude_from_context: bool,
+        message: String,
+    },
+}
+
+/// ChatInput's send-failure copy: the error's message, or `None` for a soft network failure
+/// (timeouts and failed fetches stay quiet; the turn may still be running).
+pub fn send_error_message(e: &ClientError) -> Option<String> {
+    match e {
+        ClientError::Network(_) | ClientError::Timeout => None,
+        ClientError::Server {
+            message: Some(m), ..
+        } if !m.trim().is_empty() => Some(m.clone()),
+        other => Some(other.to_string()),
+    }
+}
+
 /// `hasPendingInput`: open requests the daemon reported.
 fn waiting(pending: &pc_sync::PendingInput) -> Option<&pc_protocol::model::PendingInputSummary> {
     match pending {
@@ -1083,4 +1130,38 @@ fn queued_result(
         return crate::message_queue::QueuedSendResult::RefusedSwitching;
     }
     crate::message_queue::QueuedSendResult::from(outcome)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(message: Option<&str>) -> ClientError {
+        ClientError::Server {
+            status: 409,
+            code: None,
+            message: message.map(str::to_string),
+            reason: None,
+            messages: None,
+            retry_after: None,
+            locked: false,
+        }
+    }
+
+    #[test]
+    fn send_failures_toast_the_server_message_and_skip_soft_network_errors() {
+        assert_eq!(
+            send_error_message(&server(Some("Session is in use"))).as_deref(),
+            Some("Session is in use")
+        );
+        assert_eq!(
+            send_error_message(&server(None)).as_deref(),
+            Some("server answered 409 (no code)")
+        );
+        assert_eq!(send_error_message(&ClientError::Timeout), None);
+        assert_eq!(
+            send_error_message(&ClientError::Network("reset".into())),
+            None
+        );
+    }
 }

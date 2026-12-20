@@ -73,6 +73,7 @@ pub struct Shell {
     tool_watch: crate::git_changes::ToolWatch,
     /// The changed-files popover is open.
     changes_open: bool,
+    pub(crate) toasts: crate::toast::Toasts,
     /// When the selected session started loading with nothing to show (the loading logo).
     loading_since: Option<std::time::Instant>,
     /// Where the press that closed it from outside went down: the trigger's click from that
@@ -190,6 +191,7 @@ impl Shell {
             git_for: None,
             tool_watch: Default::default(),
             changes_open: false,
+            toasts: Default::default(),
             loading_since: None,
             changes_closed_at: None,
         }
@@ -611,6 +613,13 @@ impl Shell {
         if drained.remaining > 0 {
             window.request_animation_frame();
         }
+        let notices = std::mem::take(&mut live.notices);
+        for notice in notices {
+            self.show_notice(notice, window, cx);
+        }
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
         let dialog_news = drained.transcript || !live.dialog_results.is_empty();
         let queue_news = !live.queued_results.is_empty()
             || !live.receipts.is_empty()
@@ -774,6 +783,37 @@ impl Shell {
         };
         self.set_input_mode(next, cx);
         true
+    }
+
+    /// A failure as a toast. A refused shell command goes back into the composer when the
+    /// composer is still empty and on that session (ChatInput's draft restore).
+    fn show_notice(
+        &mut self,
+        notice: crate::live::Notice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match notice {
+            crate::live::Notice::ShellFailed {
+                session,
+                command,
+                exclude_from_context,
+                message,
+            } => {
+                let empty = self.composer.read(cx).value().trim().is_empty();
+                if empty && self.selected_session().as_deref() == Some(session.as_str()) {
+                    self.set_input_mode(
+                        crate::input_mode::InputMode::Shell {
+                            exclude_from_context,
+                        },
+                        cx,
+                    );
+                    self.composer
+                        .update(cx, |state, cx| state.set_value(command, window, cx));
+                }
+                self.toast(crate::toast::ToastKind::Error, &message, None, cx);
+            }
+        }
     }
 
     /// Run the composer's text as a shell command (`!cmd`): never a prompt, never queued,
@@ -1519,7 +1559,12 @@ impl Render for Shell {
             .delete_confirm
             .as_ref()
             .map(|d| crate::session_menu::delete_dialog(d, self.ask_before_delete, cx));
-        let root = root.child(main).children(overlay).children(dialog);
+        let toaster = self.toaster(window, cx);
+        let root = root
+            .child(main)
+            .children(overlay)
+            .children(dialog)
+            .children(toaster);
         chrome::frame(root.into_any_element(), window, cx)
     }
 }

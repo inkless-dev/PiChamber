@@ -42,6 +42,7 @@ mod session_menu;
 mod shell;
 mod sidebar;
 mod timeline;
+mod toast;
 
 use gpui_kit::*;
 use pc_theme::Variant;
@@ -56,6 +57,8 @@ struct Args {
     server: Option<String>,
     session: Option<String>,
     expand: bool,
+    /// `--toasts`: queue the parity capture's three toasts (success, warning, error).
+    toasts: bool,
 }
 
 fn parse_args() -> Args {
@@ -67,6 +70,7 @@ fn parse_args() -> Args {
         server: None,
         session: None,
         expand: false,
+        toasts: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -88,6 +92,7 @@ fn parse_args() -> Args {
             "--server" => args.server = it.next(),
             "--session" => args.session = it.next(),
             "--expand" => args.expand = true,
+            "--toasts" => args.toasts = true,
             "--frame-log" => {
                 if let Some(p) = it.next()
                     && let Err(e) = frame_log::init(&p)
@@ -147,6 +152,7 @@ fn main() {
         // margin. Electron's frameless window has none; `chrome::frame` draws ours.
         let scroll = args.scroll;
         let expand = args.expand;
+        let toasts = args.toasts;
         let (server, session) = (args.server.clone(), args.session.clone());
         let has_detail = args.detail.is_some();
         cx.open_window(
@@ -180,6 +186,9 @@ fn main() {
                     }
                     if expand {
                         shell.expand_all();
+                    }
+                    if toasts {
+                        shell.toast_demo(cx);
                     }
                     if let Some(y) = scroll {
                         shell.scroll_to(y);

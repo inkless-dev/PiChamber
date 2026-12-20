@@ -6,6 +6,7 @@
 //          [--type "text"] [--context-click "text"]
 // --click clicks the first visible element containing the text (e.g. to expand a tool rail);
 // --click-selector clicks the first element matching a CSS selector.
+// --hover X,Y leaves the pointer at a viewport point (e.g. to expand the toast stack).
 // --type focuses the composer editor and types the text (e.g. "/" for the command popup).
 // Writes every visible element under --selector (default: body) with its box, text, font,
 // colours, borders, radius and padding as Chrome computed them, plus a PNG next to the JSON.
@@ -29,6 +30,7 @@ const selector = opt('selector', 'body');
 const waitText = opt('wait', null);
 const clickText = opt('click', null);
 const clickSelector = opt('click-selector', null);
+const hoverAt = opt('hover', null);
 const typeText = opt('type', null);
 const contextText = opt('context-click', null);
 const evalFile = opt('eval', null);
@@ -68,6 +70,10 @@ if (clickText) {
 if (typeText) {
   await page.locator('[contenteditable="true"], textarea').first().click();
   await page.keyboard.type(typeText, { delay: 30 });
+}
+if (hoverAt) {
+  const [hx, hy] = hoverAt.split(',').map(Number);
+  await page.mouse.move(hx, hy);
 }
 await page.waitForTimeout(800);
 

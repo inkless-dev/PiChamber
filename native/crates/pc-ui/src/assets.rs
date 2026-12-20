@@ -31,11 +31,30 @@ impl AssetSource for Assets {
     }
 }
 
-/// Icons React draws from its own components rather than the sprite (`StopIcon`).
-const EXTRA_ICONS: &[(&str, &[u8])] = &[(
-    "stop-duotone",
-    include_bytes!("../assets/icons-extra/stop-duotone.svg"),
-)];
+/// Icons React draws from its own components rather than the sprite (`StopIcon`), and sonner's
+/// toast icons (MIT, `sonner/dist`).
+const EXTRA_ICONS: &[(&str, &[u8])] = &[
+    (
+        "stop-duotone",
+        include_bytes!("../assets/icons-extra/stop-duotone.svg"),
+    ),
+    (
+        "toast-error",
+        include_bytes!("../assets/icons-extra/toast-error.svg"),
+    ),
+    (
+        "toast-info",
+        include_bytes!("../assets/icons-extra/toast-info.svg"),
+    ),
+    (
+        "toast-success",
+        include_bytes!("../assets/icons-extra/toast-success.svg"),
+    ),
+    (
+        "toast-warning",
+        include_bytes!("../assets/icons-extra/toast-warning.svg"),
+    ),
+];
 
 /// SVG bytes for a PiChamber icon name (the `IconName` strings used by the React UI).
 pub fn icon_svg(name: &str) -> Option<&'static [u8]> {
