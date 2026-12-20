@@ -16,6 +16,8 @@ pub fn render(
     model: &ShellModel,
     // The open new-session draft's folder label and branch (`None` without a draft).
     draft: Option<(String, Option<String>)>,
+    // `BackgroundTasksMenu`'s button, while there are tasks.
+    tasks: Option<gpui_kit::AnyElement>,
     sidebar_open: bool,
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -190,6 +192,7 @@ pub fn render(
                         .flex_none()
                         .items_center()
                         .gap_1()
+                        .children(tasks)
                         .child(project_action)
                         .child(server),
                 ),

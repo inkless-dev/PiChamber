@@ -29,6 +29,8 @@ pub struct FolderOption {
     pub directory: String,
     /// `None`: "Don't work in a folder".
     pub project: Option<(String, Option<pc_ui::IconImage>)>,
+    /// A linked worktree under its project (`kind: 'worktree'`): the branch icon, indented.
+    pub worktree: bool,
     pub selected: bool,
 }
 
@@ -44,6 +46,10 @@ pub struct Target {
     pub project: Option<(String, Option<pc_ui::IconImage>)>,
     /// The folder's branch when it is a repository (`Detached HEAD` while detached).
     pub branch: Option<String>,
+    /// New worktree is on: the branch reads "from …" and the chip is pressed.
+    pub worktree: bool,
+    /// The draft is in a linked worktree: the folder shows the branch icon.
+    pub folder_is_worktree: bool,
     /// The pending-changes summary (`endAccessory`).
     pub changes: Option<AnyElement>,
 }
@@ -100,7 +106,12 @@ fn select_trigger(
 pub fn target_row(target: Target, ui: &DraftUi, cx: &Context<Shell>) -> AnyElement {
     let p = Ui::get(cx).palette.clone();
     let muted = p.c("muted-foreground");
-    let folder = folder_label(target.project.as_ref(), Some(FOLDER_LABEL_MAX), muted);
+    let folder = folder_label(
+        target.project.as_ref(),
+        target.folder_is_worktree,
+        Some(FOLDER_LABEL_MAX),
+        muted,
+    );
     let left = div()
         .flex()
         .min_w_0()
@@ -127,6 +138,14 @@ pub fn target_row(target: Target, ui: &DraftUi, cx: &Context<Shell>) -> AnyEleme
                                 .opacity(0.7)
                                 .child(Icon::new("git-branch").size(14.).color(muted)),
                         )
+                        .when(target.worktree, |d| {
+                            d.child(
+                                div()
+                                    .flex_none()
+                                    .text_color(p.c("subtle-foreground"))
+                                    .child("from"),
+                            )
+                        })
                         .child(div().min_w_0().truncate().child(branch)),
                     true,
                     cx,
@@ -141,7 +160,18 @@ pub fn target_row(target: Target, ui: &DraftUi, cx: &Context<Shell>) -> AnyEleme
                         .icon("git-branch")
                         .icon_size(14.)
                         .variant(pc_ui::ButtonVariant::Chip)
-                        .size(pc_ui::ButtonSize::Xs),
+                        .size(pc_ui::ButtonSize::Xs)
+                        .pressed(target.worktree)
+                        .trailing_icon(target.worktree.then_some("check"))
+                        .tip(
+                            pc_ui::tooltip::TipContent::text(
+                                "Starts from the selected branch's latest commit. Uncommitted changes are not copied.",
+                            )
+                            .max_width(288.),
+                            pc_ui::tooltip::Placement::new(pc_ui::tooltip::Side::Top, 6.)
+                                .delayed(300),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_draft_worktree(cx))),
                 ),
             )
         });
@@ -166,11 +196,19 @@ pub fn target_row(target: Target, ui: &DraftUi, cx: &Context<Shell>) -> AnyEleme
 /// muted text, cut at `max` characters on the trigger.
 fn folder_label(
     project: Option<&(String, Option<pc_ui::IconImage>)>,
+    worktree: bool,
     max: Option<usize>,
     muted: gpui_kit::Hsla,
 ) -> gpui_kit::Div {
     let in_menu = max.is_none();
     let (icon, label) = match project {
+        Some((label, _)) if worktree => (
+            Icon::new("git-branch")
+                .size(14.)
+                .color(muted)
+                .into_any_element(),
+            label.as_str(),
+        ),
         Some((label, icon)) => (
             ProjectIcon::new(label.clone())
                 .image(icon.clone())
@@ -304,7 +342,7 @@ pub fn folder_menu(options: Vec<FolderOption>, ui: &DraftUi, cx: &Context<Shell>
     let rows = options.into_iter().enumerate().map(|(i, o)| {
         let directory = o.directory.clone();
         // The item text box is 22 px (`ItemText` around the 20 px label).
-        let label = folder_label(o.project.as_ref(), None, muted).h(px(22.));
+        let label = folder_label(o.project.as_ref(), o.worktree, None, muted).h(px(22.));
         select_item(
             ("draft-folder-option", i),
             o.selected,
@@ -312,6 +350,9 @@ pub fn folder_menu(options: Vec<FolderOption>, ui: &DraftUi, cx: &Context<Shell>
             move |this, cx| this.choose_draft_folder(directory.clone(), cx),
             cx,
         )
+        // `max-w-[24rem] truncate`, worktrees `pl-7`.
+        .max_w(px(384.))
+        .when(o.worktree, |d| d.pl(px(28.)))
         .into_any_element()
     });
     select_popup(&ui.folder_anchor, 192., rows, cx)

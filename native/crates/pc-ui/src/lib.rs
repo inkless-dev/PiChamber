@@ -21,6 +21,7 @@ pub mod text_button;
 pub mod tokens;
 pub mod tooltip;
 pub mod ui;
+pub mod working_mark;
 
 pub use assets::Assets;
 pub use button::{IconButton, Tone};
@@ -32,3 +33,4 @@ pub use rich_text::{Ink, RichRun, RichText};
 pub use text_button::{Button, Size as ButtonSize, Variant as ButtonVariant};
 pub use tooltip::{Placement, Side, Tip, TipBuilder, TipContent};
 pub use ui::{Typo, TypoExt, Ui};
+pub use working_mark::WorkingMark;

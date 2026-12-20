@@ -87,6 +87,8 @@ pub struct TipLine {
 pub struct TipContent {
     pub lines: Vec<TipLine>,
     pub gap: f32,
+    /// A `max-w-*` on the content: the text wraps at this width instead of staying on one line.
+    pub max_width: Option<f32>,
 }
 
 impl TipContent {
@@ -99,7 +101,14 @@ impl TipContent {
                 muted: false,
             }],
             gap: 0.,
+            max_width: None,
         }
+    }
+
+    /// `max-w-*`: wrap at `width`.
+    pub fn max_width(mut self, width: f32) -> Self {
+        self.max_width = Some(width);
+        self
     }
 
     /// Adds a muted line in `typo`.
@@ -263,7 +272,10 @@ impl Render for TooltipView {
             .py(px(6.))
             .typo(Typo::Meta)
             .text_color(foreground)
-            .whitespace_nowrap()
+            .map(|d| match content.max_width {
+                Some(w) => d.max_w(px(w)),
+                None => d.whitespace_nowrap(),
+            })
             .flex()
             .flex_col()
             .gap(px(content.gap))

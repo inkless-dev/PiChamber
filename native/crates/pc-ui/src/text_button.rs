@@ -51,6 +51,9 @@ pub struct Button {
     muted: bool,
     pad_x: Option<f32>,
     icon_size: Option<f32>,
+    pressed: bool,
+    trailing_icon: Option<&'static str>,
+    tip: Option<(crate::tooltip::TipContent, crate::tooltip::Placement)>,
     on_click: Option<ClickHandler>,
 }
 
@@ -66,6 +69,9 @@ impl Button {
             muted: false,
             pad_x: None,
             icon_size: None,
+            pressed: false,
+            trailing_icon: None,
+            tip: None,
             on_click: None,
         }
     }
@@ -108,6 +114,28 @@ impl Button {
         self
     }
 
+    /// `aria-pressed`: the chip variant's pressed tint.
+    pub fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
+    }
+
+    /// An icon after the label.
+    pub fn trailing_icon(mut self, icon: Option<&'static str>) -> Self {
+        self.trailing_icon = icon;
+        self
+    }
+
+    /// A tooltip on the button.
+    pub fn tip(
+        mut self,
+        content: crate::tooltip::TipContent,
+        placement: crate::tooltip::Placement,
+    ) -> Self {
+        self.tip = Some((content, placement));
+        self
+    }
+
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(f));
         self
@@ -147,6 +175,24 @@ impl RenderOnce for Button {
                 p.c("foreground"),
                 None,
             ),
+            // `aria-pressed:`: the primary tint, as `TINT_PRIMARY`.
+            Variant::Chip if self.pressed => {
+                if dark {
+                    (
+                        Some(p.mix("primary-base", 16.0, None)),
+                        Some(p.mix("primary-base", 16.0, Some("background"))),
+                        p.c("primary-base"),
+                        Some(p.mix("primary-base", 20.0, None)),
+                    )
+                } else {
+                    (
+                        Some(p.mix("primary-base", 10.0, Some("background"))),
+                        Some(p.mix("primary-base", 16.0, Some("background"))),
+                        p.c("primary-base"),
+                        Some(p.mix("primary-base", 12.0, None)),
+                    )
+                }
+            }
             Variant::Chip => (
                 None,
                 Some(p.c("interactive-hover")),
@@ -227,6 +273,17 @@ impl RenderOnce for Button {
                 )
             })
             .child(self.label)
+            .when_some(self.trailing_icon, |d, icon| {
+                d.child(
+                    Icon::new(icon)
+                        .size(self.icon_size.unwrap_or(icon_size))
+                        .color(fg),
+                )
+            })
+            .when_some(self.tip, |d, (content, placement)| {
+                use crate::tooltip::Tip as _;
+                d.tip_content(content, placement)
+            })
             .when_some(self.on_click.filter(|_| !disabled), |d, f| {
                 d.on_click(move |e, w, cx| f(e, w, cx))
             })

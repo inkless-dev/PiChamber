@@ -39,9 +39,18 @@ pub enum Reply {
     /// Something for the user to see as a toast (and maybe act on).
     Notice(Notice),
     /// `POST /api/pi/sessions` for a draft's first send.
+    /// A project's worktree list (`refreshProject`).
+    Worktrees {
+        root: String,
+        result: Result<Vec<pc_git::model::GitWorktree>, String>,
+    },
+    /// A worktree task moved on (already applied to `worktree_tasks`); repaint.
+    WorktreeProgress,
+    /// A worktree task's run ended.
+    WorktreeDone(Box<WorktreeDone>),
     Created {
         result: Box<Result<pc_protocol::rest::SessionDetailResponse, ClientError>>,
-        then: crate::draft::FirstSend,
+        then: crate::draft::Then,
     },
     Runtime(Result<RuntimeHealth, ClientError>),
     /// UI settings carry the sidebar's projects (`projects: [{id, path, label}]`).
@@ -145,6 +154,12 @@ pub struct Live {
     /// Finished draft creates: the new session and what to send to it, or the error copy (`None`
     /// for a soft network failure) and the send to give back to the composer.
     pub created: Vec<CreatedSession>,
+    /// New worktree tasks (`useWorktreeCreationStore`), shared with their creation threads.
+    pub worktree_tasks: std::sync::Arc<std::sync::Mutex<crate::worktree_tasks::Tasks>>,
+    /// Each project's worktrees (`useWorktreeStore`).
+    pub worktrees: crate::worktree_tasks::WorktreeList,
+    /// Finished worktree runs; the shell drains them.
+    pub worktree_done: Vec<WorktreeDone>,
     /// The `/` palette's catalog per folder (`catalog_from_server`).
     pub commands: std::collections::HashMap<String, Vec<crate::composer_data::CatalogCommand>>,
     /// Plugin toggles and extension controls for the composer.
@@ -198,6 +213,9 @@ impl Live {
             branches: Default::default(),
             branches_loading: Default::default(),
             branch_replies: Vec::new(),
+            worktree_tasks: Default::default(),
+            worktrees: Default::default(),
+            worktree_done: Vec::new(),
             toggles: Default::default(),
             commands: std::collections::HashMap::new(),
             mentions: None,
@@ -543,7 +561,7 @@ impl Live {
         title: Option<String>,
         model: Option<ModelRef>,
         thinking: Option<ThinkingLevel>,
-        then: crate::draft::FirstSend,
+        then: crate::draft::Then,
     ) {
         let input = pc_protocol::rest::SessionCreateInput {
             cwd: directory.to_string(),
@@ -666,6 +684,72 @@ impl Live {
             });
             Reply::Branch(Box::new(BranchReply::Checkout { pending, outcome }))
         });
+    }
+
+    /// The worktree tasks, locked.
+    pub fn tasks(&self) -> std::sync::MutexGuard<'_, crate::worktree_tasks::Tasks> {
+        self.worktree_tasks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// `refreshProject`: load `root`'s worktrees unless a load is running or (without
+    /// `force`) the last one is under 30 s old.
+    pub fn refresh_worktrees(&mut self, root: &str, force: bool) {
+        let now = crate::worktree_tasks::now_ms();
+        if !self.worktrees.should_refresh(root, force, now) {
+            return;
+        }
+        self.worktrees.begin(root);
+        let root = root.to_string();
+        self.fetch(move |h| Reply::Worktrees {
+            result: crate::worktree_tasks::fetch_worktrees(h, &root),
+            root,
+        });
+    }
+
+    /// Start a New worktree run (`request`): name, create and set up the worktree on its own
+    /// thread (setup can take minutes, longer than a pool worker should be held), reporting
+    /// each step into `worktree_tasks`.
+    pub fn create_worktree(&mut self, run: crate::worktree_tasks::Run, prompt: String) {
+        use crate::worktree_tasks::{Hooks, fetch_worktrees, now_ms, run_creation};
+        let http = self.http.clone();
+        let tasks = std::sync::Arc::clone(&self.worktree_tasks);
+        let inbox = std::sync::Arc::clone(&self.inbox);
+        let spawned = std::thread::Builder::new()
+            .name("pc-worktree".into())
+            .spawn(move || {
+                let lock = || {
+                    tasks
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                };
+                let root = run.intent.project_root.clone();
+                let result = {
+                    let mut hooks = Hooks {
+                        generate_name: Box::new(|prompt, directory| {
+                            generate_small_text(&http, prompt, directory)
+                        }),
+                        progress: Box::new(|progress| {
+                            lock().apply_progress(&run, progress, now_ms());
+                            inbox.push_reply(Reply::WorktreeProgress);
+                        }),
+                        sleep: Box::new(std::thread::sleep),
+                        is_stale: Box::new(|| lock().is_stale(&run)),
+                        refresh_project: Box::new(|| {
+                            inbox.push_reply(Reply::Worktrees {
+                                result: fetch_worktrees(&http, &root),
+                                root: root.clone(),
+                            });
+                        }),
+                    };
+                    run_creation(&http, &run.intent, &prompt, &mut hooks)
+                };
+                inbox.push_reply(Reply::WorktreeDone(Box::new(WorktreeDone { run, result })));
+            });
+        if let Err(e) = spawned {
+            log::warn!("worktree thread: {e}");
+        }
     }
 
     /// Stop the session's running shell command (`abortShellCommand`).
@@ -870,6 +954,12 @@ impl Live {
             Reply::Settings(Ok(settings)) => {
                 self.projects = projects_from_settings(&settings);
                 self.relist_all();
+                // `WorktreeDiscovery`: sessions in linked worktrees resolve to their project.
+                let roots: Vec<String> =
+                    self.projects.iter().map(|p| p.directory.clone()).collect();
+                for root in roots {
+                    self.refresh_worktrees(&root, false);
+                }
                 Changes {
                     catalog_changed: true,
                     ..Changes::default()
@@ -923,6 +1013,28 @@ impl Live {
             }
             Reply::Branch(reply) => {
                 self.branch_replies.push(*reply);
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::Worktrees { root, result } => {
+                if let Err(e) = &result {
+                    log::warn!("worktrees for {root}: {e}");
+                }
+                let now = crate::worktree_tasks::now_ms();
+                self.worktrees.finish(&root, result, now);
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::WorktreeProgress => Changes {
+                catalog_changed: true,
+                ..Changes::default()
+            },
+            Reply::WorktreeDone(done) => {
+                self.worktree_done.push(*done);
                 Changes {
                     catalog_changed: true,
                     ..Changes::default()
@@ -1169,10 +1281,21 @@ impl Live {
             .map(|e| SessionRow {
                 id: e.id.clone(),
                 title: crate::model::display_title(e.title.as_deref(), e.message_count),
+                // `resolveProjectForSessionDirectory`: the folder's project, or the project
+                // owning the linked worktree it is in.
                 project_id: self
                     .projects
                     .iter()
                     .find(|p| p.directory == e.directory)
+                    .or_else(|| {
+                        let dir = e.directory.trim_end_matches('/');
+                        self.projects.iter().find(|p| {
+                            self.worktrees
+                                .linked_worktrees(&p.directory)
+                                .iter()
+                                .any(|w| w.path.trim_end_matches('/') == dir)
+                        })
+                    })
                     .map_or_else(|| e.directory.clone(), |p| p.id.clone()),
                 updated_ms: e.updated_at,
                 sandboxed: false,
@@ -1260,7 +1383,29 @@ fn request_message(e: &ClientError, fallback: &str) -> String {
 
 /// A draft create's outcome: the session and its first send, or why it failed.
 pub type CreatedSession =
-    Result<(String, crate::draft::FirstSend), (Option<String>, crate::draft::FirstSend)>;
+    Result<(String, crate::draft::Then), (Option<String>, crate::draft::Then)>;
+
+/// A worktree run's end: the receipt, or the failure for `Tasks::fail`.
+#[derive(Debug)]
+pub struct WorktreeDone {
+    pub run: crate::worktree_tasks::Run,
+    pub result: Result<crate::worktree_tasks::WorktreeReceipt, String>,
+}
+
+/// `POST /api/pi/small-model/generate { prompt, directory }`: the generated text, or `None`
+/// when the call fails (naming is convenience only).
+fn generate_small_text(http: &HttpClient, prompt: &str, directory: &str) -> Option<String> {
+    let reply: serde_json::Value = http
+        .json(
+            pc_client::Method::Post,
+            "/api/pi/small-model/generate",
+            &[],
+            Some(&serde_json::json!({ "prompt": prompt, "directory": directory })),
+            pc_client::CallOptions::timeout(std::time::Duration::from_secs(30)).no_retry(),
+        )
+        .ok()?;
+    reply.get("text")?.as_str().map(str::to_string)
+}
 
 /// A failure the user hears about (a toast).
 #[derive(Debug, Clone, PartialEq)]

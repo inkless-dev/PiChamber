@@ -14,6 +14,7 @@
 
 mod ansi_text;
 mod autocomplete;
+mod background_tasks;
 mod chrome;
 mod composer;
 mod composer_data;
@@ -48,6 +49,7 @@ mod shell;
 mod sidebar;
 mod timeline;
 mod toast;
+mod worktree_tasks;
 
 use gpui_kit::*;
 use pc_theme::Variant;

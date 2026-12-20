@@ -72,6 +72,12 @@ pub struct Shell {
     /// The open new-session draft (`newSessionDraft`); shown while no session is selected.
     pub(crate) draft: Option<crate::draft::Draft>,
     pub(crate) draft_ui: crate::draft_view::DraftUi,
+    /// New worktree sends waiting for their worktree (`draftSnapshot` and the send config).
+    worktree_sends: Vec<WorktreeSend>,
+    /// Numbers New worktree tasks (React keys each by its draft's id).
+    task_counter: u64,
+    /// The Background tasks menu.
+    pub(crate) tasks_ui: crate::background_tasks::TasksUi,
     /// Mutating tools seen running in the open session (git refresh hints).
     tool_watch: crate::git_changes::ToolWatch,
     /// The changed-files popover is open.
@@ -82,6 +88,25 @@ pub struct Shell {
     /// Where the press that closed it from outside went down: the trigger's click from that
     /// same press must not reopen it.
     changes_closed_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+}
+
+/// A worktree row's label: its branch, else "Detached HEAD", else its folder name.
+fn worktree_label(w: &pc_git::model::GitWorktree) -> String {
+    match w.branch.as_deref().filter(|b| !b.is_empty()) {
+        Some(b) => b.to_string(),
+        None if w.detached => "Detached HEAD".into(),
+        None => w.name.clone(),
+    }
+}
+
+/// A New worktree send waiting for its worktree: what to create and send once it is ready.
+struct WorktreeSend {
+    key: String,
+    title: Option<String>,
+    model: Option<pc_protocol::model::ModelRef>,
+    thinking: Option<pc_protocol::enums::ThinkingLevel>,
+    first: crate::draft::FirstSend,
+    failed_send: Option<crate::worktree_tasks::FailedSend>,
 }
 
 impl Shell {
@@ -194,6 +219,9 @@ impl Shell {
             git_for: None,
             draft: None,
             draft_ui: Default::default(),
+            worktree_sends: Vec::new(),
+            task_counter: 0,
+            tasks_ui: Default::default(),
             tool_watch: Default::default(),
             changes_open: false,
             toasts: Default::default(),
@@ -519,7 +547,7 @@ impl Shell {
 
     /// Replace the editor's text and put the caret at the edit's cursor, then re-resolve the
     /// picker for the new text.
-    fn set_composer(
+    pub(crate) fn set_composer(
         &mut self,
         edit: &crate::composer_data::Edit,
         window: &mut Window,
@@ -550,6 +578,20 @@ impl Shell {
             .projects
             .iter()
             .find(|p| p.directory.trim_end_matches('/') == directory.trim_end_matches('/'))
+            .or_else(|| self.draft_worktree().map(|(p, _)| p))
+    }
+
+    /// The linked worktree the draft is in, with the project that owns it.
+    fn draft_worktree(&self) -> Option<(&crate::model::Project, pc_git::model::GitWorktree)> {
+        let directory = self.draft.as_ref()?.directory.trim_end_matches('/');
+        let live = self.live.as_ref()?;
+        self.model.projects.iter().find_map(|p| {
+            live.worktrees
+                .linked_worktrees(&p.directory)
+                .into_iter()
+                .find(|w| w.path.trim_end_matches('/') == directory)
+                .map(|w| (p, w))
+        })
     }
 
     /// The draft folder's branch when it is a repository (`selectedDraftBranchLabel`): the
@@ -562,8 +604,9 @@ impl Shell {
         }
         Some(
             draft
-                .branch
+                .worktree_from
                 .clone()
+                .or_else(|| draft.branch.clone())
                 .or_else(|| self.draft_current_branch())
                 .unwrap_or_else(|| "Detached HEAD".to_string()),
         )
@@ -572,6 +615,9 @@ impl Shell {
     /// The header's crumbs for the draft: folder label and branch.
     fn draft_crumbs(&self) -> Option<(String, Option<String>)> {
         let draft = self.draft.as_ref()?;
+        if let Some((_, w)) = self.draft_worktree() {
+            return Some((worktree_label(&w), self.draft_branch()));
+        }
         let label = match self.draft_project() {
             Some(p) => p.label.clone(),
             None if draft.directory == crate::draft::GLOBAL_SESSION_DIRECTORY => {
@@ -590,7 +636,9 @@ impl Shell {
 
     /// The draft's target row: folder, branch and pending changes.
     fn draft_target(&self, window: &Window, cx: &Context<Self>) -> crate::draft_view::Target {
+        let in_worktree = self.draft_worktree().map(|(_, w)| worktree_label(&w));
         let project = match self.draft_project() {
+            _ if in_worktree.is_some() => in_worktree.clone().map(|l| (l, None)),
             Some(p) => Some((p.label.clone(), p.icon.clone())),
             None => self
                 .draft_crumbs()
@@ -600,6 +648,11 @@ impl Shell {
         crate::draft_view::Target {
             project,
             branch: self.draft_branch(),
+            worktree: self
+                .draft
+                .as_ref()
+                .is_some_and(|d| d.worktree_from.is_some()),
+            folder_is_worktree: in_worktree.is_some(),
             changes: crate::git_changes::summary_trigger(
                 &self.changed_files(),
                 self.changes_open,
@@ -613,6 +666,15 @@ impl Shell {
     pub fn toggle_draft_folders(&mut self, cx: &mut Context<Self>) {
         self.draft_ui.folder_open = !self.draft_ui.folder_open;
         self.draft_ui.branch_open = false;
+        // `WorktreeDiscovery`: opening the list revalidates each project's worktrees (at
+        // most every 30 s).
+        if self.draft_ui.folder_open
+            && let Some(live) = self.live.as_mut()
+        {
+            for p in &self.model.projects {
+                live.refresh_worktrees(&p.directory, false);
+            }
+        }
         cx.notify();
     }
 
@@ -643,6 +705,7 @@ impl Shell {
         if let Some(draft) = self.draft.as_mut().filter(|d| !d.creating) {
             if draft.directory != directory {
                 draft.branch = None;
+                draft.worktree_from = None;
             }
             draft.directory = directory;
             self.changes_open = false;
@@ -784,6 +847,228 @@ impl Shell {
         cx.notify();
     }
 
+    /// The draft's worktree intent (`worktreeIntent`): its project, folder and start branch.
+    fn draft_worktree_intent(&self) -> Option<crate::worktree_tasks::WorktreeIntent> {
+        let draft = self.draft.as_ref()?;
+        Some(crate::worktree_tasks::WorktreeIntent {
+            project_root: self.draft_project()?.directory.clone(),
+            source_directory: draft.directory.clone(),
+            start_ref: draft.worktree_from.clone()?,
+        })
+    }
+
+    /// Open the draft in `directory` (`openNewSessionDraft({ directoryOverride })`), or move
+    /// the open draft there.
+    pub fn open_draft_in(&mut self, directory: &str, cx: &mut Context<Self>) {
+        match self.draft.as_mut() {
+            Some(draft) if !draft.creating => {
+                if draft.directory != directory {
+                    draft.directory = directory.to_string();
+                    draft.branch = None;
+                    draft.worktree_from = None;
+                    draft.receipt = None;
+                }
+            }
+            Some(_) => return,
+            None => self.draft = Some(crate::draft::Draft::new(Some(directory))),
+        }
+        if let Some(live) = self.live.as_mut() {
+            live.open_session(None);
+            live.ensure_git_status(directory, false);
+            live.load_branches(directory);
+        }
+        self.model.selected_session = None;
+        cx.notify();
+    }
+
+    /// A New worktree send (`draftWorktreeCreation.request`): start the task with the send's
+    /// snapshot, toast "Worktree queued" and open a fresh draft so the user can go on. The
+    /// session is created when the worktree is ready.
+    fn queue_worktree(
+        &mut self,
+        intent: crate::worktree_tasks::WorktreeIntent,
+        first: crate::draft::FirstSend,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::worktree_tasks::{Begin, FailedSend, now_ms};
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let providers = live.providers.as_deref().unwrap_or(&[]);
+        let effective =
+            self.controls
+                .choices
+                .effective(crate::draft::DRAFT_KEY, None, None, providers);
+        let title = match &first {
+            crate::draft::FirstSend::Prompt(text) => {
+                Some(crate::draft::derive_session_title(text, 50)).filter(|t| !t.is_empty())
+            }
+            crate::draft::FirstSend::Shell { .. } => None,
+        };
+        // React keys the task by the draft's id, so every send gets its own worktree.
+        let now = now_ms();
+        self.task_counter += 1;
+        let task_id = format!("draft-{now}-{}", self.task_counter);
+        let prompt = first.text().to_string();
+        let failed = FailedSend::new(prompt.clone(), &[]);
+        let Begin::Started(run) = live
+            .tasks()
+            .begin(Some(&task_id), &intent, Some(failed), now)
+        else {
+            return;
+        };
+        self.worktree_sends.push(WorktreeSend {
+            key: run.key.clone(),
+            title,
+            model: effective.model,
+            thinking: effective.thinking,
+            first,
+            failed_send: run.failed_send.clone(),
+        });
+        live.create_worktree(run, prompt);
+        self.composer
+            .update(cx, |state, cx| state.set_value("", window, cx));
+        self.toast(crate::toast::ToastKind::Info, "Worktree queued", None, cx);
+        // `openNewSessionDraft`: a fresh draft in the same folder.
+        self.draft = Some(crate::draft::Draft::new(Some(&intent.source_directory)));
+        cx.notify();
+    }
+
+    /// A worktree run ended: create its session in the worktree, or report the failure.
+    fn on_worktree_done(&mut self, done: crate::live::WorktreeDone, cx: &mut Context<Self>) {
+        let now = crate::worktree_tasks::now_ms();
+        let send = self
+            .worktree_sends
+            .iter()
+            .position(|s| s.key == done.run.key)
+            .map(|i| self.worktree_sends.remove(i));
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        live.tasks().finish(&done.run);
+        match done.result {
+            Ok(receipt) => {
+                if !live.tasks().complete(&done.run, &receipt, now) {
+                    return;
+                }
+                // `WorktreeCreationToasts`: a task with nothing left to send announces itself
+                // once (a send's task is settled by its prompt instead).
+                let ready = {
+                    let mut tasks = live.tasks();
+                    let fresh = tasks.get_entry_by_key(&done.run.key).is_some_and(|e| {
+                        !e.notification_sent && e.state.is_none() && e.failed_send.is_none()
+                    });
+                    if fresh {
+                        tasks.mark_notification_sent(&done.run.key, now);
+                    }
+                    fresh
+                };
+                if ready {
+                    let description = if receipt.branch.is_empty() {
+                        receipt.path.clone()
+                    } else {
+                        receipt.branch.clone()
+                    };
+                    self.toast(
+                        crate::toast::ToastKind::Success,
+                        "Worktree ready",
+                        Some(&description),
+                        cx,
+                    );
+                }
+                let Some(live) = self.live.as_mut() else {
+                    return;
+                };
+                let Some(send) = send else {
+                    return;
+                };
+                let task = send.failed_send.map(|failed_send| crate::draft::TaskSend {
+                    key: send.key.clone(),
+                    failed_send,
+                });
+                live.create_session(
+                    &receipt.path,
+                    send.title,
+                    send.model,
+                    send.thinking,
+                    crate::draft::Then {
+                        first: send.first,
+                        task,
+                    },
+                );
+            }
+            Err(message) => {
+                if live.tasks().fail(&done.run, &message, now) {
+                    self.toast(
+                        crate::toast::ToastKind::Error,
+                        "Worktree creation failed",
+                        Some(
+                            "Your prompt was kept in Background tasks. Use Restore draft to retry.",
+                        ),
+                        cx,
+                    );
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// A worktree send's session exists (or failed to): send its first message without opening
+    /// it, and settle the task (`markWorktreePromptSucceeded` / `markWorktreePromptFailed`).
+    fn on_worktree_session(
+        &mut self,
+        created: Result<String, Option<String>>,
+        then: crate::draft::Then,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(task) = then.task else {
+            return;
+        };
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let now = crate::worktree_tasks::now_ms();
+        let sent = created.and_then(|id| match then.first {
+            crate::draft::FirstSend::Prompt(text) => live
+                .send(
+                    &id,
+                    &text,
+                    pc_protocol::enums::SendKind::Prompt,
+                    (None, None),
+                    None,
+                    None,
+                )
+                .map(|_| ())
+                .map_err(|refused| Some(format!("{refused:?}"))),
+            crate::draft::FirstSend::Shell {
+                command,
+                exclude_from_context,
+            } => {
+                live.run_bash(&id, &command, exclude_from_context);
+                Ok(())
+            }
+        });
+        match sent {
+            Ok(()) => {
+                live.tasks()
+                    .mark_prompt_succeeded(&task.key, &task.failed_send);
+            }
+            Err(message) => {
+                let message = message.unwrap_or_else(|| "Prompt failed to send.".into());
+                live.tasks()
+                    .mark_prompt_failed(&task.key, &task.failed_send, &message, now);
+                self.toast(
+                    crate::toast::ToastKind::Error,
+                    "Prompt failed to send",
+                    Some("Your prompt was kept in Background tasks. Use Restore draft to retry."),
+                    cx,
+                );
+            }
+        }
+        cx.notify();
+    }
+
     /// The dialog's confirm: re-check the target and the active sessions, then check out.
     pub fn confirm_branch_checkout(&mut self, cx: &mut Context<Self>) {
         use crate::draft_branch::{begin_checking, can_confirm, failure, receipt_matches};
@@ -839,10 +1124,42 @@ impl Shell {
         if let Some(draft) = self.draft.as_mut().filter(|d| !d.creating) {
             let branch = branch.trim().to_string();
             if !branch.is_empty() && !branch.starts_with("remotes/") {
-                draft.branch = (current.as_deref() != Some(branch.as_str())).then_some(branch);
+                if draft.worktree_from.is_some() {
+                    draft.worktree_from = Some(branch);
+                } else {
+                    draft.branch = (current.as_deref() != Some(branch.as_str())).then_some(branch);
+                }
             }
         }
         cx.notify();
+    }
+
+    /// New worktree (`handleWorktreeModeChange`): on, the worktree starts from the shown
+    /// branch; off, that branch becomes a checkout again unless it is the current one.
+    pub fn toggle_draft_worktree(&mut self, cx: &mut Context<Self>) {
+        let current = self.draft_current_branch();
+        // `selectedBranchName`: the picked branch, else the current one (never "Detached HEAD").
+        let Some(shown) = self.draft.as_ref().and_then(|d| {
+            d.worktree_from
+                .clone()
+                .or_else(|| d.branch.clone())
+                .or_else(|| current.clone())
+        }) else {
+            return;
+        };
+        if self.draft_project().is_none() {
+            return;
+        }
+        if let Some(draft) = self.draft.as_mut().filter(|d| !d.creating) {
+            if draft.worktree_from.take().is_some() {
+                draft.branch = (current.as_deref() != Some(shown.as_str())).then_some(shown);
+            } else {
+                draft.branch = None;
+                draft.worktree_from = Some(shown);
+            }
+            draft.receipt = None;
+            cx.notify();
+        }
     }
 
     /// The draft folder's checked-out branch (`currentBranch`), from its git status.
@@ -886,18 +1203,33 @@ impl Shell {
         std::iter::once(crate::draft_view::FolderOption {
             directory: home.to_string(),
             project: None,
+            worktree: false,
             selected: current == Some(home),
         })
-        .chain(
-            self.model
-                .projects
-                .iter()
-                .map(|p| crate::draft_view::FolderOption {
-                    directory: p.directory.clone(),
-                    project: Some((p.label.clone(), p.icon.clone())),
-                    selected: current == Some(p.directory.trim_end_matches('/')),
-                }),
-        )
+        .chain(self.model.projects.iter().flat_map(|p| {
+            // `buildDraftTargetProjects`: each project, then its linked worktrees.
+            let worktrees = self
+                .live
+                .as_ref()
+                .map(|l| l.worktrees.linked_worktrees(&p.directory))
+                .unwrap_or_default();
+            std::iter::once(crate::draft_view::FolderOption {
+                directory: p.directory.clone(),
+                project: Some((p.label.clone(), p.icon.clone())),
+                worktree: false,
+                selected: current == Some(p.directory.trim_end_matches('/')),
+            })
+            .chain(
+                worktrees
+                    .into_iter()
+                    .map(|w| crate::draft_view::FolderOption {
+                        selected: current == Some(w.path.trim_end_matches('/')),
+                        project: Some((worktree_label(&w), None)),
+                        directory: w.path,
+                        worktree: true,
+                    }),
+            )
+        }))
         .collect()
     }
 
@@ -1035,6 +1367,7 @@ impl Shell {
         let notices = std::mem::take(&mut live.notices);
         let created = std::mem::take(&mut live.created);
         let branch_replies = std::mem::take(&mut live.branch_replies);
+        let worktree_done = std::mem::take(&mut live.worktree_done);
         for notice in notices {
             self.show_notice(notice, window, cx);
         }
@@ -1043,6 +1376,9 @@ impl Shell {
         }
         for reply in branch_replies {
             self.on_branch_reply(reply, window, cx);
+        }
+        for done in worktree_done {
+            self.on_worktree_done(done, cx);
         }
         let Some(live) = self.live.as_mut() else {
             return;
@@ -1447,6 +1783,20 @@ impl Shell {
             return;
         }
         if self.draft_open() {
+            let first = match self.input_mode() {
+                crate::input_mode::InputMode::Shell {
+                    exclude_from_context,
+                } => crate::draft::FirstSend::Shell {
+                    command: text.clone(),
+                    exclude_from_context,
+                },
+                _ => crate::draft::FirstSend::Prompt(text.clone()),
+            };
+            // New worktree: the worktree builds in Background tasks and the session follows.
+            if let Some(intent) = self.draft_worktree_intent() {
+                self.queue_worktree(intent, first, window, cx);
+                return;
+            }
             // `useDraftBranchCheckout`: a picked branch is checked out (after the preflight and,
             // when it changes anything, the dialog) before the session is created.
             if let Some(intent) = self.draft_branch_intent()
@@ -1462,15 +1812,6 @@ impl Shell {
                 }
                 return;
             }
-            let first = match self.input_mode() {
-                crate::input_mode::InputMode::Shell {
-                    exclude_from_context,
-                } => crate::draft::FirstSend::Shell {
-                    command: text,
-                    exclude_from_context,
-                },
-                _ => crate::draft::FirstSend::Prompt(text),
-            };
             self.create_from_draft(first, window, cx);
             return;
         }
@@ -1667,7 +2008,7 @@ impl Shell {
             title,
             effective.model,
             effective.thinking,
-            first,
+            first.into(),
         );
         self.composer
             .update(cx, |state, cx| state.set_value("", window, cx));
@@ -1681,6 +2022,17 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A worktree send's session was made in the background: send to it, settle its task.
+        let created = match created {
+            Ok((id, then)) if then.task.is_some() => {
+                return self.on_worktree_session(Ok(id), then, cx);
+            }
+            Err((message, then)) if then.task.is_some() => {
+                return self.on_worktree_session(Err(message), then, cx);
+            }
+            Ok((id, then)) => Ok((id, then.first)),
+            Err((message, then)) => Err((message, then.first)),
+        };
         let draft_mode = self.input_mode();
         if let Some(draft) = self.draft.as_mut() {
             draft.creating = false;
@@ -1882,6 +2234,16 @@ impl Render for Shell {
         let _frame = crate::frame_log::begin();
         self.pump(window, cx);
         let now = now_ms();
+        // Background tasks: the rows, and how many are still working (no tasks, no button).
+        let tasks_view = self
+            .live
+            .as_ref()
+            .map(|l| crate::background_tasks::rows(&l.tasks()))
+            .filter(|(rows, _)| !rows.is_empty());
+        if tasks_view.is_none() {
+            // The button and menu are gone, and their leave events with them.
+            self.close_tasks_menu();
+        }
         let ui = Ui::get(cx);
         let (bg, fg, border) = (
             ui.palette.c("background"),
@@ -2163,6 +2525,9 @@ impl Render for Shell {
             .child(header::render(
                 &self.model,
                 draft_open.then(|| self.draft_crumbs()).flatten(),
+                tasks_view.as_ref().map(|(_, active)| {
+                    crate::background_tasks::trigger(*active > 0, &self.tasks_ui, cx)
+                }),
                 self.sidebar_open,
                 window,
                 cx,
@@ -2204,6 +2569,17 @@ impl Render for Shell {
         let folder_menu = (draft_open && self.draft_ui.folder_open).then(|| {
             crate::draft_view::folder_menu(self.draft_folder_options(), &self.draft_ui, cx)
         });
+        let tasks_menu = tasks_view
+            .filter(|_| self.tasks_ui.open)
+            .map(|(rows, active)| {
+                crate::background_tasks::menu(
+                    rows,
+                    active,
+                    &self.tasks_ui,
+                    f32::from(window.viewport_size().height),
+                    cx,
+                )
+            });
         let checkout_dialog = self
             .draft_ui
             .checkout
@@ -2223,6 +2599,7 @@ impl Render for Shell {
             .children(folder_menu)
             .children(branch_menu)
             .children(checkout_dialog)
+            .children(tasks_menu)
             .children(dialog)
             .children(toaster);
         chrome::frame(root.into_any_element(), window, cx)

@@ -19,6 +19,9 @@ pub struct Draft {
     /// The branch picked in the branch select (`branchIntent.branch`); `None` keeps the
     /// folder's current branch. Moving to another folder clears it.
     pub branch: Option<String>,
+    /// New worktree is on (`worktreeIntent`): the branch the worktree starts from
+    /// (`startRef`). It replaces `branch` while set.
+    pub worktree_from: Option<String>,
     /// The checkout that intent was confirmed by (`getReceipt`); a different intent does not
     /// match it.
     pub receipt: Option<crate::draft_branch::Receipt>,
@@ -36,6 +39,7 @@ impl Draft {
                 .to_string(),
             creating: false,
             branch: None,
+            worktree_from: None,
             receipt: None,
             preflighting: false,
         }
@@ -57,6 +61,28 @@ pub fn branch_options(all: &[String], selected: Option<&str>) -> Vec<String> {
         options.push(selected.to_string());
     }
     options
+}
+
+/// What a create sends first, and the worktree task that asked for it, if any.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Then {
+    pub first: FirstSend,
+    /// A New worktree send (`worktreeCreationReceipt`): the session is made in the background
+    /// and not opened; its prompt settles the task.
+    pub task: Option<TaskSend>,
+}
+
+impl From<FirstSend> for Then {
+    fn from(first: FirstSend) -> Self {
+        Self { first, task: None }
+    }
+}
+
+/// The worktree task a background create belongs to, and the snapshot its prompt settles.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TaskSend {
+    pub key: String,
+    pub failed_send: crate::worktree_tasks::FailedSend,
 }
 
 /// What the first send does once the session exists.
