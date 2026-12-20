@@ -923,7 +923,13 @@ impl Live {
                     .map_or_else(|| e.directory.clone(), |p| p.id.clone()),
                 updated_ms: e.updated_at,
                 sandboxed: false,
-                branch: None,
+                // `useGitBranchLabel`: the folder's current branch, once its status loaded.
+                branch: self
+                    .git
+                    .status(&e.directory)
+                    .and_then(|s| s.current.clone().flatten())
+                    .map(|b| b.trim().to_string())
+                    .filter(|b| !b.is_empty()),
             })
             .collect();
         ShellModel {

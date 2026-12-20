@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Smoke check of a package, without launching the GUI (pichamber-native has no --help or
-# --version, so unknown flags would open a window).
+# Smoke check of a package, without opening a window (only `--version` runs the binary).
 #   smoke.sh <file.deb | staged-dir | file.AppImage>
 # Checks: layout matches what local_server.rs looks for, the binary's shared libraries resolve,
 # the bundled Node runs the bundled server's CLI, and the server starts and answers /health.
@@ -15,7 +14,9 @@ case "$SRC" in
   *.deb) dpkg-deb -x "$SRC" "$WORK/x"; APP="$WORK/x/opt/pichamber-native"
          [[ -L "$WORK/x/usr/bin/pichamber-native" ]] || { echo "missing /usr/bin launcher" >&2; exit 1; }
          [[ -f "$WORK/x/usr/share/applications/pichamber-native.desktop" ]] ;;
-  *.AppImage) (cd "$WORK" && APPIMAGE_EXTRACT_AND_RUN=1 "$(readlink -f "$SRC")" --appimage-extract >/dev/null); APP="$WORK/squashfs-root"
+  # Resolve before the cd: a relative path would not resolve inside $WORK.
+  *.AppImage) IMG="$(readlink -f "$SRC")"
+         (cd "$WORK" && APPIMAGE_EXTRACT_AND_RUN=1 "$IMG" --appimage-extract >/dev/null); APP="$WORK/squashfs-root"
          [[ -x "$APP/AppRun" ]] ;;
   *) APP="$(readlink -f "$SRC")" ;;
 esac

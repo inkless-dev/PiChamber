@@ -798,6 +798,22 @@ impl Shell {
             .unwrap_or_default()
     }
 
+    /// The rail with the Git button's count of changed files (`gitStatus.files.length` in a
+    /// repository).
+    fn rail_items(&self) -> [rail::RailItem; 5] {
+        let mut items = rail::DEFAULT_ITEMS;
+        let count = self
+            .git_for
+            .as_deref()
+            .and_then(|directory| self.live.as_ref()?.git.status(directory))
+            .filter(|s| s.is_repository())
+            .map(|s| s.files.len() as u32);
+        if let Some(git) = items.iter_mut().find(|i| i.id == "git") {
+            git.badge = count;
+        }
+        items
+    }
+
     pub(crate) fn toggle_changes(
         &mut self,
         press: Option<gpui_kit::Point<gpui_kit::Pixels>>,
@@ -1248,7 +1264,7 @@ impl Render for Shell {
                     .h_full()
                     .border_t_1()
                     .border_color(border)
-                    .child(rail::render(&rail::DEFAULT_ITEMS, None, cx)),
+                    .child(rail::render(&self.rail_items(), None, cx)),
             );
         let main = div()
             .flex()
