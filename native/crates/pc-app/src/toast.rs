@@ -39,7 +39,6 @@ const EASE: CubicBezier = CubicBezier::new(0.25, 0.1, 0.25, 1.);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToastKind {
     Success,
-    #[allow(dead_code, reason = "no native caller toasts info yet")]
     Info,
     Warning,
     Error,
@@ -76,6 +75,8 @@ impl ToastKind {
 #[derive(Clone, Debug)]
 pub struct Toast {
     id: u64,
+    /// sonner's `id` option: a toast with the same key replaces this one in place.
+    key: Option<String>,
     kind: ToastKind,
     title: SharedString,
     description: Option<SharedString>,
@@ -109,16 +110,35 @@ pub struct Toasts {
 
 impl Toasts {
     /// Queue a toast; returns its id. The caller arms its timer ([`Shell::toast`]).
-    fn push(&mut self, kind: ToastKind, title: &str, description: Option<&str>) -> u64 {
+    fn push(
+        &mut self,
+        kind: ToastKind,
+        title: &str,
+        description: Option<&str>,
+        key: Option<String>,
+    ) -> u64 {
+        let description = description
+            .filter(|d| !d.is_empty())
+            .map(|d| SharedString::from(d.to_string()));
+        if let Some(t) = self
+            .items
+            .iter_mut()
+            .find(|t| key.is_some() && t.key == key && t.closing.is_none())
+        {
+            // sonner updates the toast's content and keeps its place and timer.
+            t.kind = kind;
+            t.title = title.to_string().into();
+            t.description = description;
+            return t.id;
+        }
         self.next_id += 1;
         let now = Instant::now();
         self.items.push(Toast {
             id: self.next_id,
+            key,
             kind,
             title: title.to_string().into(),
-            description: description
-                .filter(|d| !d.is_empty())
-                .map(|d| d.to_string().into()),
+            description,
             created: now,
             remaining: LIFETIME,
             running_since: (!self.hovered).then_some(now),
@@ -183,8 +203,28 @@ impl Shell {
         description: Option<&str>,
         cx: &mut Context<Self>,
     ) {
-        let id = self.toasts.push(kind, title, description);
+        let id = self.toasts.push(kind, title, description, None);
         self.arm_toast(id, cx);
+        cx.notify();
+    }
+
+    /// A toast with sonner's `id`: a live toast with the same key is updated instead.
+    pub fn toast_keyed(
+        &mut self,
+        kind: ToastKind,
+        title: &str,
+        key: String,
+        cx: &mut Context<Self>,
+    ) {
+        let fresh = !self
+            .toasts
+            .items
+            .iter()
+            .any(|t| t.key.as_ref() == Some(&key));
+        let id = self.toasts.push(kind, title, None, Some(key));
+        if fresh {
+            self.arm_toast(id, cx);
+        }
         cx.notify();
     }
 
@@ -456,8 +496,8 @@ mod tests {
     #[test]
     fn the_wrapper_picks_the_action_and_copy_text() {
         let mut toasts = Toasts::default();
-        toasts.push(ToastKind::Error, "Shell command failed", Some("409"));
-        toasts.push(ToastKind::Success, "Copied", None);
+        toasts.push(ToastKind::Error, "Shell command failed", Some("409"), None);
+        toasts.push(ToastKind::Success, "Copied", None, None);
         assert_eq!(toasts.items[0].copy_text(), "409");
         assert_eq!(toasts.items[1].copy_text(), "Copied");
         assert_eq!(ToastKind::Error.action(), "Copy");
@@ -467,7 +507,7 @@ mod tests {
     #[test]
     fn hovering_holds_the_countdown() {
         let mut toasts = Toasts::default();
-        let id = toasts.push(ToastKind::Info, "a", None);
+        let id = toasts.push(ToastKind::Info, "a", None, None);
         assert!(toasts.deadline(id).is_some());
         toasts.set_hovered(true);
         assert_eq!(toasts.deadline(id), None);
@@ -477,9 +517,22 @@ mod tests {
     }
 
     #[test]
+    fn a_repeated_key_updates_the_live_toast() {
+        let mut toasts = Toasts::default();
+        let a = toasts.push(ToastKind::Error, "one", None, Some("k".into()));
+        let b = toasts.push(ToastKind::Error, "two", None, Some("k".into()));
+        assert_eq!(a, b);
+        assert_eq!(toasts.items.len(), 1);
+        assert_eq!(toasts.items[0].title.as_ref(), "two");
+        toasts.close(a);
+        toasts.push(ToastKind::Error, "three", None, Some("k".into()));
+        assert_eq!(toasts.items.len(), 2);
+    }
+
+    #[test]
     fn a_closed_toast_fades_then_goes() {
         let mut toasts = Toasts::default();
-        let id = toasts.push(ToastKind::Info, "a", None);
+        let id = toasts.push(ToastKind::Info, "a", None, None);
         toasts.close(id);
         assert!(toasts.sweep(Instant::now()));
         assert_eq!(toasts.items.len(), 1);

@@ -13,10 +13,12 @@ use gpui_kit::{Context, Window};
 use pc_protocol::model::ModelRef;
 
 use crate::message_queue::{
-    AutoSend, AutoSendInput, Dispatch, HydrationOutcome, MessageQueue, NewQueuedMessage,
-    QueueTarget, QueuedSendResult, SendConfig, SendContext, SessionGate,
+    AutoSend, AutoSendInput, Dispatch, HydrationOutcome, MessageQueue, NewQueuedMessage, Notice,
+    QueueTarget, QueuedSendResult, ReceiptNotice, SendConfig, SendContext, SendNowRefused,
+    SessionGate,
 };
 use crate::shell::Shell;
+use crate::toast::ToastKind;
 
 /// The queue and what is in flight for it.
 #[derive(Default)]
@@ -90,9 +92,15 @@ impl Shell {
                 self.persist.save_queue(&self.queue.queue);
                 self.scan_queue(cx);
             }
-            Err(full) => log::warn!(
-                "queue full ({full:?}): Follow-up limit reached. Remove a pending message before adding another."
-            ),
+            Err(full) => {
+                log::warn!("queue full ({full:?})");
+                self.toast(
+                    ToastKind::Error,
+                    "Follow-up limit reached. Remove a pending message before adding another.",
+                    None,
+                    cx,
+                );
+            }
         }
         cx.notify();
     }
@@ -132,6 +140,8 @@ impl Shell {
         let receipts = std::mem::take(&mut live.receipts);
         let now = now_ms();
         let mut touched = !results.is_empty() || !receipts.is_empty();
+        let mut notices = Vec::new();
+        let mut receipt_notices = Vec::new();
         for (operation_id, result) in results {
             let Some(dispatch) = self.queue.in_flight.remove(&operation_id) else {
                 continue;
@@ -139,6 +149,10 @@ impl Shell {
             let finished = self.queue.queue.send_finished(&dispatch, result, now);
             if let Some(notice) = finished.notice {
                 log::warn!("queue: {}", notice.text());
+                notices.push((
+                    notice.text(),
+                    notice.dedupe_id(&dispatch.target, &dispatch.operation_id),
+                ));
             }
             if let Some(at) = finished.wake_at_ms {
                 self.arm_queue_wake(at, cx);
@@ -148,9 +162,32 @@ impl Shell {
             if let Some(target) = self.queue.checking.remove(&entry) {
                 let notice = self.queue.queue.apply_receipt(&target, &entry, status);
                 log::info!("queue receipt {entry}: {notice:?}");
+                receipt_notices.push(notice);
             }
         }
-        let live = self.live.as_ref().expect("checked above");
+        for (text, key) in notices {
+            self.toast_keyed(ToastKind::Error, text, key, cx);
+        }
+        for notice in receipt_notices {
+            match notice {
+                ReceiptNotice::Completed => {}
+                ReceiptNotice::Pending => self.toast(
+                    ToastKind::Info,
+                    "Delivery still pending. Follow-ups are on hold. Check again later.",
+                    None,
+                    cx,
+                ),
+                ReceiptNotice::Unknown => self.toast(
+                    ToastKind::Warning,
+                    "Delivery status unknown. The message stays on hold. No resend attempted.",
+                    None,
+                    cx,
+                ),
+            }
+        }
+        let Some(live) = self.live.as_ref() else {
+            return;
+        };
         let settled: Vec<(String, HydrationOutcome)> = self
             .queue
             .hydrating
@@ -365,7 +402,13 @@ impl Shell {
         };
         match self.queue.queue.begin_send_now(&target, id, ctx) {
             Ok(d) => self.dispatch_queued(d, cx),
-            Err(refused) => log::warn!("steer {id}: {refused:?}"),
+            Err(refused) => {
+                log::warn!("steer {id}: {refused:?}");
+                // Held as uncertain for want of an epoch (ChatInput's steer path).
+                if refused == SendNowRefused::NoEpoch {
+                    self.toast(ToastKind::Error, Notice::Uncertain.text(), None, cx);
+                }
+            }
         }
         cx.notify();
     }
