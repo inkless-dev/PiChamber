@@ -188,6 +188,12 @@ pub enum Reply {
         result: Box<Result<pc_git::model::GitBranches, ClientError>>,
     },
     Branch(Box<BranchReply>),
+    /// A Git panel operation finished (`crate::git_panel::GitOpReply`).
+    GitOp(Box<crate::git_panel::GitOpReply>),
+    GitRemotes {
+        directory: String,
+        result: Box<Result<Vec<pc_git::model::GitRemote>, ClientError>>,
+    },
     DialogAnswer {
         ticket: pc_ext::ResponseTicket,
         result: Result<pc_ext::RespondOutcome, ClientError>,
@@ -259,6 +265,11 @@ pub struct Live {
     pub branches_loading: std::collections::HashSet<String>,
     /// Finished draft branch steps (preflight and checkout); the shell drains them.
     pub branch_replies: Vec<BranchReply>,
+    /// Finished Git panel operations, for the shell to show.
+    pub git_ops: Vec<crate::git_panel::GitOpReply>,
+    /// Each folder's remotes (`GET /api/git/remotes`), once loaded.
+    pub git_remotes: std::collections::HashMap<String, Vec<pc_git::model::GitRemote>>,
+    git_remotes_loading: std::collections::HashSet<String>,
     /// The latest mention search answer: `(token, rows)`; failures keep the previous rows.
     pub mentions: Option<(u64, crate::composer_data::MentionRows)>,
     /// Failures to show as toasts, oldest first; the shell drains them.
@@ -361,6 +372,9 @@ impl Live {
             branches: Default::default(),
             branches_loading: Default::default(),
             branch_replies: Vec::new(),
+            git_ops: Vec::new(),
+            git_remotes: Default::default(),
+            git_remotes_loading: Default::default(),
             worktree_tasks: Default::default(),
             worktrees: Default::default(),
             worktree_done: Vec::new(),
@@ -979,6 +993,29 @@ impl Live {
         if self.git.want(directory, force, std::time::Instant::now()) {
             self.fetch_git_status(directory);
         }
+    }
+
+    /// Run a Git panel operation off the UI thread; its reply lands in `git_ops`.
+    pub fn git_op(
+        &self,
+        op: impl FnOnce(&HttpClient) -> crate::git_panel::GitOpReply + Send + 'static,
+    ) {
+        self.fetch(move |h| Reply::GitOp(Box::new(op(h))));
+    }
+
+    /// Load `directory`'s remotes once (again after `force`, as a sync or fetch may add some).
+    pub fn ensure_git_remotes(&mut self, directory: &str, force: bool) {
+        use pc_git::GitHistoryApi;
+        if (!force && self.git_remotes.contains_key(directory))
+            || !self.git_remotes_loading.insert(directory.to_owned())
+        {
+            return;
+        }
+        let directory = directory.to_string();
+        self.fetch(move |h| {
+            let result = Box::new(h.git_remotes(&directory));
+            Reply::GitRemotes { directory, result }
+        });
     }
 
     fn fetch_git_status(&self, directory: &str) {
@@ -1719,6 +1756,26 @@ impl Live {
                         self.branches.insert(directory, branches);
                     }
                     Err(e) => log::warn!("git branches {directory}: {e}"),
+                }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::GitOp(reply) => {
+                self.git_ops.push(*reply);
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::GitRemotes { directory, result } => {
+                self.git_remotes_loading.remove(&directory);
+                match *result {
+                    Ok(remotes) => {
+                        self.git_remotes.insert(directory, remotes);
+                    }
+                    Err(e) => log::warn!("git remotes {directory}: {e}"),
                 }
                 Changes {
                     catalog_changed: true,

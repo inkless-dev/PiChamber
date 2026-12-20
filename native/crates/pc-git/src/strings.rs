@@ -30,6 +30,16 @@ pub const SYNC_NO_REMOTES: &str = "No remotes configured";
 pub const SYNC_UP_TO_DATE: &str = "Already up to date";
 pub const STAGE_FAILED: &str = "Failed to stage changes";
 pub const UNSTAGE_FAILED: &str = "Failed to unstage changes";
+pub const REVERT_FAILED: &str = "Failed to revert changes";
+pub const COMMIT_FAILED: &str = "Failed to create commit";
+pub const NO_REMOTE_FOR_FETCH: &str = "No remote available for fetch";
+pub const NO_REMOTE_FOR_PULL: &str = "No remote available for pull";
+pub const NO_REMOTE_FOR_SYNC: &str = "No remote available for sync";
+pub const NO_REMOTE_AVAILABLE: &str = "No remote available";
+pub const FETCH_FAILED: &str = "fetch failed";
+pub const PULL_FAILED: &str = "Pull failed";
+pub const PUSH_FAILED: &str = "push failed";
+pub const SYNC_FAILED: &str = "Sync changes failed";
 
 /// `1 file` / `N files`.
 pub fn file_count_label(count: usize) -> String {
@@ -73,6 +83,11 @@ pub fn reverted_message(total: usize, failed: usize) -> Option<String> {
     }
     let ok = total - failed;
     Some(format!("Reverted {ok} {}, {failed} failed", files_word(ok)))
+}
+
+/// `Reverted <path>` (one file, from the row or the stacked diff).
+pub fn reverted_file_message(path: &str) -> String {
+    format!("Reverted {path}")
 }
 
 /// `Pulled N file(s) from <remote>`.

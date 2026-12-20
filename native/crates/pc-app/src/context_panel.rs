@@ -473,6 +473,10 @@ impl Shell {
         }
         let folder = folder?;
         let state = self.panels.get(&folder)?.clone();
+        if state.surface == Surface::Git {
+            self.git_panel_sync(&folder, window, cx);
+        }
+        let slot = (state.surface == Surface::Git).then(|| self.git_header(cx));
         let body = self.panel_body(state.surface, window, cx);
         let p = &Ui::get(cx).palette;
         let (border, background) = (p.c("border"), p.c("background"));
@@ -487,7 +491,7 @@ impl Shell {
             .flex_col()
             .w(px(layout.content_width))
             .opacity(layout.opacity)
-            .child(header(&state, cx))
+            .child(header(&state, slot, cx))
             .child(div().flex_1().min_h_0().child(body));
         let frame = div()
             .id("context-panel")
@@ -577,6 +581,9 @@ impl Shell {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if surface == Surface::Git {
+            return self.git_body(cx);
+        }
         let p = &Ui::get(cx).palette;
         // Surfaces are ported one at a time; until then the panel says which is coming.
         div()
@@ -596,7 +603,7 @@ impl Shell {
 
 /// `<header className="flex h-10 items-stretch border-b border-border">`: icon and title on
 /// the left, expand and close on the right.
-fn header(state: &FolderPanel, cx: &Context<Shell>) -> impl IntoElement {
+fn header(state: &FolderPanel, slot: Option<AnyElement>, cx: &Context<Shell>) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
     let surface = state.surface;
     let button = |id: &'static str, icon: &'static str, label: &'static str| {
@@ -606,6 +613,7 @@ fn header(state: &FolderPanel, cx: &Context<Shell>) -> impl IntoElement {
             .tooltip(label, pc_ui::Placement::new(pc_ui::Side::Bottom, 4.))
     };
     let expanded = state.expanded;
+    let has_slot = slot.is_some();
     div()
         .flex()
         .flex_none()
@@ -613,28 +621,31 @@ fn header(state: &FolderPanel, cx: &Context<Shell>) -> impl IntoElement {
         .items_stretch()
         .border_b_1()
         .border_color(p.c("border"))
-        .child(
-            div()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .gap(px(6.))
-                .px_3()
-                .child(
-                    Icon::new(surface.icon())
-                        .size(14.)
-                        .color(p.c("muted-foreground")),
-                )
-                .child(
-                    div()
-                        .truncate()
-                        .typo(Typo::UiLabel)
-                        .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .text_color(p.c("foreground"))
-                        .child(SharedString::from(surface.title())),
-                ),
-        )
+        .when_some(slot, |d, slot| d.child(slot))
+        .when(!has_slot, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(px(6.))
+                    .px_3()
+                    .child(
+                        Icon::new(surface.icon())
+                            .size(14.)
+                            .color(p.c("muted-foreground")),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .typo(Typo::UiLabel)
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(p.c("foreground"))
+                            .child(SharedString::from(surface.title())),
+                    ),
+            )
+        })
         .child(
             div()
                 .flex()

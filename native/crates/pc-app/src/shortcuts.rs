@@ -142,6 +142,7 @@ impl Shell {
             || self.tasks_ui.open
             || self.renaming.is_some()
             || self.servers.open
+            || self.git_panel.menu.is_some()
     }
 
     /// `handleKeyDown`: a global shortcut; `true` when one took the key.

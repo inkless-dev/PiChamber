@@ -18,6 +18,7 @@ pub mod branches;
 pub mod collate;
 pub mod model;
 mod model_history;
+pub mod ops;
 pub mod panel;
 pub mod queue;
 pub mod status;

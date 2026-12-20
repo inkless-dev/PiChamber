@@ -140,6 +140,11 @@ impl GitCache {
         again
     }
 
+    /// When `directory`'s shown status was fetched.
+    pub fn fetched(&self, directory: &str) -> Option<Instant> {
+        self.entries.get(directory)?.fetched
+    }
+
     pub fn status(&self, directory: &str) -> Option<&GitStatus> {
         self.entries.get(directory)?.status.as_ref()
     }
