@@ -2,6 +2,7 @@
 //! React opens it from Settings → Servers; until the native settings exist, the server
 //! menu's "Add server" opens it directly.
 
+use gpui_kit::AnimationExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -284,6 +285,12 @@ pub fn render(dialog: &AddServer, cx: &Context<Shell>) -> AnyElement {
             cx.listener(|this, _, _, cx| this.close_add_server(cx)),
         )
         .child(card)
+        .with_animation(
+            "add-server-dialog-enter",
+            gpui_kit::Animation::new(pc_ui::popover::ENTER)
+                .with_easing(|t| pc_ui::motion::curve::TW_EASE_OUT.ease(t)),
+            |d, t| d.opacity(t),
+        )
         .into_any_element()
 }
 

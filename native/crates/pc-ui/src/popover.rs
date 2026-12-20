@@ -5,9 +5,26 @@
 //! glass reads as over the chat. Shadow blur radii are halved: CSS blur is twice the gaussian's
 //! sigma, GPUI's field is sigma itself.
 
-use gpui_kit::{BoxShadow, Div, Hsla, Rgba, Styled, div, point, px};
+use gpui_kit::{
+    Animation, AnimationExt as _, BoxShadow, Div, ElementId, Hsla, IntoElement, ParentElement as _,
+    Rgba, Styled, div, point, px,
+};
 
 use crate::palette::Palette;
+
+/// How long a popup takes to fade in (`transition-all duration-150 ease-out` from
+/// `data-[starting-style]:opacity-0`).
+pub const ENTER: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// A popup that fades in each time it opens, as base-ui's popups do. React also scales it
+/// up from 95%; GPUI has no layout-free scale, so only the fade is kept.
+pub fn appear(id: impl Into<ElementId>, popup: impl IntoElement) -> impl IntoElement {
+    div().flex().child(popup).with_animation(
+        id,
+        Animation::new(ENTER).with_easing(|t| crate::motion::curve::TW_EASE_OUT.ease(t)),
+        |d, t| d.opacity(t),
+    )
+}
 
 /// `rounded-xl`.
 pub const RADIUS: f32 = 12.0;

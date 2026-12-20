@@ -214,7 +214,10 @@ pub fn trigger(
                             .anchor(gpui_kit::Anchor::BottomRight)
                             .offset(point(px(0.), px(-6.)))
                             .snap_to_window_with_margin(px(8.))
-                            .child(popover(&files, scale, cx)),
+                            .child(pc_ui::popover::appear(
+                                "message-files-popup",
+                                popover(&files, scale, cx),
+                            )),
                     )),
                 )
             })

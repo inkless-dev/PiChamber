@@ -711,7 +711,7 @@ pub fn menu(
         anchored()
             .position(point(anchor.left().round(), y.round()))
             .anchor(side)
-            .child(surface),
+            .child(pc_ui::popover::appear("attachment-popup", surface)),
     )
     .with_priority(2);
     div()

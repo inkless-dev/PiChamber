@@ -4,7 +4,7 @@
 
 use gpui_kit::{
     BoxShadow, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, point, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 use pc_ui::tokens::chrome::HEADER_HEIGHT;
 use pc_ui::{
@@ -17,6 +17,7 @@ use crate::shell::Shell;
 
 const ROW_RADIUS: f32 = 12.0; // rounded-xl
 
+#[allow(clippy::too_many_arguments)]
 pub fn render(
     width: f32,
     model: &ShellModel,
@@ -24,6 +25,7 @@ pub fn render(
     limit: usize,
     now: f64,
     scroll: (gpui_kit::ScrollHandle, pc_ui::smooth_scroll::SmoothScroll),
+    window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let p = Ui::get(cx).palette.clone();
@@ -47,8 +49,10 @@ pub fn render(
         }])
         .child(nav_row(&p, cx))
         .child(toolbar())
-        .child(folders(model, &p, cx))
-        .child(session_list(model, renaming, limit, now, scroll, &p, cx))
+        .child(folders(model, &p, window, cx))
+        .child(session_list(
+            model, renaming, limit, now, scroll, &p, window, cx,
+        ))
         .child(footer())
 }
 
@@ -143,7 +147,12 @@ fn toolbar() -> impl IntoElement {
 }
 
 /// Folder filter: All sessions, one row per project, Add folder.
-fn folders(model: &ShellModel, p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement {
+fn folders(
+    model: &ShellModel,
+    p: &Palette,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
     let mut list = div()
         .flex_none()
         .flex()
@@ -159,6 +168,8 @@ fn folders(model: &ShellModel, p: &Palette, cx: &mut Context<Shell>) -> impl Int
             "all-sessions".into(),
             model.selected_project.is_none(),
             p,
+            window,
+            cx,
             NavIcon::Named("chat-history"),
             "All sessions".into(),
         )
@@ -171,6 +182,8 @@ fn folders(model: &ShellModel, p: &Palette, cx: &mut Context<Shell>) -> impl Int
                 SharedString::from(format!("folder-{}", project.id)),
                 model.selected_project.as_deref() == Some(&project.id),
                 p,
+                window,
+                cx,
                 NavIcon::Project(project.label.clone(), project.icon.clone()),
                 project.label.clone().into(),
             )
@@ -181,6 +194,8 @@ fn folders(model: &ShellModel, p: &Palette, cx: &mut Context<Shell>) -> impl Int
         "add-folder-row".into(),
         false,
         p,
+        window,
+        cx,
         NavIcon::Named("add"),
         "Add folder".into(),
     ))
@@ -197,9 +212,13 @@ fn nav_item(
     id: SharedString,
     selected: bool,
     p: &Palette,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
     icon: NavIcon,
     label: SharedString,
 ) -> gpui_kit::Stateful<gpui_kit::Div> {
+    // `transition-colors`: the hover fill and text fade.
+    let fade = pc_ui::hover_fade::track(id.clone(), window, cx);
     let fg = if selected {
         p.c("foreground")
     } else {
@@ -208,11 +227,10 @@ fn nav_item(
     let hover_bg = p.c("interactive-hover");
     let hover_fg = p.c("foreground");
     let group = id.clone();
+    let t = if selected { 0. } else { fade.t };
+    let color = pc_ui::hover_fade::lerp(fg, hover_fg, t);
     let icon = match icon {
-        NavIcon::Named(name) => Icon::new(name)
-            .color(fg)
-            .group_hover_color(group.clone(), hover_fg)
-            .into_any_element(),
+        NavIcon::Named(name) => Icon::new(name).color(color).into_any_element(),
         NavIcon::Project(label, image) => ProjectIcon::new(label).image(image).into_any_element(),
     };
     let mut row = div()
@@ -225,15 +243,19 @@ fn nav_item(
         .px_3()
         .rounded(px(ROW_RADIUS))
         .cursor_pointer()
-        .text_color(fg)
+        .text_color(color)
         .child(icon)
         .child(div().min_w_0().truncate().typo(Typo::UiLabel).child(label));
     if selected {
         row = row.bg(p.c("interactive-selection"));
     } else {
-        row = row.hover(move |s| s.bg(hover_bg).text_color(hover_fg));
+        row = row.bg(pc_ui::hover_fade::lerp(
+            gpui_kit::transparent_black(),
+            hover_bg,
+            t,
+        ));
     }
-    row
+    fade.listen(row)
 }
 
 /// Sessions the list shows at first, and how many more each Show more adds.
@@ -241,6 +263,7 @@ pub const SESSIONS_PAGE: usize = 30;
 
 /// The sessions, newest first, the first `limit` of them, then `renderPaginationButtons`:
 /// Show N more sessions while some are hidden, Show fewer sessions once more than a page shows.
+#[allow(clippy::too_many_arguments)]
 fn session_list(
     model: &ShellModel,
     renaming: Option<&crate::session_menu::Renaming>,
@@ -248,6 +271,7 @@ fn session_list(
     now: f64,
     scroll: (gpui_kit::ScrollHandle, pc_ui::smooth_scroll::SmoothScroll),
     p: &Palette,
+    window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let rows = model.visible_sessions();
@@ -261,7 +285,7 @@ fn session_list(
         let icon = project.and_then(|p| p.icon.clone());
         let renaming = renaming.filter(|r| r.session == row.id);
         list = list.child(session_card(
-            row, &label, icon, selected, renaming, now, p, cx,
+            row, &label, icon, selected, renaming, now, p, window, cx,
         ));
     }
     if remaining > 0 {
@@ -357,9 +381,13 @@ fn session_card(
     renaming: Option<&crate::session_menu::Renaming>,
     now: f64,
     p: &Palette,
+    window: &mut Window,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let group: SharedString = format!("card-{}", row.id).into();
+    let card_id = SharedString::from(format!("session-{}", row.id));
+    // `transition-colors` on the row, `transition-opacity` on the age and quick actions.
+    let fade = pc_ui::hover_fade::track(card_id.clone(), window, cx);
     let id = row.id.clone();
     // `showWorkingOverlay`: rows always have the quick Archive action, so the overlay gives
     // way to it on hover.
@@ -395,7 +423,7 @@ fn session_card(
         .typo(Typo::Micro)
         .text_color(p.c("subtle-foreground"))
         .whitespace_nowrap()
-        .group_hover(group.clone(), |s| s.opacity(0.))
+        .opacity(1. - fade.t)
         // Under the working overlay, where the fade hides it.
         .when(working, |d| d.opacity(0.))
         // A session waiting on the user shows the needs-input dot where its age goes.
@@ -415,8 +443,7 @@ fn session_card(
         .flex()
         .items_center()
         .justify_end()
-        .opacity(0.)
-        .group_hover(group.clone(), |s| s.opacity(1.))
+        .opacity(fade.t)
         .child({
             let (shell, id) = (cx.entity().downgrade(), row.id.clone());
             IconButton::new(SharedString::from(format!("archive-{}", row.id)), "archive")
@@ -469,10 +496,10 @@ fn session_card(
         let duration = row
             .turn_started_ms
             .map(|start| pc_sync::format_session_activity_duration((now - start).max(0.)));
-        working_overlay(row, duration, under, &group, p)
+        working_overlay(row, duration, under, fade.t, p)
     });
     let mut card = div()
-        .id(SharedString::from(format!("session-{}", row.id)))
+        .id(card_id)
         .group(group)
         .relative()
         .flex()
@@ -497,9 +524,9 @@ fn session_card(
     card = if selected {
         card.bg(p.c("interactive-selection"))
     } else {
-        card.hover(move |s| s.bg(hover_bg))
+        card.bg(fade.mix(gpui_kit::transparent_black(), hover_bg))
     };
-    card
+    fade.listen(card)
 }
 
 /// The glow's `pulse-opacity` (0.4 → 1 → 0.4 over 2.4 s, each half `ease-in-out`), on one
@@ -530,7 +557,7 @@ fn working_overlay(
     row: &SessionRow,
     duration: Option<String>,
     under: gpui_kit::Hsla,
-    group: &SharedString,
+    hover: f32,
     p: &Palette,
 ) -> [gpui_kit::AnyElement; 2] {
     // `--oc-working-clear`: 1.75rem, 3.5rem with the turn time; then a 1.5rem ramp.
@@ -548,7 +575,7 @@ fn working_overlay(
             gpui_kit::linear_color_stop(under.opacity(0.), 0.),
             gpui_kit::linear_color_stop(under, ramp / (clear + ramp)),
         ))
-        .group_hover(group.clone(), |s| s.opacity(0.))
+        .opacity(1. - hover)
         .into_any_element();
     let primary = p.c("primary");
     let waiting = row.needs_input.is_some();
@@ -581,7 +608,7 @@ fn working_overlay(
         .pr_3()
         .rounded_tr(px(ROW_RADIUS))
         .rounded_br(px(ROW_RADIUS))
-        .group_hover(group.clone(), |s| s.opacity(0.))
+        .opacity(1. - hover)
         // A session waiting on the user is not working: no glow.
         .when(!waiting, |d| {
             d.child(

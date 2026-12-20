@@ -579,7 +579,7 @@ pub fn popover(servers: &Servers, cx: &Context<Shell>) -> Option<AnyElement> {
             .position(point(b.right(), b.bottom() + px(4.)))
             .anchor(gpui_kit::Anchor::TopRight)
             .snap_to_window_with_margin(px(8.))
-            .child(menu),
+            .child(pc_ui::popover::appear("server-menu-popup", menu)),
     )
     .with_priority(2);
     Some(
@@ -957,7 +957,7 @@ fn row_menu(servers: &Servers, cx: &Context<Shell>) -> Option<AnyElement> {
                 .position(at)
                 .anchor(gpui_kit::Anchor::TopRight)
                 .snap_to_window_with_margin(px(8.))
-                .child(menu),
+                .child(pc_ui::popover::appear("server-row-popup", menu)),
         )
         .with_priority(3)
         .into_any_element(),

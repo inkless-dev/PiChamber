@@ -3318,7 +3318,7 @@ impl Render for Shell {
             .text_color(fg)
             .font_family(sans);
         let sidebar = self.sidebar_framed(
-            |this, width, cx| {
+            |this, width, window, cx| {
                 sidebar::render(
                     width,
                     &this.model,
@@ -3326,6 +3326,7 @@ impl Render for Shell {
                     this.sessions_limit,
                     now,
                     this.sidebar_scroll.clone(),
+                    window,
                     cx,
                 )
                 .into_any_element()

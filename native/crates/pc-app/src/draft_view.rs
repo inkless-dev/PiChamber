@@ -2,6 +2,7 @@
 //! (`DraftTargetSelectors`: folder, branch, New worktree, pending changes). The starter chips
 //! below it are `starter_chips`.
 
+use gpui_kit::AnimationExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
@@ -360,7 +361,7 @@ fn select_popup(
             ))
             .anchor(gpui_kit::Anchor::TopCenter)
             .snap_to_window_with_margin(px(8.))
-            .child(surface),
+            .child(pc_ui::popover::appear("draft-select-popup", surface)),
     )
     .with_priority(2);
     div()
@@ -592,6 +593,12 @@ pub fn checkout_dialog(pending: &crate::draft_branch::Pending, cx: &Context<Shel
             }),
         )
         .child(card)
+        .with_animation(
+            "checkout-dialog-enter",
+            gpui_kit::Animation::new(pc_ui::popover::ENTER)
+                .with_easing(|t| pc_ui::motion::curve::TW_EASE_OUT.ease(t)),
+            |d, t| d.opacity(t),
+        )
         .into_any_element()
 }
 

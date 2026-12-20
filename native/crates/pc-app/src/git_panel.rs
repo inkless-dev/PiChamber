@@ -751,12 +751,13 @@ impl Shell {
                 .position(position)
                 .anchor(corner)
                 .snap_to_window_with_margin(px(8.))
-                .child(
+                .child(pc_ui::popover::appear(
+                    "git-menu-popup",
                     surface
                         .id("git-menu")
                         .occlude()
                         .text_color(p.c("foreground")),
-                ),
+                )),
         )
         .with_priority(2);
         Some(

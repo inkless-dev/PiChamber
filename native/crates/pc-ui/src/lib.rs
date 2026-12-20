@@ -10,6 +10,7 @@ pub mod file_icons;
 pub mod fonts;
 #[rustfmt::skip]
 mod icons_gen;
+pub mod hover_fade;
 pub mod icon;
 pub mod middle_truncate;
 pub mod motion;

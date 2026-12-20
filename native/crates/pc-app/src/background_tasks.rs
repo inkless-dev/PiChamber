@@ -302,7 +302,7 @@ pub fn menu(
             .position(point(b.right(), (b.bottom() + px(4.)).round()))
             .anchor(gpui_kit::Anchor::TopRight)
             .snap_to_window_with_margin(px(8.))
-            .child(surface),
+            .child(pc_ui::popover::appear("tasks-popup", surface)),
     )
     .with_priority(2)
     .into_any_element()

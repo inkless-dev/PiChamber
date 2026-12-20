@@ -134,7 +134,7 @@ impl Shell {
     /// The sidebar in its frame, with the resize handle; `None` when closed.
     pub fn sidebar_framed(
         &mut self,
-        content: impl FnOnce(&mut Self, f32, &mut Context<Self>) -> AnyElement,
+        content: impl FnOnce(&mut Self, f32, &mut Window, &mut Context<Self>) -> AnyElement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -146,7 +146,7 @@ impl Shell {
         let (hover, active) = (p.c("interactive-border/80"), p.c("interactive-border"));
         let resizing = self.sidebar.resizing();
         let open = self.sidebar.open;
-        let inner = content(self, layout.width, cx);
+        let inner = content(self, layout.width, window, cx);
         Some(
             div()
                 .relative()

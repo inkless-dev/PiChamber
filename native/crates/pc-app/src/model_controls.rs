@@ -279,7 +279,7 @@ pub fn overlay(
             .position(position)
             .anchor(corner)
             .snap_to_window_with_margin(px(8.))
-            .child(surface),
+            .child(pc_ui::popover::appear("composer-popup", surface)),
     )
     .with_priority(2);
     Some(

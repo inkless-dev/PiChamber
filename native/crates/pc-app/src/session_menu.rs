@@ -6,6 +6,7 @@
 //!
 //! Not yet here: Pin, Snooze, Export Markdown, Open in Mini Chat window.
 
+use gpui_kit::AnimationExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::{
     AnyElement, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement,
@@ -391,5 +392,11 @@ pub fn delete_dialog(confirm: &DeleteConfirm, ask: bool, cx: &Context<Shell>) ->
             }),
         )
         .child(card)
+        .with_animation(
+            "delete-dialog-enter",
+            gpui_kit::Animation::new(pc_ui::popover::ENTER)
+                .with_easing(|t| pc_ui::motion::curve::TW_EASE_OUT.ease(t)),
+            |d, t| d.opacity(t),
+        )
         .into_any_element()
 }

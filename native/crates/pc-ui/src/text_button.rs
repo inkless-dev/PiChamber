@@ -175,7 +175,8 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let fade = crate::hover_fade::track(self.id.clone(), window, cx);
         let p = &Ui::get(cx).palette;
         let dark = p.dark;
         let (bg, hover_bg, fg, border) = match self.variant {
@@ -273,7 +274,19 @@ impl RenderOnce for Button {
         let height = self.height.unwrap_or(height);
         let typo = self.typo.unwrap_or(typo);
         let disabled = self.disabled;
-        div()
+        // `transition-[background-color,color] duration-150`: hover fades both ways.
+        let t = if disabled { 0. } else { fade.t };
+        let lerp = crate::hover_fade::lerp;
+        let fg = lerp(fg, hover_fg, t);
+        let bg = match (bg, hover_bg) {
+            (rest, Some(hover)) => Some(lerp(
+                rest.unwrap_or(gpui_kit::transparent_black()),
+                hover,
+                t,
+            )),
+            (rest, None) => rest,
+        };
+        let el = div()
             .id(self.id)
             .flex()
             .flex_none()
@@ -291,15 +304,7 @@ impl RenderOnce for Button {
             .when_some(bg, |d, bg| d.bg(bg))
             .when_some(border, |d, c| d.border_1().border_color(c))
             .when(disabled, |d| d.opacity(0.5))
-            .when(!disabled, |d| {
-                d.cursor_pointer().hover(move |s| {
-                    let s = s.text_color(hover_fg);
-                    match hover_bg {
-                        Some(c) => s.bg(c),
-                        None => s,
-                    }
-                })
-            })
+            .when(!disabled, |d| d.cursor_pointer())
             .when_some(self.icon, |d, icon| {
                 d.child(
                     Icon::new(icon)
@@ -321,6 +326,7 @@ impl RenderOnce for Button {
             })
             .when_some(self.on_click.filter(|_| !disabled), |d, f| {
                 d.on_click(move |e, w, cx| f(e, w, cx))
-            })
+            });
+        fade.listen(el)
     }
 }

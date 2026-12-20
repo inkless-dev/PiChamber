@@ -154,7 +154,8 @@ impl IconButton {
 }
 
 impl RenderOnce for IconButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let fade = crate::hover_fade::track(self.id.clone(), window, cx);
         let p = &Ui::get(cx).palette;
         let (hover_bg, hover_fg): (Hsla, Hsla) = match self.tone {
             Tone::Muted => (p.c("interactive-hover"), p.c("foreground")),
@@ -166,6 +167,12 @@ impl RenderOnce for IconButton {
         } else {
             p.c("muted-foreground")
         };
+        let rest_bg = if self.active {
+            p.c("interactive-selection")
+        } else {
+            gpui_kit::transparent_black()
+        };
+        let color = fade.mix(fg, hover_fg);
         let mut el = div()
             .id(self.id)
             .flex()
@@ -175,9 +182,9 @@ impl RenderOnce for IconButton {
             .w(px(self.width))
             .h(px(self.height))
             .rounded(px(self.radius))
-            .text_color(fg)
+            .text_color(color)
+            .bg(fade.mix(rest_bg, hover_bg))
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg).text_color(hover_fg))
             // Keep window drags from starting under a button.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .group(GROUP)
@@ -185,13 +192,10 @@ impl RenderOnce for IconButton {
                 Some(content) => content,
                 None => Icon::new(self.icon)
                     .size(self.icon_size)
-                    .color(fg)
-                    .group_hover_color(GROUP, hover_fg)
+                    .color(color)
                     .into_any_element(),
             });
-        if self.active {
-            el = el.bg(p.c("interactive-selection"));
-        }
+        el = fade.listen(el);
         if let Some(area) = self.window_area {
             el = el.window_control_area(area);
         }
