@@ -202,7 +202,9 @@ fn project_icons_from_server() {
     // A failure is not "no icon": nothing to show, automatic retry in 2 s.
     let peek = cache.peek_project_icon(&base, "/p/missing");
     assert_eq!(peek.asset, None);
-    assert_eq!(peek.retry_in.map(|d| d.as_secs()), Some(2));
+    // `as_secs` truncates: a retry due in 1.999 s is still "in 2 s".
+    let retry = peek.retry_in.expect("retry scheduled").as_secs_f64();
+    assert!((1.5..=2.0).contains(&retry), "retry in {retry} s");
     assert_eq!(cache.project_icon(&http, "  ").unwrap(), None);
 
     // Fresh entries are not refetched.

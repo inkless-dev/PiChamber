@@ -6,7 +6,7 @@ use gpui_kit::{
     BoxShadow, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, div, point, px,
 };
-use pc_ui::tokens::chrome::{HEADER_HEIGHT, SIDEBAR_WIDTH};
+use pc_ui::tokens::chrome::HEADER_HEIGHT;
 use pc_ui::{
     Icon, IconButton, Palette, Placement, ProjectIcon, Side, Tip, Tone, Typo, TypoExt, Ui,
 };
@@ -18,6 +18,7 @@ use crate::shell::Shell;
 const ROW_RADIUS: f32 = 12.0; // rounded-xl
 
 pub fn render(
+    width: f32,
     model: &ShellModel,
     renaming: Option<&crate::session_menu::Renaming>,
     limit: usize,
@@ -27,7 +28,7 @@ pub fn render(
     let p = Ui::get(cx).palette.clone();
     div()
         .id("sidebar")
-        .w(px(SIDEBAR_WIDTH))
+        .w(px(width))
         .h_full()
         .flex_none()
         .flex()

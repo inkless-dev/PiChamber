@@ -31,7 +31,8 @@ pub struct Shell {
     icons: Icons,
     /// Wakes the window from worker and transport threads.
     wake: Wake,
-    sidebar_open: bool,
+    /// The left sidebar's width, slide and resize drag.
+    pub(crate) sidebar: crate::sidebar_frame::SidebarFrame,
     focus: FocusHandle,
     /// The assistant message under the pointer (its items share one hover).
     hovered_assistant: Option<String>,
@@ -229,7 +230,7 @@ impl Shell {
                 Icons::new(wake.clone())
             },
             wake,
-            sidebar_open: true,
+            sidebar: crate::sidebar_frame::SidebarFrame::new(restored.sidebar_width),
             focus: cx.focus_handle(),
             hovered_assistant: None,
             sessions_limit: crate::sidebar::SESSIONS_PAGE,
@@ -1731,7 +1732,7 @@ impl Shell {
     }
 
     pub fn toggle_sidebar(&mut self, cx: &mut Context<Self>) {
-        self.sidebar_open = !self.sidebar_open;
+        self.sidebar.toggle(std::time::Instant::now());
         cx.notify();
     }
 
@@ -3050,13 +3051,13 @@ impl Render for Shell {
                 tasks_view.as_ref().map(|(_, active)| {
                     crate::background_tasks::trigger(*active > 0, &self.tasks_ui, cx)
                 }),
-                self.sidebar_open,
+                self.sidebar.open,
                 window,
                 cx,
             ))
             .child(body);
 
-        let mut root = div()
+        let root = div()
             .track_focus(&self.focus)
             .relative()
             // An open draft select takes the list keys before the composer sees them.
@@ -3095,15 +3096,33 @@ impl Render for Shell {
             .bg(bg)
             .text_color(fg)
             .font_family(sans);
-        if self.sidebar_open {
-            root = root.child(sidebar::render(
-                &self.model,
-                self.renaming.as_ref(),
-                self.sessions_limit,
-                now,
-                cx,
-            ));
-        }
+        let sidebar = self.sidebar_framed(
+            |this, width, cx| {
+                sidebar::render(
+                    width,
+                    &this.model,
+                    this.renaming.as_ref(),
+                    this.sessions_limit,
+                    now,
+                    cx,
+                )
+                .into_any_element()
+            },
+            window,
+            cx,
+        );
+        let root = root
+            .when(self.sidebar.resizing(), |d| {
+                d.cursor(gpui_kit::CursorStyle::ResizeLeftRight)
+            })
+            .on_mouse_move(cx.listener(|this, e: &gpui_kit::MouseMoveEvent, _, cx| {
+                this.sidebar_drag(f32::from(e.position.x), cx);
+            }))
+            .on_mouse_up(
+                gpui_kit::MouseButton::Left,
+                cx.listener(|this, _, _, cx| this.sidebar_drop(cx)),
+            )
+            .children(sidebar);
         let folder_menu = (draft_open && self.draft_ui.folder_open).then(|| {
             crate::draft_view::folder_menu(self.draft_folder_options(), &self.draft_ui, cx)
         });

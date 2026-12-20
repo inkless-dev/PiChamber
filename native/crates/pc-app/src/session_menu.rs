@@ -284,7 +284,8 @@ pub fn delete_dialog(confirm: &DeleteConfirm, ask: bool, cx: &Context<Shell>) ->
         .child("Never ask")
         .on_click(cx.listener(|this, _, _, cx| {
             this.ask_before_delete = !this.ask_before_delete;
-            this.persist.save_prefs(this.ask_before_delete);
+            let width = Some(this.sidebar.width);
+            this.persist.save_prefs(this.ask_before_delete, width);
             cx.notify();
         }));
     let button = |id: &'static str| {

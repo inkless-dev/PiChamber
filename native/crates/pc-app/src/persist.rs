@@ -33,6 +33,8 @@ pub struct Persist {
 pub struct Restored {
     pub queue: crate::message_queue::MessageQueue,
     pub ask_before_delete: bool,
+    /// `sidebarWidth`, once the user dragged it.
+    pub sidebar_width: Option<f32>,
     /// The remembered composer controls document, by server.
     pub remembered: Value,
 }
@@ -55,6 +57,7 @@ impl Persist {
         let mut restored = Restored {
             queue: crate::message_queue::MessageQueue::new(),
             ask_before_delete: true,
+            sidebar_width: None,
             remembered: Value::Null,
         };
         let Some(store) = store else {
@@ -88,6 +91,7 @@ impl Persist {
             if let Some(ask) = value["askBeforeDeletingSession"].as_bool() {
                 restored.ask_before_delete = ask;
             }
+            restored.sidebar_width = value["sidebarWidth"].as_f64().map(|w| w as f32);
             persist.last.insert(PREFS_DOC, value);
         }
         if let Some(value) = persist.load(&store, REMEMBERED_DOC) {
@@ -135,11 +139,12 @@ impl Persist {
         self.save(QUEUE_DOC, queue.to_persisted());
     }
 
-    pub fn save_prefs(&mut self, ask_before_delete: bool) {
-        self.save(
-            PREFS_DOC,
-            json!({ "askBeforeDeletingSession": ask_before_delete }),
-        );
+    pub fn save_prefs(&mut self, ask_before_delete: bool, sidebar_width: Option<f32>) {
+        let mut doc = json!({ "askBeforeDeletingSession": ask_before_delete });
+        if let Some(width) = sidebar_width {
+            doc["sidebarWidth"] = json!(width);
+        }
+        self.save(PREFS_DOC, doc);
     }
 
     /// Save the remembered composer controls document (all servers).

@@ -55,6 +55,7 @@ mod session_menu;
 mod shell;
 mod shortcuts;
 mod sidebar;
+mod sidebar_frame;
 mod starter_chips;
 mod starters_io;
 mod theme_prefs;
