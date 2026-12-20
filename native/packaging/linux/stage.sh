@@ -54,6 +54,9 @@ for d in "$OUT"/resources/web/node_modules/node-pty/prebuilds/*; do
   [[ "$(basename "$d")" == linux-x64 ]] || rm -rf "$d"
 done
 rm -rf "$OUT/resources/web/node_modules/@earendil-works/pi-tui/native/darwin"
+# Type declarations and source maps are never loaded at runtime; they are about half of the
+# server's files, and every file costs install time. Markdown stays (pi reads its own docs).
+find "$OUT/resources/web/node_modules" -type f \( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.map' \) -delete
 
 # --- Icons, desktop entry, licenses -------------------------------------------------------
 cp -r "$REPO_ROOT/packages/electron/resources/icons/linux/." "$OUT/resources/icons/"

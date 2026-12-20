@@ -73,6 +73,10 @@ Remove-Item -Recurse -Force (Join-Path $nm '.bin'), (Join-Path $nm '.cache') -Er
 Get-ChildItem (Join-Path $nm 'node-pty\prebuilds') -Directory -ErrorAction SilentlyContinue |
   Where-Object { $_.Name -ne 'win32-x64' } | Remove-Item -Recurse -Force
 Remove-Item -Recurse -Force (Join-Path $nm '@earendil-works\pi-tui\native\darwin') -ErrorAction SilentlyContinue
+# Type declarations and source maps are never loaded at runtime; they are about half of the
+# server's files, and each file the installer writes is scanned by Defender. Markdown stays
+# (pi reads its own docs).
+Get-ChildItem $nm -Recurse -File -Include '*.d.ts', '*.d.mts', '*.d.cts', '*.map' | Remove-Item -Force
 
 # --- Icons, licenses ----------------------------------------------------------------------
 $icons = Join-Path $RepoRoot 'packages\electron\resources\icons'

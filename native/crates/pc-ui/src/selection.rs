@@ -98,6 +98,34 @@ impl TextSelection {
         moved
     }
 
+    /// Double-click: the word (or run of punctuation, or whitespace) around `at`.
+    pub fn select_word(&mut self, at: Caret) {
+        let Some(piece) = self.pieces.get(&at.key) else {
+            return;
+        };
+        let r = word_at(&piece.text, at.offset);
+        self.select_span(at.key, r);
+    }
+
+    /// Triple-click: the whole block.
+    pub fn select_block(&mut self, at: Caret) {
+        let Some(piece) = self.pieces.get(&at.key) else {
+            return;
+        };
+        let len = piece.text.len();
+        self.select_span(at.key, 0..len);
+    }
+
+    fn select_span(&mut self, key: PieceKey, r: Range<usize>) {
+        self.anchor = Some(Caret {
+            key,
+            offset: r.start,
+        });
+        self.head = Some(Caret { key, offset: r.end });
+        // A word or block stays put; the drag that follows a multi-click doesn't extend it.
+        self.dragging = false;
+    }
+
     /// The selected span, in document order; `None` when empty.
     pub fn range(&self) -> Option<(Caret, Caret)> {
         let (a, h) = (self.anchor?, self.head?);
@@ -161,6 +189,51 @@ impl TextSelection {
             offset: offset_in(piece, at, window),
         })
     }
+}
+
+/// The byte range of the word around `offset`: letters, digits and `_` together, any other
+/// non-space character on its own, or the whitespace run.
+pub fn word_at(text: &str, offset: usize) -> Range<usize> {
+    #[derive(PartialEq)]
+    enum Class {
+        Word,
+        Space,
+        Other(char),
+    }
+    let class = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            Class::Word
+        } else if c.is_whitespace() {
+            Class::Space
+        } else {
+            Class::Other(c)
+        }
+    };
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    // The character under the pointer; at the very end, the one before it.
+    let (at, c) = match text[offset..].chars().next() {
+        Some(c) => (offset, c),
+        None => match text[..offset].chars().next_back() {
+            Some(c) => (offset - c.len_utf8(), c),
+            None => return 0..0,
+        },
+    };
+    let k = class(c);
+    let start = text[..at]
+        .char_indices()
+        .rev()
+        .take_while(|&(_, c)| class(c) == k)
+        .last()
+        .map_or(at, |(i, _)| i);
+    let end = text[at..]
+        .char_indices()
+        .take_while(|&(_, c)| class(c) == k)
+        .last()
+        .map_or(at, |(i, c)| at + i + c.len_utf8());
+    start..end
 }
 
 /// The byte offset in `piece` nearest `at`.
@@ -240,6 +313,32 @@ mod tests {
         assert_eq!(s.selected_in((2, 0), 11), Some(0..5));
         assert_eq!(s.selected_in((3, 0), 4), None);
         assert_eq!(s.text().unwrap(), "block\n\nsecond\n\nthird");
+    }
+
+    #[test]
+    fn words_split_on_class() {
+        let t = "fix the zero_total bug, now";
+        assert_eq!(&t[word_at(t, 10)], "zero_total");
+        assert_eq!(&t[word_at(t, 0)], "fix");
+        assert_eq!(&t[word_at(t, 22)], ",");
+        assert_eq!(&t[word_at(t, 3)], " ");
+        assert_eq!(&t[word_at(t, t.len())], "now");
+        assert_eq!(word_at("", 0), 0..0);
+    }
+
+    #[test]
+    fn double_and_triple_click_select_word_and_block() {
+        let mut s = TextSelection::default();
+        s.register((1, 0), piece("pay zero invoices"));
+        let at = Caret {
+            key: (1, 0),
+            offset: 6,
+        };
+        s.select_word(at);
+        assert_eq!(s.text().unwrap(), "zero");
+        assert!(!s.dragging);
+        s.select_block(at);
+        assert_eq!(s.text().unwrap(), "pay zero invoices");
     }
 
     #[test]

@@ -45,11 +45,13 @@ impl Shell {
         };
         let mut s = sel.0.borrow_mut();
         let had = !s.is_empty();
-        match s.hit(e.position, window) {
-            Some(at) if e.click_count == 1 => s.start(at),
-            _ => s.clear(),
+        match (s.hit(e.position, window), e.click_count) {
+            (Some(at), 1) => s.start(at),
+            (Some(at), 2) => s.select_word(at),
+            (Some(at), _) => s.select_block(at),
+            (None, _) => s.clear(),
         }
-        if had {
+        if had || !s.is_empty() {
             cx.notify();
         }
     }

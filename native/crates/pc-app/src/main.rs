@@ -12,6 +12,10 @@
 //!   `*.rest.json`, whose `detail` key is used).
 //! - `--frame-log <path>`: append one JSONL timing line per rendered frame (`tools/bench`).
 
+// Release builds on Windows are GUI programs: no console window opens beside the app (logs go
+// to the log file; writes to the missing stdout/stderr are dropped by std).
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod ansi_text;
 mod attachments_ui;
 mod autocomplete;
@@ -154,8 +158,23 @@ fn load_detail(path: &str) -> anyhow::Result<pc_sync::Transcript> {
     ))
 }
 
+/// Logs go to stderr, and in Windows release builds (no console) to `native.log` in the data
+/// directory, replaced on each start. `RUST_LOG` filters as usual (default: warnings and up).
+fn init_logging() {
+    let mut builder =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"));
+    if cfg!(all(windows, not(debug_assertions)))
+        && let Ok(dir) = local_server::data_dir()
+        && std::fs::create_dir_all(&dir).is_ok()
+        && let Ok(file) = std::fs::File::create(dir.join("native.log"))
+    {
+        builder.target(env_logger::Target::Pipe(Box::new(file)));
+    }
+    builder.init();
+}
+
 fn main() {
-    env_logger::init();
+    init_logging();
     let args = parse_args();
     let transcript = args.detail.as_deref().and_then(|p| {
         load_detail(p)

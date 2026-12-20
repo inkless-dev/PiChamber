@@ -614,7 +614,7 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
                 parts, created_at, ..
             } => column(c.pad)
                 .child(user_row(
-                    &row.key,
+                    (&row.key, c.ix),
                     parts,
                     *created_at,
                     c.files_open == Some(row.key.as_str()),
@@ -924,7 +924,7 @@ fn part_text<'a>(t: &'a Transcript, part: &BodyPart) -> &'a str {
 
 /// Right-aligned bubble (`max-w-[85%]`, `rounded-[12px_12px_4px_12px]`) and its hover actions.
 fn user_row(
-    key: &str,
+    (key, ix): (&str, u32),
     parts: &[BodyPart],
     created_at: Option<Ms>,
     files_open: bool,
@@ -954,7 +954,8 @@ fn user_row(
         }],
         24.0,
     )
-    .max_lines(2);
+    .max_lines(2)
+    .selectable((ix, 0));
     let bubble = div()
         .max_w_full()
         .px(px(20.))
