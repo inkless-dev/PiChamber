@@ -2050,6 +2050,19 @@ impl Live {
         for d in relist {
             self.fetch_list(&d);
         }
+        // An extension registered providers or commands (`requestProviderCatalogRefresh`,
+        // `invalidateCommandCatalogCache`). Native has no separate skills catalog to reload.
+        for (directory, catalog) in &changes.catalog_reloads {
+            if catalog.providers == Some(true) {
+                self.providers_at
+                    .insert(directory.clone(), std::time::Instant::now());
+                self.fetch(|h| Reply::Providers(Box::new(h.providers())));
+            }
+            if catalog.commands == Some(true) {
+                self.commands.remove(directory);
+                self.requested.remove(&format!("commands:{directory}"));
+            }
+        }
     }
 
     /// Sidebar model from the catalog: projects in server order, sessions newest first.

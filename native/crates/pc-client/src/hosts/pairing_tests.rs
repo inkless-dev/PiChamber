@@ -260,7 +260,10 @@ fn redeem_success_sends_expected_body_and_reads_token() {
     assert_eq!(body["clientKind"], "desktop");
     assert_eq!(body["deviceName"], "PiChamber Desktop");
     assert_eq!(body["dedupeKey"], "desktop:inst-1");
-    assert_eq!(body["devicePlatform"], "linux");
+    assert_eq!(
+        body["devicePlatform"].as_str(),
+        super::pairing::platform_name()
+    );
     let header = |n: &str| {
         headers
             .iter()

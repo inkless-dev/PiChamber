@@ -357,7 +357,7 @@ pub(super) fn parse_iso_ms(raw: &str) -> Option<i64> {
 
 // ----------------------------------------------------------------- redeem
 
-fn platform_name() -> Option<&'static str> {
+pub(crate) fn platform_name() -> Option<&'static str> {
     if cfg!(target_os = "macos") {
         Some("macos")
     } else if cfg!(target_os = "windows") {

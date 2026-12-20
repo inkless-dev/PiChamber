@@ -18,6 +18,7 @@
 
 mod add_server;
 mod ansi_text;
+mod arrivals;
 mod attachments_ui;
 mod autocomplete;
 mod background_tasks;

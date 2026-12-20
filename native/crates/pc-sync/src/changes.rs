@@ -1,6 +1,6 @@
 //! What one store call changed, for views and for the caller's scheduler.
 
-use pc_protocol::payloads::OpenUrlPayload;
+use pc_protocol::payloads::{CatalogPayload, OpenUrlPayload};
 
 /// Why an event or response was not applied.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -56,6 +56,9 @@ pub struct Changes {
     /// `session.archive` that disagrees with the catalog row: re-list its
     /// directory.
     pub relist_directories: Vec<String>,
+    /// `extension.catalog` by folder: which catalogs to load again (`providers`, `commands`,
+    /// `resources`), merged across the batch.
+    pub catalog_reloads: Vec<(String, CatalogPayload)>,
 }
 
 impl Changes {
@@ -75,6 +78,25 @@ impl Changes {
             && self.dropped.is_empty()
             && self.open_requests.is_empty()
             && self.relist_directories.is_empty()
+            && self.catalog_reloads.is_empty()
+    }
+
+    /// Note an `extension.catalog` for `directory`; flags for one folder are OR-ed.
+    pub(crate) fn push_catalog_reload(&mut self, directory: &str, payload: CatalogPayload) {
+        let or =
+            |a: Option<bool>, b: Option<bool>| (a == Some(true) || b == Some(true)).then_some(true);
+        match self
+            .catalog_reloads
+            .iter_mut()
+            .find(|(d, _)| d == directory)
+        {
+            Some((_, p)) => {
+                p.providers = or(p.providers, payload.providers);
+                p.resources = or(p.resources, payload.resources);
+                p.commands = or(p.commands, payload.commands);
+            }
+            None => self.catalog_reloads.push((directory.to_owned(), payload)),
+        }
     }
 
     pub fn session(&self, id: &str) -> Option<&SessionChange> {
@@ -123,5 +145,36 @@ impl Changes {
                 self.relist_directories.push(directory);
             }
         }
+        for (directory, payload) in other.catalog_reloads {
+            self.push_catalog_reload(&directory, payload);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn catalog_reloads_merge_per_folder() {
+        let flags = |providers, commands| CatalogPayload {
+            providers,
+            resources: None,
+            commands,
+        };
+        let mut a = Changes::default();
+        a.push_catalog_reload("/a", flags(Some(true), None));
+        let mut b = Changes::default();
+        b.push_catalog_reload("/a", flags(Some(false), Some(true)));
+        b.push_catalog_reload("/b", flags(None, Some(true)));
+        a.merge(b);
+        assert_eq!(
+            a.catalog_reloads,
+            vec![
+                ("/a".to_owned(), flags(Some(true), Some(true))),
+                ("/b".to_owned(), flags(None, Some(true))),
+            ]
+        );
+        assert!(!a.is_empty());
     }
 }

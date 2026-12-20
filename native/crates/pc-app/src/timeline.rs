@@ -131,6 +131,8 @@ pub struct TimelineState {
     pub measure_all: bool,
     /// Extension notices showing all their lines (Show more).
     pub notices_open: std::collections::HashSet<String>,
+    /// Rail rows and footers entering in a live turn.
+    pub arrivals: crate::arrivals::Arrivals,
 }
 
 /// A text part's top-level blocks, shared by its list items.
@@ -288,6 +290,7 @@ impl Default for TimelineState {
             keys_epoch: 0,
             measure_all: false,
             notices_open: Default::default(),
+            arrivals: Default::default(),
         }
     }
 }
@@ -414,6 +417,7 @@ impl TimelineState {
         let base = (t.session_id().to_string(), t.version(), self.generation);
         if self.projected_for.as_ref() != Some(&base) {
             let rows: Vec<Row> = self.rows(t).into_iter().filter(drawn).collect();
+            self.arrivals.observe(t.session_id(), &rows);
             self.streaming = rows.iter().any(|r| {
                 matches!(&r.kind, RowKind::Assistant(a) if a.liveness == pc_timeline::Liveness::Streaming)
             });
@@ -574,6 +578,7 @@ pub struct ItemCx<'a> {
     /// The live turn's status line.
     pub live: Option<&'a crate::live_status::LiveLabel>,
     pub notices: crate::notice_row::NoticeCx<'a>,
+    pub arrivals: &'a crate::arrivals::Arrivals,
 }
 
 /// The provider whose logo item `item` shows, if any.
@@ -612,7 +617,14 @@ pub fn render_item(item: &Item, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
         },
         Item::End(ix) => match c.rows.get(*ix).map(|r| (&r.key, &r.kind)) {
             Some((key, RowKind::Assistant(a))) => column(c.pad)
-                .child(assistant_end(key, a, c.logos, c.hovered == Some(key), cx))
+                .child(assistant_end(
+                    key,
+                    a,
+                    c.logos,
+                    c.hovered == Some(key),
+                    c.arrivals,
+                    cx,
+                ))
                 .into_any_element(),
             _ => div().into_any_element(),
         },
@@ -639,7 +651,15 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
             RowKind::Header { status, toggle } => column(c.pad)
                 .mt(px(8.))
                 .mb(px(4.))
-                .child(header(row, status, *toggle, (c.live, c.now), cx))
+                .child(header(
+                    row,
+                    status,
+                    *toggle,
+                    (c.live, c.now),
+                    c.arrivals
+                        .chevron_deg(&row.key, *toggle == RailToggle::Open),
+                    cx,
+                ))
                 .into_any_element(),
             RowKind::Rail {
                 items,
@@ -659,7 +679,7 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
                     .on_click(cx.listener(move |this, _, _, cx| this.reveal_tools(&turn, cx)))
                 });
                 column(c.pad)
-                    .child(rail(items, more, t, now, scale, &c.notices, cx))
+                    .child(rail(items, more, t, now, scale, &c.notices, c.arrivals, cx))
                     .into_any_element()
             }
             // Drawn as `Item::Block`s and an `Item::End`.
@@ -1059,12 +1079,13 @@ fn header(
     status: &HeaderStatus,
     toggle: RailToggle,
     (live, now): (Option<&crate::live_status::LiveLabel>, Ms),
+    chevron_deg: f32,
     cx: &Context<Shell>,
 ) -> AnyElement {
     let p = &Ui::get(cx).palette;
     let has_rail = toggle != RailToggle::None;
     if let HeaderStatus::Live(_) = status {
-        return live_header(row, live, now, toggle, cx);
+        return live_header(row, live, now, toggle, chevron_deg, cx);
     }
     let Some(label) = status.label(has_rail) else {
         return div().into_any_element();
@@ -1110,7 +1131,6 @@ fn header(
             .into_any_element();
     }
     let turn = row.turn_id.clone().unwrap_or_default();
-    let open = toggle == RailToggle::Open;
     let group: SharedString = format!("turn-activity-{turn}").into();
     div()
         .flex()
@@ -1138,13 +1158,10 @@ fn header(
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_turn(&turn, cx)))
                 .child(text)
                 .child(
-                    Icon::new(if open {
-                        "arrow-down-s"
-                    } else {
-                        "arrow-right-s"
-                    })
-                    .size(16.)
-                    .color(p.c("muted-foreground")),
+                    Icon::new("arrow-right-s")
+                        .rotate(chevron_deg)
+                        .size(16.)
+                        .color(p.c("muted-foreground")),
                 ),
         )
         .into_any_element()
@@ -1157,11 +1174,11 @@ fn live_header(
     live: Option<&crate::live_status::LiveLabel>,
     now: Ms,
     toggle: RailToggle,
+    chevron_deg: f32,
     cx: &Context<Shell>,
 ) -> AnyElement {
     let p = &Ui::get(cx).palette;
     let turn = row.turn_id.clone().unwrap_or_default();
-    let open = toggle == RailToggle::Open;
     div()
         .flex()
         .items_center()
@@ -1191,13 +1208,10 @@ fn live_header(
                     .hover(|s| s.bg(p.c("interactive-hover")))
                     .on_click(cx.listener(move |this, _, _, cx| this.toggle_turn(&turn, cx)))
                     .child(
-                        Icon::new(if open {
-                            "arrow-down-s"
-                        } else {
-                            "arrow-right-s"
-                        })
-                        .size(16.)
-                        .color(p.c("muted-foreground")),
+                        Icon::new("arrow-right-s")
+                            .rotate(chevron_deg)
+                            .size(16.)
+                            .color(p.c("muted-foreground")),
                     ),
             )
         })
@@ -1206,6 +1220,7 @@ fn live_header(
 
 /// The open activity rail: an 18 px gutter with a 1 px rule, items `space-y-1`.
 /// `more`: "Load earlier activity" above the list (`-ml-1.5 mb-0.5`), when tools are hidden.
+#[allow(clippy::too_many_arguments)]
 fn rail(
     items: &[RailItem],
     more: Option<pc_ui::Button>,
@@ -1213,6 +1228,7 @@ fn rail(
     now: Ms,
     scale: f32,
     notices: &crate::notice_row::NoticeCx,
+    arrivals: &crate::arrivals::Arrivals,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
@@ -1236,11 +1252,15 @@ fn rail(
             }
             RailItem::Reasoning { id, part, .. } => {
                 let text = resolve_part(t, part).map_or("", |p| p.text);
-                thinking_row(id, text, cx).into_any_element()
+                div()
+                    .opacity(arrivals.step_in(id))
+                    .child(thinking_row(id, text, cx))
+                    .into_any_element()
             }
-            RailItem::Tool { id, view, .. } => {
-                tool_row(id, view, now, scale, cx).into_any_element()
-            }
+            RailItem::Tool { id, view, .. } => div()
+                .opacity(arrivals.step_in(id))
+                .child(tool_row(id, view, now, scale, cx))
+                .into_any_element(),
             RailItem::Notice(notice) => {
                 crate::notice_row::render(notice, notices, cx).into_any_element()
             }
@@ -1560,6 +1580,7 @@ fn assistant_end(
     a: &AssistantRow,
     logos: &Logos,
     hovered: bool,
+    arrivals: &crate::arrivals::Arrivals,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
@@ -1616,7 +1637,14 @@ fn assistant_end(
                 .as_ref()
                 .and_then(|m| logos.get(&m.provider_id))
                 .cloned();
-            d.child(footer(key, f, logo, group, hovered, cx))
+            let (opacity, dy) = arrivals.footer_in(key);
+            d.child(
+                div()
+                    .relative()
+                    .top(px(dy))
+                    .opacity(opacity)
+                    .child(footer(key, f, logo, group, hovered, cx)),
+            )
         })
         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
             this.hover_assistant(&hover_key, *hovered, cx)

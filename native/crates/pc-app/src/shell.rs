@@ -1808,6 +1808,7 @@ impl Shell {
                     .as_ref()
                     .is_some_and(|l| pc_ext::open_request::is_loopback_url(l.runtime_key())),
             },
+            arrivals: &self.timeline.arrivals,
         };
         // Each item is a layout root; this wrapper gives the column (`mx_auto`) a parent to centre in.
         div()
@@ -2902,6 +2903,9 @@ impl Render for Shell {
         }
         self.selection_frame(cx);
         self.refresh_server_icon(cx);
+        if self.timeline.arrivals.animating() {
+            window.request_animation_frame();
+        }
         // `--scroll`: once every row is measured, scroll by pixels.
         if let Some(y) = self.pending_scroll {
             if self.timeline.list.is_scrolled_to_end().is_some() {

@@ -30,7 +30,7 @@ pub mod working;
 
 pub use activity::{ActivityKind, ActivityRecord, ActivitySummary};
 pub use bash::{BashRow, BashSource, BashStatus};
-pub use body::{AssistantBody, BodyKind, BodyPart, FileChip};
+pub use body::{AssistantBody, BodyKind, BodyPart, FileChip, FooterFacts};
 pub use disclosure::{ExpandedTools, RailFacts, TurnDisclosure};
 pub use entry::{
     Entry, EntryPart, EntryRole, PartRef, PartSlot, entries_from_transcript, resolve_part,

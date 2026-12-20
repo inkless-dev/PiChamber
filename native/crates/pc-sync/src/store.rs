@@ -439,6 +439,9 @@ impl Store {
         t.last_sequence = header.sequence as i64;
         events::apply_event(t, &envelope.event, header.sequence, now);
         self.observe_timing(id, &envelope.event, now);
+        if let Event::ExtensionCatalog(p) = &envelope.event {
+            changes.push_catalog_reload(header.directory, *p);
+        }
         if let Event::SessionSnapshot(snapshot) = &envelope.event {
             // A snapshot means the replay window could not cover the gap for
             // this session: force-hydrate it. `resync` widens that to every
