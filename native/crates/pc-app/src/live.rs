@@ -168,6 +168,12 @@ pub enum Reply {
         // Boxed: a detail is large and the other replies are small.
         result: Box<Result<SessionDetailResponse, ClientError>>,
     },
+    /// An older page of a session's messages, fetched with `cursor`.
+    Older {
+        id: String,
+        cursor: String,
+        result: Box<Result<pc_protocol::rest::SessionMessagesResponse, ClientError>>,
+    },
     Send {
         operation_id: String,
         result: Box<Result<PromptResult, SendError>>,
@@ -276,6 +282,11 @@ pub struct Live {
     pub wallpaper_picture: Option<Arc<crate::wallpaper_view::DecodedPicture>>,
     wallpaper_loading: Option<String>,
     wallpaper_failed: Option<String>,
+    /// Sessions with an older page in flight (`historyInflightById`).
+    older_in_flight: BTreeSet<String>,
+    /// The cursor whose page last failed, per session: not asked again until the user scrolls
+    /// (React re-checks on the next scroll event).
+    older_failed: std::collections::BTreeMap<String, String>,
     /// Built-in and server themes.
     pub themes: pc_theme::ThemeRegistry,
     /// Attachment upload progress and results; the shell drains them.
@@ -351,6 +362,8 @@ impl Live {
             wallpaper_picture: None,
             wallpaper_loading: None,
             wallpaper_failed: None,
+            older_in_flight: BTreeSet::new(),
+            older_failed: std::collections::BTreeMap::new(),
             themes: pc_theme::ThemeRegistry::new(),
             commands: std::collections::HashMap::new(),
             mentions: None,
@@ -443,6 +456,43 @@ impl Live {
             },
             entry,
         });
+    }
+
+    /// Whether the session has older messages still on the server.
+    pub fn has_older(&self, id: &str) -> bool {
+        self.store.older_cursor(id).is_some()
+    }
+
+    /// `loadOlderMessages`: fetch the page before the session's oldest resident message,
+    /// one request at a time per session.
+    pub fn load_older(&mut self, id: &str) {
+        let Some(cursor) = self.store.older_cursor(id) else {
+            return;
+        };
+        if self.older_failed.get(id) == Some(&cursor)
+            || !self.older_in_flight.insert(id.to_string())
+        {
+            return;
+        }
+        let directory = self.store.catalog().get(id).map(|e| e.directory.clone());
+        let id = id.to_string();
+        self.fetch(move |h| {
+            let query = pc_protocol::rest::MessagesQuery {
+                directory,
+                before: Some(cursor.clone()),
+                limit: None,
+            };
+            Reply::Older {
+                result: Box::new(h.session_messages(&id, &query)),
+                id,
+                cursor,
+            }
+        });
+    }
+
+    /// The user scrolled: a failed older page may be asked for again.
+    pub fn retry_older(&mut self) {
+        self.older_failed.clear();
     }
 
     fn fetch_detail(&mut self, id: &str) {
@@ -1827,6 +1877,25 @@ impl Live {
                         .push((operation_id.clone(), queued_result(&outcome, &result)));
                 }
                 self.store.on_send_result(&operation_id, outcome)
+            }
+            Reply::Older { id, cursor, result } => {
+                self.older_in_flight.remove(&id);
+                match *result {
+                    // A stale page (cursor moved, session reloaded or deleted) is dropped, as
+                    // React's generation checks drop it.
+                    Ok(page) => self
+                        .store
+                        .apply_older_page(&id, &cursor, &page)
+                        .unwrap_or_else(|rejected| {
+                            log::debug!("older page {id} dropped: {rejected:?}");
+                            Changes::default()
+                        }),
+                    Err(e) => {
+                        log::warn!("older page {id}: {e}");
+                        self.older_failed.insert(id, cursor);
+                        Changes::default()
+                    }
+                }
             }
             Reply::Detail { id, result } => match *result {
                 Ok(detail) => {

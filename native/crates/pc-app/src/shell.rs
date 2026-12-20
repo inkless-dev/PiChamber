@@ -37,6 +37,8 @@ pub struct Shell {
     hovered_assistant: Option<String>,
     /// How many sessions the sidebar lists before Show more (`allFoldersLimit`).
     pub(crate) sessions_limit: usize,
+    /// The list's scroll top when older history was last asked for.
+    older_scroll_seen: f32,
     /// `DraftWallpaper` and `SessionWallpaper`.
     wallpaper: crate::wallpaper_view::WallpaperView,
     session_wallpaper: crate::wallpaper_view::WallpaperView,
@@ -229,6 +231,7 @@ impl Shell {
             focus: cx.focus_handle(),
             hovered_assistant: None,
             sessions_limit: crate::sidebar::SESSIONS_PAGE,
+            older_scroll_seen: 0.0,
             wallpaper: crate::wallpaper_view::WallpaperView::new(|s| &mut s.wallpaper),
             session_wallpaper: crate::wallpaper_view::WallpaperView::new(|s| {
                 &mut s.session_wallpaper
@@ -2151,6 +2154,39 @@ impl Shell {
         cx.notify();
     }
 
+    /// `useOlderHistoryDemand`: within 1.5 viewports of the top, or with the transcript not
+    /// filling the viewport, ask for the page before the oldest resident message. The list keeps
+    /// its anchor when the page is spliced in above it; a page that adds nothing visible is
+    /// followed by the next one on the following frame.
+    fn demand_older(&mut self, window: &mut Window) {
+        const NEAR_TOP_VIEWPORTS: f32 = 1.5;
+        let Some(id) = self.selected_session() else {
+            return;
+        };
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        if !live.has_older(&id) {
+            return;
+        }
+        let list = &self.timeline.list;
+        let height = f32::from(list.viewport_bounds().size.height);
+        if height <= 0.0 {
+            // Not laid out yet: look again once it is.
+            window.request_animation_frame();
+            return;
+        }
+        let top = -f32::from(list.scroll_px_offset_for_scrollbar().y);
+        if (top - self.older_scroll_seen).abs() > 0.5 {
+            self.older_scroll_seen = top;
+            live.retry_older();
+        }
+        let max = f32::from(list.max_offset_for_scrollbar().y);
+        if top < height * NEAR_TOP_VIEWPORTS || max <= 1.0 {
+            live.load_older(&id);
+        }
+    }
+
     /// "Scroll to bottom": follow the tail again (`resumeToLatest`).
     pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
         self.timeline
@@ -2246,6 +2282,24 @@ impl Shell {
     }
 
     /// Open or close a turn's activity rail.
+    /// The history gate's buttons.
+    pub fn reveal_older_turns(&mut self, folded: usize, all: bool, cx: &mut Context<Self>) {
+        self.timeline.reveal_older(folded, all);
+        cx.notify();
+    }
+
+    /// A turn's "Load earlier activity".
+    pub fn reveal_tools(&mut self, turn_id: &str, cx: &mut Context<Self>) {
+        self.timeline.reveal_tools(turn_id);
+        cx.notify();
+    }
+
+    /// A turn's "Load earlier response" / "Load full response".
+    pub fn reveal_assistants(&mut self, turn_id: &str, all: bool, cx: &mut Context<Self>) {
+        self.timeline.reveal_assistants(turn_id, all);
+        cx.notify();
+    }
+
     pub fn toggle_turn(&mut self, turn_id: &str, cx: &mut Context<Self>) {
         self.timeline.toggle(turn_id);
         cx.notify();
@@ -2707,6 +2761,10 @@ impl Render for Shell {
             } else {
                 cx.notify();
             }
+        }
+
+        if show_list {
+            self.demand_older(window);
         }
 
         let jump = self.jump_button(window, cx);

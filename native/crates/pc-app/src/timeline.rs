@@ -183,7 +183,24 @@ impl BlockItem {
 fn same_item(a: &Item, old_rows: &[Row], b: &Item, new_rows: &[Row]) -> bool {
     match (a, b) {
         (Item::Top, Item::Top) | (Item::Bottom, Item::Bottom) => true,
-        (Item::Row(x), Item::Row(y)) => old_rows.get(*x) == new_rows.get(*y),
+        (Item::Row(x), Item::Row(y)) => match (old_rows.get(*x), new_rows.get(*y)) {
+            // The gate shows no count, only whether "Load all history" is offered: an older page
+            // folding in more turns leaves it (and the scroll position) alone.
+            (
+                Some(Row {
+                    kind: RowKind::HistoryGate { turn_ids: a },
+                    ..
+                }),
+                Some(Row {
+                    kind: RowKind::HistoryGate { turn_ids: b },
+                    ..
+                }),
+            ) => {
+                let batch = pc_timeline::disclosure::HISTORY_FOLD_REVEAL_BATCH;
+                (a.len() > batch) == (b.len() > batch)
+            }
+            (a, b) => a == b,
+        },
         (Item::End(x), Item::End(y)) => match (old_rows.get(*x), new_rows.get(*y)) {
             (Some(r), Some(s)) => match (&r.kind, &s.kind) {
                 (RowKind::Assistant(p), RowKind::Assistant(q)) => {
@@ -340,6 +357,37 @@ impl TimelineState {
         }
     }
 
+    /// `loadOlderHistory` / `loadAllHistory`: unfold the next two folded turns, or all of them.
+    pub fn reveal_older(&mut self, folded: usize, all: bool) {
+        let views = &mut self.views;
+        views.revealed_older_turns = if all {
+            views.revealed_older_turns + folded
+        } else {
+            pc_timeline::disclosure::next_revealed_older_count(views.revealed_older_turns, folded)
+        };
+        self.generation += 1;
+    }
+
+    /// "Load earlier activity": 40 more of a turn's tools.
+    pub fn reveal_tools(&mut self, turn_id: &str) {
+        if let Some(view) = self.views.turns.get_mut(turn_id) {
+            view.visible_tools += pc_timeline::disclosure::ACTIVITY_LOAD_BATCH_SIZE;
+            self.generation += 1;
+        }
+    }
+
+    /// `loadEarlier` / `loadAll` of a turn's deferred assistant messages.
+    pub fn reveal_assistants(&mut self, turn_id: &str, all: bool) {
+        if let Some(view) = self.views.turns.get_mut(turn_id) {
+            view.revealed_assistants = if all {
+                usize::MAX / 2
+            } else {
+                view.revealed_assistants + pc_timeline::disclosure::ASSISTANT_MESSAGE_REVEAL_BATCH
+            };
+            self.generation += 1;
+        }
+    }
+
     pub fn toggle(&mut self, turn_id: &str) {
         if let Some(view) = self.views.turns.get_mut(turn_id) {
             view.disclosure.toggle();
@@ -386,7 +434,18 @@ impl TimelineState {
         if same_session {
             let (start, old_end, new_end) = changed_items(&self.items, &self.shown, &items, &rows);
             if start != old_end || start != new_end {
+                // Rows inserted under the top spacer (an older page) while the view starts in
+                // the spacer: the list would keep its offset and show the new rows. Anchor on
+                // the first old row instead, so what was on screen stays put.
+                let top = self.list.logical_scroll_top();
+                let prepend = start == 1 && old_end == 1 && top.item_ix == 0;
                 self.list.splice(start..old_end, new_end - start);
+                if prepend && !self.list.is_following_tail() {
+                    self.list.scroll_to(gpui_kit::ListOffset {
+                        item_ix: new_end,
+                        offset_in_item: px(0.),
+                    });
+                }
             }
         } else {
             self.list = ListState::new(items.len(), ListAlignment::Top, px(OVERDRAW));
@@ -405,8 +464,16 @@ impl TimelineState {
     /// Flatten rows into list items, reusing parsed Markdown whose text is unchanged.
     fn items_for(&mut self, rows: &[Row], t: &Transcript) -> Vec<Item> {
         let mut parsed = HashMap::with_capacity(self.parsed.len());
-        let mut items = vec![Item::Top];
-        for (ix, row) in rows.iter().enumerate() {
+        // The history gate sits above the column's top padding.
+        let gate = rows
+            .first()
+            .is_some_and(|r| matches!(r.kind, RowKind::HistoryGate { .. }));
+        let mut items = if gate {
+            vec![Item::Row(0), Item::Top]
+        } else {
+            vec![Item::Top]
+        };
+        for (ix, row) in rows.iter().enumerate().skip(usize::from(gate)) {
             let RowKind::Assistant(a) = &row.kind else {
                 items.push(Item::Row(ix));
                 continue;
@@ -536,20 +603,54 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
                 .mb(px(4.))
                 .child(header(row, status, *toggle, cx))
                 .into_any_element(),
-            RowKind::Rail { items, .. } => column()
-                .child(rail(items, t, now, scale, cx))
-                .into_any_element(),
+            RowKind::Rail {
+                items,
+                hidden_tools,
+                ..
+            } => {
+                let turn = row.turn_id.clone().unwrap_or_default();
+                let more = (*hidden_tools > 0).then(|| {
+                    pc_ui::Button::new(
+                        SharedString::from(format!("load-earlier-activity-{turn}")),
+                        "Load earlier activity",
+                    )
+                    .variant(pc_ui::ButtonVariant::Ghost)
+                    .size(pc_ui::ButtonSize::Xs)
+                    .pad_x(6.)
+                    .muted()
+                    .on_click(cx.listener(move |this, _, _, cx| this.reveal_tools(&turn, cx)))
+                });
+                column()
+                    .child(rail(items, more, t, now, scale, cx))
+                    .into_any_element()
+            }
             // Drawn as `Item::Block`s and an `Item::End`.
             RowKind::Assistant(_) => div().into_any_element(),
             RowKind::Notice(notice) => column()
                 .child(muted_line(format!("{notice:?}"), cx))
                 .into_any_element(),
-            RowKind::LoadEarlierResponse { hidden, .. } => column()
-                .child(muted_line(format!("Load earlier response ({hidden})"), cx))
-                .into_any_element(),
-            RowKind::HistoryGate { turn_ids } => column()
-                .child(muted_line(format!("{} earlier turns", turn_ids.len()), cx))
-                .into_any_element(),
+            RowKind::LoadEarlierResponse { load_all, .. } => {
+                let turn = row.turn_id.clone().unwrap_or_default();
+                let all_turn = turn.clone();
+                load_buttons(
+                    ("load-earlier-response", "Load earlier response"),
+                    load_all.then_some(("load-full-response", "Load full response")),
+                    12.,
+                    cx.listener(move |this, _, _, cx| this.reveal_assistants(&turn, false, cx)),
+                    cx.listener(move |this, _, _, cx| this.reveal_assistants(&all_turn, true, cx)),
+                )
+            }
+            RowKind::HistoryGate { turn_ids } => {
+                let folded = turn_ids.len();
+                load_buttons(
+                    ("load-older-history", "Load older history"),
+                    (folded > pc_timeline::disclosure::HISTORY_FOLD_REVEAL_BATCH)
+                        .then_some(("load-all-history", "Load all history")),
+                    16.,
+                    cx.listener(move |this, _, _, cx| this.reveal_older_turns(folded, false, cx)),
+                    cx.listener(move |this, _, _, cx| this.reveal_older_turns(folded, true, cx)),
+                )
+            }
             RowKind::Ungrouped(pc_timeline::Ungrouped::Bash(bash)) => column()
                 .child(bash_row(&row.key, bash, t, bash_scroll, cx))
                 .into_any_element(),
@@ -725,6 +826,46 @@ fn bash_row(
             )
         })
         .children(note)
+}
+
+type Click = Box<dyn Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut App) + 'static>;
+
+/// `FoldedHistoryGate` and `TurnAssistantBlock`'s deferral: a secondary "load earlier" button
+/// with the history icon and, for a long backlog, a ghost "load all" one (its
+/// `text-[var(--surface-mutedForeground)]` names no variable, so it stays foreground); centred,
+/// `py-4` / `py-3`. Their `rounded-full` loses to the squircle radius.
+fn load_buttons(
+    (id, label): (&'static str, &'static str),
+    all: Option<(&'static str, &'static str)>,
+    pad_y: f32,
+    on_more: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut App) + 'static,
+    on_all: impl Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut App) + 'static,
+) -> AnyElement {
+    use pc_ui::text_button::{Button, Variant};
+    let on_all: Click = Box::new(on_all);
+    column()
+        .py(px(pad_y))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .child(
+            Button::new(id, label)
+                .variant(Variant::Secondary)
+                .icon("history")
+                .icon_size(14.)
+                .on_click(on_more),
+        )
+        .when_some(all, move |d, (id, label)| {
+            d.child(
+                Button::new(id, label)
+                    .variant(Variant::Ghost)
+                    .pad_x(14.)
+                    .on_click(on_all),
+            )
+        })
+        .into_any_element()
 }
 
 fn column() -> gpui_kit::Div {
@@ -943,8 +1084,17 @@ fn header(row: &Row, status: &HeaderStatus, toggle: RailToggle, cx: &Context<She
 }
 
 /// The open activity rail: an 18 px gutter with a 1 px rule, items `space-y-1`.
-fn rail(items: &[RailItem], t: &Transcript, now: Ms, scale: f32, cx: &App) -> impl IntoElement {
+/// `more`: "Load earlier activity" above the list (`-ml-1.5 mb-0.5`), when tools are hidden.
+fn rail(
+    items: &[RailItem],
+    more: Option<pc_ui::Button>,
+    t: &Transcript,
+    now: Ms,
+    scale: f32,
+    cx: &App,
+) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
+    let more = more.map(|b| div().flex().ml(px(-6.)).mb(px(2.)).child(b));
     let mut col = div().flex().flex_col().gap_1().w_full().min_w_0();
     for item in items {
         let el: AnyElement = match item {
@@ -987,6 +1137,7 @@ fn rail(items: &[RailItem], t: &Transcript, now: Ms, scale: f32, cx: &App) -> im
                 .w(px(1.))
                 .bg(p.c("border/70")),
         )
+        .children(more)
         .child(col)
 }
 
@@ -1464,6 +1615,28 @@ mod tests {
         let old = blocks("A\n\nB");
         let new = blocks("# A\n\nB");
         assert_eq!(changed_items(&old, &[], &new, &[]), (1, 3, 3));
+    }
+
+    #[test]
+    fn an_older_page_folding_more_turns_leaves_the_gate_alone() {
+        let gate = |n: usize| Row {
+            key: "history-gate".into(),
+            turn_id: None,
+            kind: RowKind::HistoryGate {
+                turn_ids: (0..n).map(|i| i.to_string()).collect(),
+            },
+        };
+        let items = vec![Item::Row(0), Item::Top, Item::Bottom];
+        // 25 folded turns become 67: nothing to splice.
+        assert_eq!(
+            changed_items(&items, &[gate(25)], &items, &[gate(67)]),
+            (3, 3, 3)
+        );
+        // Two folded turns become three: "Load all history" appears.
+        assert_eq!(
+            changed_items(&items, &[gate(2)], &items, &[gate(3)]),
+            (0, 1, 1)
+        );
     }
 
     #[test]
