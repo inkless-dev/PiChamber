@@ -341,9 +341,13 @@ impl LocalServer {
         false
     }
 
-    /// Graceful stop: shutdown request, then SIGTERM (Unix), then kill.
-    pub fn stop(mut self, grace: Duration) {
+    /// Graceful stop: shutdown request, then SIGTERM (Unix), then kill. `requested` hears once
+    /// the shutdown request has been answered (or failed), so a quitting app can stop waiting.
+    pub fn stop(mut self, grace: Duration, requested_tx: Option<Sender<()>>) {
         if matches!(self.child.try_wait(), Ok(Some(_))) {
+            if let Some(tx) = requested_tx {
+                let _ = tx.send(());
+            }
             return;
         }
         let requested = self
@@ -356,6 +360,9 @@ impl LocalServer {
                 CallOptions::timeout(Duration::from_millis(1500)).no_retry(),
             )
             .is_ok();
+        if let Some(tx) = requested_tx {
+            let _ = tx.send(());
+        }
         if requested && self.wait_for_exit(grace) {
             return;
         }
@@ -410,7 +417,8 @@ const POLL: Duration = Duration::from_millis(500);
 
 /// Keeps a local server running until stopped.
 pub struct LocalSupervisor {
-    stop: Sender<()>,
+    /// A stop request, with an optional channel told once the server was asked to shut down.
+    stop: Sender<Option<Sender<()>>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -425,7 +433,7 @@ impl LocalSupervisor {
         config: LocalServerConfig,
         on_event: impl Fn(LocalEvent) + Send + 'static,
     ) -> Self {
-        let (stop, stop_rx) = channel::<()>();
+        let (stop, stop_rx) = channel::<Option<Sender<()>>>();
         let thread = std::thread::Builder::new()
             .name("pc-local-server".into())
             .spawn(move || {
@@ -441,8 +449,13 @@ impl LocalSupervisor {
                             });
                             let status = loop {
                                 match stop_rx.recv_timeout(POLL) {
-                                    Ok(()) | Err(RecvTimeoutError::Disconnected) => {
-                                        server.stop(Duration::from_secs(5));
+                                    Ok(ack) => {
+                                        server.stop(Duration::from_secs(5), ack);
+                                        on_event(LocalEvent::Stopped);
+                                        return;
+                                    }
+                                    Err(RecvTimeoutError::Disconnected) => {
+                                        server.stop(Duration::from_secs(5), None);
                                         on_event(LocalEvent::Stopped);
                                         return;
                                     }
@@ -478,7 +491,14 @@ impl LocalSupervisor {
                     failures += 1;
                     on_event(event);
                     match stop_rx.recv_timeout(retry_in) {
-                        Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                        Ok(ack) => {
+                            if let Some(ack) = ack {
+                                let _ = ack.send(());
+                            }
+                            on_event(LocalEvent::Stopped);
+                            return;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => {
                             on_event(LocalEvent::Stopped);
                             return;
                         }
@@ -498,8 +518,21 @@ impl LocalSupervisor {
         self.shutdown();
     }
 
+    /// Stop for an app that is quitting: ask the server to shut down, wait at most `wait` for
+    /// that request to be answered, and return without joining. The server finishes on its
+    /// own; if the app exits first it still goes (SIGTERM on Linux, the kill-on-close job on
+    /// Windows), so the window never waits on its shutdown.
+    pub fn stop_detached(mut self, wait: Duration) {
+        let (tx, rx) = channel();
+        if self.stop.send(Some(tx)).is_ok() {
+            let _ = rx.recv_timeout(wait);
+        }
+        // Dropping the handle detaches the thread.
+        self.thread.take();
+    }
+
     fn shutdown(&mut self) {
-        let _ = self.stop.send(());
+        let _ = self.stop.send(None);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

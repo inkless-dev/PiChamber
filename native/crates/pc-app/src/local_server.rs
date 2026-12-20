@@ -149,6 +149,14 @@ impl Local {
             s.stop();
         }
     }
+
+    /// The app is quitting: ask the server to stop, without holding the window open while it
+    /// does (see `LocalSupervisor::stop_detached`).
+    pub fn stop_for_quit(&mut self) {
+        if let Some(s) = self.supervisor.take() {
+            s.stop_detached(std::time::Duration::from_millis(300));
+        }
+    }
 }
 
 impl Drop for Local {

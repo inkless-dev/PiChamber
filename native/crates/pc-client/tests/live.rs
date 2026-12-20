@@ -390,7 +390,7 @@ fn live_local_spawn() {
     let pid = server.pid();
     // Stopping the server mid-stream: the drop is hidden for 2 s, then shown.
     let dropped = Instant::now();
-    server.stop(Duration::from_secs(5));
+    server.stop(Duration::from_secs(5), None);
     eprintln!("server stopped in {:?}", dropped.elapsed());
     pump.until(Duration::from_secs(10), |item| {
         matches!(

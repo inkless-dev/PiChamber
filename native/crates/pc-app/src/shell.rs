@@ -517,10 +517,10 @@ impl Shell {
         // Nothing selected until the server's sessions arrive (not the demo model's).
         self.model.selected_session = None;
         self.pending_session = session;
-        // Stop the child before the process exits (graceful shutdown, then signals).
+        // Ask the child to stop as the app quits; its shutdown does not hold the window open.
         self._quit = Some(cx.on_app_quit(|this, _| {
             if let Some(local) = this.local.as_mut() {
-                local.stop();
+                local.stop_for_quit();
             }
             async {}
         }));
