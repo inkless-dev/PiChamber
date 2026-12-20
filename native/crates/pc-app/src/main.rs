@@ -39,6 +39,7 @@ mod draft_view;
 mod draft_wiring;
 mod file_editor;
 mod file_icons;
+mod files_ops;
 mod files_panel;
 mod folder_cycle;
 mod frame_log;

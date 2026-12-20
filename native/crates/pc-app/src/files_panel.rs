@@ -255,6 +255,15 @@ impl Shell {
         cx.notify();
     }
 
+    /// List a folder again after an operation (`refreshDirectory`; the root resets the tree).
+    pub(crate) fn files_refresh_dir(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.files_panel.folder.as_deref() == Some(path.as_str()) {
+            self.files_refresh_root(cx);
+        } else {
+            self.files_load(path, true, cx);
+        }
+    }
+
     fn files_toggle_dir(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(root) = self.files_panel.folder.clone() else {
             return;
@@ -491,6 +500,18 @@ impl Shell {
                 )
             })
             .child(search);
+        toolbar = toolbar.child(tool("files-new", "add", "New file or folder").on_click(
+            cx.listener(|this, e: &gpui_kit::ClickEvent, _, cx| {
+                this.files_open_menu(
+                    crate::files_ops::FilesMenu {
+                        target: None,
+                        at: e.position(),
+                        from_right: true,
+                    },
+                    cx,
+                )
+            }),
+        ));
         if narrow {
             toolbar = toolbar.child(
                 tool("files-refresh", "refresh", "Refresh")
@@ -704,7 +725,56 @@ impl Shell {
                 let path = node.path.clone();
                 let hover = p.c("interactive-hover/40");
                 let selection = p.c("interactive-selection/70");
+                let group = SharedString::from(format!("files-group-{}", node.path));
+                let target = crate::files_ops::MenuTarget {
+                    path: node.path.clone(),
+                    name: node.name.clone(),
+                    is_dir: dir,
+                };
+                let (t1, t2) = (target.clone(), target);
+                let more = div()
+                    .absolute()
+                    .right(px(4.))
+                    .top(px(1.5))
+                    .invisible()
+                    .group_hover(group.clone(), |s| s.visible())
+                    .child(
+                        IconButton::new(
+                            SharedString::from(format!("files-more-{}", node.path)),
+                            "more-2-fill",
+                        )
+                        .size(24.)
+                        .icon_size(16.)
+                        .tooltip("File menu", Placement::new(Side::Bottom, 6.))
+                        .on_click(cx.listener(
+                            move |this, e: &gpui_kit::ClickEvent, _, cx| {
+                                this.files_open_menu(
+                                    crate::files_ops::FilesMenu {
+                                        target: Some(t1.clone()),
+                                        at: e.position(),
+                                        from_right: true,
+                                    },
+                                    cx,
+                                )
+                            },
+                        )),
+                    );
                 shell
+                    .group(group.clone())
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Right,
+                        cx.listener(move |this, e: &gpui_kit::MouseDownEvent, _, cx| {
+                            this.files_open_menu(
+                                crate::files_ops::FilesMenu {
+                                    target: Some(t2.clone()),
+                                    at: e.position,
+                                    from_right: false,
+                                },
+                                cx,
+                            );
+                            cx.stop_propagation();
+                        }),
+                    )
                     .child(
                         div()
                             .id(SharedString::from(format!("files-row-{}", node.path)))
@@ -735,8 +805,9 @@ impl Shell {
                                     .text_color(p.c("foreground"))
                                     .child(node.name.clone()),
                             )
-                            .children(mark),
+                            .child(div().group_hover(group, |s| s.invisible()).children(mark)),
                     )
+                    .child(more)
                     .into_any_element()
             }
         }

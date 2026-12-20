@@ -44,6 +44,8 @@ pub struct Shell {
     /// Every open file's editor, by path.
     pub(crate) open_files: std::collections::HashMap<String, crate::file_editor::OpenFile>,
     pub(crate) file_request: u64,
+    pub(crate) files_menu: Option<crate::files_ops::FilesMenu>,
+    pub(crate) files_dialog: Option<crate::files_ops::FilesDialog>,
     /// The transcript, focused by a click in it, scrolls with the keyboard.
     pub(crate) transcript_focus: FocusHandle,
     /// A keyboard scroll in flight.
@@ -278,6 +280,8 @@ impl Shell {
                 .unwrap_or_default(),
             open_files: Default::default(),
             file_request: 0,
+            files_menu: None,
+            files_dialog: None,
             transcript_focus: cx.focus_handle(),
             glide: None,
             sidebar_scroll: Default::default(),
@@ -3312,6 +3316,11 @@ impl Render for Shell {
                             this.close_history(cx);
                         } else if this.stashes.is_some() {
                             this.close_stashes(cx);
+                        } else if this.files_dialog.is_some() {
+                            this.files_close_dialog(cx);
+                        } else if this.files_menu.is_some() {
+                            this.files_menu = None;
+                            cx.notify();
                         } else if this.files_panel.confirm_close.is_some() {
                             this.files_panel.confirm_close = None;
                             cx.notify();
@@ -3425,6 +3434,8 @@ impl Render for Shell {
             .children(self.render_history(window, cx))
             .children(self.render_stashes(window, cx))
             .children(self.render_unsaved_dialog(cx))
+            .children(self.files_menu_overlay(cx))
+            .children(self.render_files_dialog(cx))
             .children(folder_menu)
             .children(branch_menu)
             .children(attach_menu)
