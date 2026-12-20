@@ -64,6 +64,11 @@ pub enum Reply {
         directory: String,
         result: Box<Result<pc_git::model::GitStatus, ClientError>>,
     },
+    GitBranches {
+        directory: String,
+        result: Box<Result<pc_git::model::GitBranches, ClientError>>,
+    },
+    Branch(Box<BranchReply>),
     DialogAnswer {
         ticket: pc_ext::ResponseTicket,
         result: Result<pc_ext::RespondOutcome, ClientError>,
@@ -127,6 +132,12 @@ pub struct Live {
     pub providers: Option<Vec<Provider>>,
     /// Git status per folder (the pending-changes bar).
     pub git: crate::git_changes::GitCache,
+    /// Each folder's last branch list (`useGitStore.branches`), and the folders with a load in
+    /// flight. A failed load keeps the previous list.
+    pub branches: std::collections::HashMap<String, pc_git::model::GitBranches>,
+    pub branches_loading: std::collections::HashSet<String>,
+    /// Finished draft branch steps (preflight and checkout); the shell drains them.
+    pub branch_replies: Vec<BranchReply>,
     /// The latest mention search answer: `(token, rows)`; failures keep the previous rows.
     pub mentions: Option<(u64, crate::composer_data::MentionRows)>,
     /// Failures to show as toasts, oldest first; the shell drains them.
@@ -184,6 +195,9 @@ impl Live {
             projects: Vec::new(),
             providers: None,
             git: Default::default(),
+            branches: Default::default(),
+            branches_loading: Default::default(),
+            branch_replies: Vec::new(),
             toggles: Default::default(),
             commands: std::collections::HashMap::new(),
             mentions: None,
@@ -587,6 +601,73 @@ impl Live {
         });
     }
 
+    /// Load (or reload) a folder's branches unless a load is already running.
+    pub fn load_branches(&mut self, directory: &str) {
+        use pc_git::GitHistoryApi;
+        if !self.branches_loading.insert(directory.to_string()) {
+            return;
+        }
+        let directory = directory.to_string();
+        self.fetch(move |h| {
+            let result = Box::new(h.git_branches(&directory));
+            Reply::GitBranches { directory, result }
+        });
+    }
+
+    /// `request`'s reads: the folder's branches and light status, for `draft_branch::preflight`.
+    pub fn branch_preflight(&mut self, intent: crate::draft_branch::BranchIntent) {
+        use pc_git::{GitApi, GitHistoryApi};
+        self.fetch(move |h| {
+            let result = h
+                .git_branches(&intent.directory)
+                .and_then(|b| h.git_status(&intent.directory, true).map(|s| (b, s)))
+                .map_err(|e| request_message(&e, "Failed to inspect the selected branch."));
+            Reply::Branch(Box::new(BranchReply::Preflight { intent, result }))
+        });
+    }
+
+    /// `confirm`'s git half: re-read the branches, check out when needed and verify; a failure
+    /// reads the branch again to classify it (`draft_branch::failure`).
+    pub fn branch_checkout(&mut self, pending: crate::draft_branch::Pending) {
+        use crate::draft_branch::{CheckoutPlan, failure, plan_checkout, verify_checkout};
+        use pc_git::GitHistoryApi;
+        self.fetch(move |h| {
+            let fallback = "Failed to check out the selected branch.";
+            let dir = pending.directory.clone();
+            // (message, terminal, BRANCH_CHANGED)
+            let fail = |e: &ClientError| {
+                let changed = e.code().is_some_and(|c| c.as_str() == "BRANCH_CHANGED");
+                (request_message(e, fallback), false, changed)
+            };
+            let run = || -> Result<(), (String, bool, bool)> {
+                let latest = h.git_branches(&dir).map_err(|e| fail(&e))?;
+                match plan_checkout(&pending, &latest) {
+                    CheckoutPlan::Skip => Ok(()),
+                    CheckoutPlan::Terminal(message) => Err((message, true, false)),
+                    CheckoutPlan::Checkout { expected_current } => {
+                        let options = pc_git::CheckoutOptions {
+                            expected_current: Some(expected_current),
+                            local_only: true,
+                        };
+                        let result = h
+                            .git_checkout(&dir, &pending.branch, &options)
+                            .map_err(|e| fail(&e))?;
+                        verify_checkout(&pending, result.current_branch.as_deref())
+                            .map_err(|m| (m, true, false))
+                    }
+                }
+            };
+            let outcome = run().map_err(|(message, terminal, changed)| {
+                let after = h.git_branches(&dir).ok().map(|b| {
+                    let current = b.current.trim();
+                    (!current.is_empty()).then(|| current.to_string())
+                });
+                failure(&pending, &message, terminal, changed, after)
+            });
+            Reply::Branch(Box::new(BranchReply::Checkout { pending, outcome }))
+        });
+    }
+
     /// Stop the session's running shell command (`abortShellCommand`).
     pub fn abort_bash(&mut self, session_id: &str) {
         let id = session_id.to_string();
@@ -822,6 +903,26 @@ impl Live {
                 {
                     self.fetch_git_status(&directory);
                 }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::GitBranches { directory, result } => {
+                self.branches_loading.remove(&directory);
+                match *result {
+                    Ok(branches) => {
+                        self.branches.insert(directory, branches);
+                    }
+                    Err(e) => log::warn!("git branches {directory}: {e}"),
+                }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
+            Reply::Branch(reply) => {
+                self.branch_replies.push(*reply);
                 Changes {
                     catalog_changed: true,
                     ..Changes::default()
@@ -1122,6 +1223,39 @@ impl Live {
 pub struct LoadFailure {
     pub code: Option<pc_protocol::enums::ErrorCode>,
     pub reason: Option<String>,
+}
+
+/// A draft branch step's result.
+#[derive(Debug)]
+pub enum BranchReply {
+    /// The preflight reads, or the error to toast.
+    Preflight {
+        intent: crate::draft_branch::BranchIntent,
+        result: Result<(pc_git::GitBranches, pc_git::GitStatus), String>,
+    },
+    /// The checkout for this dialog state: done, or the dialog to show with the error.
+    Checkout {
+        pending: crate::draft_branch::Pending,
+        outcome: Result<(), crate::draft_branch::Pending>,
+    },
+}
+
+/// An error's own message (`error.message`), or `fallback` when it has none.
+fn request_message(e: &ClientError, fallback: &str) -> String {
+    match e {
+        ClientError::Server {
+            message: Some(m), ..
+        } if !m.trim().is_empty() => m.clone(),
+        ClientError::Server { .. } => send_error_message(e).unwrap_or_else(|| fallback.into()),
+        other => {
+            let text = other.to_string();
+            if text.trim().is_empty() {
+                fallback.into()
+            } else {
+                text
+            }
+        }
+    }
 }
 
 /// A draft create's outcome: the session and its first send, or why it failed.

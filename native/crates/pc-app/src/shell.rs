@@ -228,6 +228,34 @@ impl Shell {
         )
     }
 
+    /// `shellRunsWithoutModel`: a shell command in an open session (a draft's first send needs
+    /// a model either way).
+    fn shell_runs_without_model(&self) -> bool {
+        self.input_mode().is_shell() && self.selected_session().is_some() && !self.draft_open()
+    }
+
+    /// `currentProviderId && currentModelId`: the composer's model, which the catalog lists
+    /// once it has loaded (an unlisted model reads "Select model").
+    fn model_selected(&self) -> bool {
+        let Some(key) = self.composer_key() else {
+            return false;
+        };
+        let (model, thinking) = self.committed(&key);
+        let Some(live) = self.live.as_ref() else {
+            return false;
+        };
+        let providers = live.providers.as_deref().unwrap_or(&[]);
+        let e = self
+            .controls
+            .choices
+            .effective(&key, model.as_ref(), thinking.as_ref(), providers);
+        match (&e.model, &live.providers) {
+            (None, _) => false,
+            (Some(m), Some(_)) => selection::find(providers, m).is_some(),
+            (Some(_), None) => true,
+        }
+    }
+
     /// What the composer's controls show for the open session.
     pub fn controls_view(&mut self, cx: &gpui_kit::App) -> Option<crate::model_controls::View> {
         let id = self.composer_key()?;
@@ -524,17 +552,21 @@ impl Shell {
             .find(|p| p.directory.trim_end_matches('/') == directory.trim_end_matches('/'))
     }
 
-    /// The draft folder's branch when it is a repository (`selectedDraftBranchLabel`).
+    /// The draft folder's branch when it is a repository (`selectedDraftBranchLabel`): the
+    /// picked branch, else the checked-out one.
     fn draft_branch(&self) -> Option<String> {
-        let directory = &self.draft.as_ref()?.directory;
-        let status = self.live.as_ref()?.git.status(directory)?;
+        let draft = self.draft.as_ref()?;
+        let status = self.live.as_ref()?.git.status(&draft.directory)?;
         if !status.is_repository() {
             return None;
         }
-        Some(match status.current() {
-            Some(b) if b != "HEAD" => b.to_string(),
-            _ => "Detached HEAD".to_string(),
-        })
+        Some(
+            draft
+                .branch
+                .clone()
+                .or_else(|| self.draft_current_branch())
+                .unwrap_or_else(|| "Detached HEAD".to_string()),
+        )
     }
 
     /// The header's crumbs for the draft: folder label and branch.
@@ -580,12 +612,27 @@ impl Shell {
     /// The folder select: open or close it.
     pub fn toggle_draft_folders(&mut self, cx: &mut Context<Self>) {
         self.draft_ui.folder_open = !self.draft_ui.folder_open;
+        self.draft_ui.branch_open = false;
+        cx.notify();
+    }
+
+    /// The branch select: open or close it; opening reloads the folder's branches.
+    pub fn toggle_draft_branches(&mut self, cx: &mut Context<Self>) {
+        self.draft_ui.branch_open = !self.draft_ui.branch_open;
+        self.draft_ui.folder_open = false;
+        if self.draft_ui.branch_open
+            && let Some(directory) = self.draft.as_ref().map(|d| d.directory.clone())
+            && let Some(live) = self.live.as_mut()
+        {
+            live.load_branches(&directory);
+        }
         cx.notify();
     }
 
     pub fn close_draft_menus(&mut self, cx: &mut Context<Self>) {
-        if self.draft_ui.folder_open {
+        if self.draft_ui.folder_open || self.draft_ui.branch_open {
             self.draft_ui.folder_open = false;
+            self.draft_ui.branch_open = false;
             cx.notify();
         }
     }
@@ -594,10 +641,239 @@ impl Shell {
     pub fn choose_draft_folder(&mut self, directory: String, cx: &mut Context<Self>) {
         self.draft_ui.folder_open = false;
         if let Some(draft) = self.draft.as_mut().filter(|d| !d.creating) {
+            if draft.directory != directory {
+                draft.branch = None;
+            }
             draft.directory = directory;
             self.changes_open = false;
         }
         cx.notify();
+    }
+
+    /// The draft's branch intent (`branchIntent`): its folder and the picked branch.
+    fn draft_branch_intent(&self) -> Option<crate::draft_branch::BranchIntent> {
+        let draft = self.draft.as_ref()?;
+        Some(crate::draft_branch::BranchIntent {
+            directory: draft.directory.clone(),
+            branch: draft.branch.clone()?,
+        })
+    }
+
+    /// `getActiveProjectSessions`: busy or retrying sessions in the folder or its project.
+    fn branch_active_sessions(&self, directory: &str) -> Vec<crate::draft_branch::ActiveSession> {
+        use crate::draft_branch::{
+            ActiveSession, normalize_path, owning_project_path, project_directories,
+            sort_active_sessions,
+        };
+        let Some(live) = self.live.as_ref() else {
+            return Vec::new();
+        };
+        let projects: Vec<(String, String)> = self
+            .model
+            .projects
+            .iter()
+            .map(|p| (p.id.clone(), p.directory.clone()))
+            .collect();
+        let selected = self.draft_project().map(|p| p.id.as_str());
+        let owner = owning_project_path(directory, &projects, selected);
+        // Native keeps no worktree list yet, so only the folder and its project count.
+        let directories = project_directories(directory, owner, &[]);
+        let mut sessions: Vec<ActiveSession> = live
+            .store
+            .catalog()
+            .entries()
+            .filter(|e| {
+                matches!(
+                    e.lifecycle,
+                    pc_sync::Lifecycle::Busy { .. } | pc_sync::Lifecycle::Retry(_)
+                )
+            })
+            .filter(|e| normalize_path(&e.directory).is_some_and(|d| directories.contains(&d)))
+            .map(|e| ActiveSession {
+                id: e.id.clone(),
+                title: e
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string),
+                directory: e.directory.clone(),
+            })
+            .collect();
+        sort_active_sessions(&mut sessions);
+        sessions
+    }
+
+    /// A preflight or checkout finished.
+    fn on_branch_reply(
+        &mut self,
+        reply: crate::live::BranchReply,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::draft_branch::{Preflight, receipt_matches};
+        match reply {
+            crate::live::BranchReply::Preflight { intent, result } => {
+                if let Some(draft) = self.draft.as_mut() {
+                    draft.preflighting = false;
+                }
+                // The draft moved on while the reads ran.
+                if !receipt_matches(self.draft_branch_intent().as_ref(), Some(&intent)) {
+                    return;
+                }
+                let (branches, status) = match result {
+                    Ok(reads) => reads,
+                    Err(message) => {
+                        self.toast(crate::toast::ToastKind::Error, &message, None, cx);
+                        return;
+                    }
+                };
+                let label = self.draft_project().map(|p| p.label.clone());
+                let sessions = self.branch_active_sessions(&intent.directory);
+                match crate::draft_branch::preflight(
+                    &intent,
+                    &branches,
+                    &status,
+                    label.as_deref(),
+                    sessions,
+                ) {
+                    Preflight::Ready => {
+                        if let Some(draft) = self.draft.as_mut() {
+                            draft.receipt = Some(intent);
+                        }
+                        self.submit(window, cx);
+                    }
+                    Preflight::Toast(message) => {
+                        if let Some(live) = self.live.as_mut() {
+                            live.load_branches(&intent.directory);
+                        }
+                        self.toast(crate::toast::ToastKind::Error, &message, None, cx);
+                    }
+                    Preflight::Confirm(pending) => self.draft_ui.checkout = Some(pending),
+                }
+            }
+            crate::live::BranchReply::Checkout { pending, outcome } => {
+                let current = self.draft_ui.checkout.as_ref().is_some_and(|p| {
+                    p.is_checking()
+                        && p.directory == pending.directory
+                        && p.branch == pending.branch
+                });
+                if !current {
+                    return;
+                }
+                // `refreshAfterCheckout`.
+                if let Some(live) = self.live.as_mut() {
+                    live.ensure_git_status(&pending.directory, true);
+                    live.load_branches(&pending.directory);
+                }
+                match outcome {
+                    Ok(()) => {
+                        self.draft_ui.checkout = None;
+                        if let Some(draft) = self.draft.as_mut() {
+                            draft.receipt = Some(crate::draft_branch::BranchIntent {
+                                directory: pending.directory,
+                                branch: pending.branch,
+                            });
+                        }
+                        self.submit(window, cx);
+                    }
+                    Err(failed) => self.draft_ui.checkout = Some(failed),
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// The dialog's confirm: re-check the target and the active sessions, then check out.
+    pub fn confirm_branch_checkout(&mut self, cx: &mut Context<Self>) {
+        use crate::draft_branch::{begin_checking, can_confirm, failure, receipt_matches};
+        let Some(pending) = self.draft_ui.checkout.clone() else {
+            return;
+        };
+        if !can_confirm(&pending) {
+            return;
+        }
+        let intent = crate::draft_branch::BranchIntent {
+            directory: pending.directory.clone(),
+            branch: pending.branch.clone(),
+        };
+        if !self.draft_open()
+            || !receipt_matches(self.draft_branch_intent().as_ref(), Some(&intent))
+        {
+            self.draft_ui.checkout = Some(failure(
+                &pending,
+                "The draft target changed. Press Send again to review the branch.",
+                true,
+                false,
+                Some(None),
+            ));
+            cx.notify();
+            return;
+        }
+        let latest = self.branch_active_sessions(&pending.directory);
+        if let Some(review) = crate::draft_branch::review_active_sessions(&pending, latest) {
+            self.draft_ui.checkout = Some(review);
+            cx.notify();
+            return;
+        }
+        let checking = begin_checking(&pending);
+        if let Some(live) = self.live.as_mut() {
+            live.branch_checkout(checking.clone());
+        }
+        self.draft_ui.checkout = Some(checking);
+        cx.notify();
+    }
+
+    /// Cancel or Close: drop the dialog (a checkout in flight finishes unseen).
+    pub fn cancel_branch_checkout(&mut self, cx: &mut Context<Self>) {
+        if self.draft_ui.checkout.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// `handleDraftBranchChange`: the draft will check this branch out before its first send;
+    /// picking the current branch drops the intent.
+    pub fn choose_draft_branch(&mut self, branch: String, cx: &mut Context<Self>) {
+        self.draft_ui.branch_open = false;
+        let current = self.draft_current_branch();
+        if let Some(draft) = self.draft.as_mut().filter(|d| !d.creating) {
+            let branch = branch.trim().to_string();
+            if !branch.is_empty() && !branch.starts_with("remotes/") {
+                draft.branch = (current.as_deref() != Some(branch.as_str())).then_some(branch);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The draft folder's checked-out branch (`currentBranch`), from its git status.
+    fn draft_current_branch(&self) -> Option<String> {
+        let directory = &self.draft.as_ref()?.directory;
+        let status = self.live.as_ref()?.git.status(directory)?;
+        status
+            .current()
+            .filter(|b| *b != "HEAD")
+            .map(str::to_string)
+    }
+
+    /// The branch select's popup: the folder's local branches, the shown one selected.
+    fn draft_branch_menu(&self, cx: &Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let directory = &self.draft.as_ref()?.directory;
+        let live = self.live.as_ref()?;
+        let selected = self.draft_branch();
+        let all = live
+            .branches
+            .get(directory)
+            .map(|b| b.all.as_slice())
+            .unwrap_or_default();
+        let options = crate::draft::branch_options(all, selected.as_deref());
+        let loading = live.branches_loading.contains(directory) && all.is_empty();
+        Some(crate::draft_view::branch_menu(
+            options,
+            selected.as_deref(),
+            loading,
+            &self.draft_ui,
+            cx,
+        ))
     }
 
     /// The folder select's options: "Don't work in a folder", then every project.
@@ -758,11 +1034,15 @@ impl Shell {
         }
         let notices = std::mem::take(&mut live.notices);
         let created = std::mem::take(&mut live.created);
+        let branch_replies = std::mem::take(&mut live.branch_replies);
         for notice in notices {
             self.show_notice(notice, window, cx);
         }
         for c in created {
             self.on_created(c, window, cx);
+        }
+        for reply in branch_replies {
+            self.on_branch_reply(reply, window, cx);
         }
         let Some(live) = self.live.as_mut() else {
             return;
@@ -1085,7 +1365,9 @@ impl Shell {
         let target = self.live.is_some()
             && (self.selected_session().is_some()
                 || (self.draft_open() && self.draft.as_ref().is_some_and(|d| !d.creating)));
-        target && !self.composer.read(cx).value().trim().is_empty()
+        target
+            && !self.composer.read(cx).value().trim().is_empty()
+            && (self.model_selected() || self.shell_runs_without_model())
     }
 
     /// The open session's lifecycle, if it is resident.
@@ -1155,7 +1437,31 @@ impl Shell {
         if text.is_empty() || self.session_in_use() {
             return;
         }
+        if !self.model_selected() && !self.shell_runs_without_model() {
+            self.toast(
+                crate::toast::ToastKind::Error,
+                "Select a provider and model before sending a message.",
+                None,
+                cx,
+            );
+            return;
+        }
         if self.draft_open() {
+            // `useDraftBranchCheckout`: a picked branch is checked out (after the preflight and,
+            // when it changes anything, the dialog) before the session is created.
+            if let Some(intent) = self.draft_branch_intent()
+                && let Some(draft) = self.draft.as_mut()
+                && !crate::draft_branch::receipt_matches(Some(&intent), draft.receipt.as_ref())
+            {
+                if self.draft_ui.checkout.is_none()
+                    && !draft.preflighting
+                    && let Some(live) = self.live.as_mut()
+                {
+                    draft.preflighting = true;
+                    live.branch_preflight(intent);
+                }
+                return;
+            }
             let first = match self.input_mode() {
                 crate::input_mode::InputMode::Shell {
                     exclude_from_context,
@@ -1898,6 +2204,14 @@ impl Render for Shell {
         let folder_menu = (draft_open && self.draft_ui.folder_open).then(|| {
             crate::draft_view::folder_menu(self.draft_folder_options(), &self.draft_ui, cx)
         });
+        let checkout_dialog = self
+            .draft_ui
+            .checkout
+            .as_ref()
+            .map(|p| crate::draft_view::checkout_dialog(p, cx));
+        let branch_menu = (draft_open && self.draft_ui.branch_open)
+            .then(|| self.draft_branch_menu(cx))
+            .flatten();
         let dialog = self
             .delete_confirm
             .as_ref()
@@ -1907,6 +2221,8 @@ impl Render for Shell {
             .child(main)
             .children(overlay)
             .children(folder_menu)
+            .children(branch_menu)
+            .children(checkout_dialog)
             .children(dialog)
             .children(toaster);
         chrome::frame(root.into_any_element(), window, cx)

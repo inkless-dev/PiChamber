@@ -36,6 +36,8 @@ pub enum Size {
     Xs,
     /// `h-8 gap-1.5 px-2.5`, `px-2` with an icon; `typography-ui-label`.
     Sm,
+    /// `h-9 px-3.5`, `px-3` with an icon; the base `gap-2 rounded-[10px]`.
+    Default,
 }
 
 #[derive(IntoElement)]
@@ -177,6 +179,14 @@ impl RenderOnce for Button {
                 6.,
                 if self.icon.is_some() { 8. } else { 10. },
                 9.,
+                Typo::UiLabel,
+                16.,
+            ),
+            Size::Default => (
+                36.,
+                8.,
+                if self.icon.is_some() { 12. } else { 14. },
+                10.,
                 Typo::UiLabel,
                 16.,
             ),

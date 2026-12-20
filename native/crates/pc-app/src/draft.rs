@@ -16,6 +16,14 @@ pub struct Draft {
     pub directory: String,
     /// A create is in flight; further sends wait for it.
     pub creating: bool,
+    /// The branch picked in the branch select (`branchIntent.branch`); `None` keeps the
+    /// folder's current branch. Moving to another folder clears it.
+    pub branch: Option<String>,
+    /// The checkout that intent was confirmed by (`getReceipt`); a different intent does not
+    /// match it.
+    pub receipt: Option<crate::draft_branch::Receipt>,
+    /// The preflight reads are in flight; another send waits.
+    pub preflighting: bool,
 }
 
 impl Draft {
@@ -27,8 +35,28 @@ impl Draft {
                 .unwrap_or(GLOBAL_SESSION_DIRECTORY)
                 .to_string(),
             creating: false,
+            branch: None,
+            receipt: None,
+            preflighting: false,
         }
     }
+}
+
+/// `buildLocalDraftBranchOptions`: local branches, sorted, plus the picked one if the list
+/// lacks it.
+pub fn branch_options(all: &[String], selected: Option<&str>) -> Vec<String> {
+    let mut options: Vec<String> = all
+        .iter()
+        .filter(|b| !b.is_empty() && !b.starts_with("remotes/"))
+        .cloned()
+        .collect();
+    options.sort_by(|a, b| pc_git::collate::locale_cmp(a, b));
+    if let Some(selected) = selected
+        && !options.iter().any(|o| o == selected)
+    {
+        options.push(selected.to_string());
+    }
+    options
 }
 
 /// What the first send does once the session exists.
@@ -233,6 +261,17 @@ mod tests {
         assert_eq!(Draft::new(Some("/repo")).directory, "/repo");
         assert_eq!(Draft::new(None).directory, "~");
         assert_eq!(Draft::new(Some("")).directory, "~");
+    }
+
+    #[test]
+    fn branch_options_list_local_branches_and_keep_the_pick() {
+        let all = ["main", "remotes/origin/main", "feature/a", ""].map(String::from);
+        assert_eq!(branch_options(&all, None), ["feature/a", "main"]);
+        assert_eq!(
+            branch_options(&all, Some("gone")),
+            ["feature/a", "main", "gone"]
+        );
+        assert_eq!(branch_options(&all, Some("main")), ["feature/a", "main"]);
     }
 
     #[test]

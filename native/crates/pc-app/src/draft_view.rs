@@ -18,6 +18,10 @@ use crate::shell::Shell;
 pub struct DraftUi {
     pub folder_open: bool,
     pub folder_anchor: Rc<Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
+    pub branch_open: bool,
+    pub branch_anchor: Rc<Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
+    /// The branch checkout dialog (`DraftBranchCheckoutDialog`'s state).
+    pub checkout: Option<crate::draft_branch::Pending>,
 }
 
 /// One folder the draft can target (`DraftTargetProject`): a project, or the server's home.
@@ -109,23 +113,28 @@ pub fn target_row(target: Target, ui: &DraftUi, cx: &Context<Shell>) -> AnyEleme
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_draft_folders(cx))),
         )
         .when_some(target.branch, |d, branch| {
-            d.child(select_trigger(
-                "draft-branch",
-                div()
-                    .flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .opacity(0.7)
-                            .child(Icon::new("git-branch").size(14.).color(muted)),
-                    )
-                    .child(div().min_w_0().truncate().child(branch)),
-                true,
-                cx,
-            ))
+            d.child(
+                select_trigger(
+                    "draft-branch",
+                    div()
+                        .flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .opacity(0.7)
+                                .child(Icon::new("git-branch").size(14.).color(muted)),
+                        )
+                        .child(div().min_w_0().truncate().child(branch)),
+                    true,
+                    cx,
+                )
+                .relative()
+                .child(crate::model_controls::anchor_probe(&ui.branch_anchor))
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_draft_branches(cx))),
+            )
             .child(
                 div().flex_none().child(
                     pc_ui::Button::new("draft-worktree", "New worktree")
@@ -189,57 +198,71 @@ fn folder_label(
         .child(div().truncate().child(label))
 }
 
-/// The folder select's popup (`SelectContent className="w-max min-w-48"`), centred 4 px below
-/// its trigger: one `SelectItem` per folder, the current one selected and checked.
-pub fn folder_menu(options: Vec<FolderOption>, ui: &DraftUi, cx: &Context<Shell>) -> AnyElement {
+/// A `SelectItem`: `py-1.5 pl-2 pr-8 rounded-lg`, hover-tinted, the selected one filled with
+/// the selection colour and checked at `right-2`.
+fn select_item(
+    id: (&'static str, usize),
+    selected: bool,
+    content: gpui_kit::Div,
+    on_click: impl Fn(&mut Shell, &mut Context<Shell>) + 'static,
+    cx: &Context<Shell>,
+) -> gpui_kit::Stateful<gpui_kit::Div> {
+    let p = &Ui::get(cx).palette;
+    let hover = p.c("interactive-hover");
+    let muted = p.c("muted-foreground");
+    div()
+        .id(id)
+        .relative()
+        .flex()
+        .w_full()
+        .items_center()
+        .gap_2()
+        .py(px(6.))
+        .pl_2()
+        .pr(px(32.))
+        .rounded(px(9.))
+        .cursor_pointer()
+        .typo(Typo::UiLabel)
+        .when(selected, |d| d.bg(p.c("interactive-selection")))
+        .when(!selected, |d| d.hover(move |s| s.bg(hover)))
+        .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
+        .child(content)
+        .when(selected, |d| {
+            // `absolute right-2 size-3.5`, the 16 px check centred in it.
+            d.child(
+                div()
+                    .absolute()
+                    .right(px(7.))
+                    .top_0()
+                    .bottom_0()
+                    .flex()
+                    .items_center()
+                    .child(Icon::new("check").size(16.).color(muted)),
+            )
+        })
+}
+
+/// A select's popup (`SelectContent`, `w-max`, `p-1`) centred 4 px below its trigger like
+/// base-ui's popper, over a scrim that closes it.
+fn select_popup(
+    anchor: &Rc<Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
+    min_width: f32,
+    content: impl IntoIterator<Item = AnyElement>,
+    cx: &Context<Shell>,
+) -> AnyElement {
     use gpui_kit::{MouseButton, anchored, deferred, point};
     let p = Ui::get(cx).palette.clone();
-    let muted = p.c("muted-foreground");
-    let hover = p.c("interactive-hover");
-    let selection = p.c("interactive-selection");
-    let rows = options.into_iter().enumerate().map(|(i, o)| {
-        let directory = o.directory.clone();
-        div()
-            .id(("draft-folder-option", i))
-            .relative()
-            .flex()
-            .w_full()
-            .items_center()
-            .gap_2()
-            .py(px(6.))
-            .pl_2()
-            .pr(px(32.))
-            .rounded(px(9.))
-            .cursor_pointer()
-            .typo(Typo::UiLabel)
-            .when(o.selected, |d| d.bg(selection))
-            .when(!o.selected, |d| d.hover(move |s| s.bg(hover)))
-            .on_click(
-                cx.listener(move |this, _, _, cx| this.choose_draft_folder(directory.clone(), cx)),
-            )
-            // The item text box is 22 px (`ItemText` around the 20 px label).
-            .child(folder_label(o.project.as_ref(), None, muted).h(px(22.)))
-            .when(o.selected, |d| {
-                // `absolute right-2 size-3.5`, the 16 px check centred in it.
-                d.child(
-                    div()
-                        .absolute()
-                        .right(px(7.))
-                        .top(px(9.))
-                        .child(Icon::new("check").size(16.).color(muted)),
-                )
-            })
-    });
     let surface = pc_ui::popover::surface(&p, None)
-        .min_w(px(192.))
+        .min_w(px(min_width))
         .p_1()
         .flex()
         .flex_col()
         .occlude()
-        .children(rows);
+        .text_color(p.c("foreground"))
+        .children(content);
     let scrim = deferred(
         div()
-            .id("draft-folder-scrim")
+            .id("draft-select-scrim")
             .absolute()
             .top_0()
             .left_0()
@@ -253,7 +276,7 @@ pub fn folder_menu(options: Vec<FolderOption>, ui: &DraftUi, cx: &Context<Shell>
     .with_priority(1);
     // `data-[side=bottom]:translate-y-1` below the trigger's border box (the probe covers its
     // padding box), at whole pixels as base-ui places it.
-    let b = ui.folder_anchor.get();
+    let b = anchor.get();
     let popover = deferred(
         anchored()
             .position(point(
@@ -272,6 +295,223 @@ pub fn folder_menu(options: Vec<FolderOption>, ui: &DraftUi, cx: &Context<Shell>
         .size_full()
         .child(scrim)
         .child(popover)
+        .into_any_element()
+}
+
+/// The folder select's popup (`w-max min-w-48`): one item per folder, the current one selected.
+pub fn folder_menu(options: Vec<FolderOption>, ui: &DraftUi, cx: &Context<Shell>) -> AnyElement {
+    let muted = Ui::get(cx).palette.c("muted-foreground");
+    let rows = options.into_iter().enumerate().map(|(i, o)| {
+        let directory = o.directory.clone();
+        // The item text box is 22 px (`ItemText` around the 20 px label).
+        let label = folder_label(o.project.as_ref(), None, muted).h(px(22.));
+        select_item(
+            ("draft-folder-option", i),
+            o.selected,
+            label,
+            move |this, cx| this.choose_draft_folder(directory.clone(), cx),
+            cx,
+        )
+        .into_any_element()
+    });
+    select_popup(&ui.folder_anchor, 192., rows, cx)
+}
+
+/// The branch select's popup (`w-max min-w-56`): "Local branches" (or the loading line) over
+/// the folder's local branches.
+pub fn branch_menu(
+    options: Vec<String>,
+    selected: Option<&str>,
+    loading: bool,
+    ui: &DraftUi,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let muted = Ui::get(cx).palette.c("muted-foreground");
+    // `SelectLabel`: `px-2 py-1.5 typography-meta text-muted-foreground`.
+    let header = div()
+        .px_2()
+        .py(px(6.))
+        .typo(Typo::Meta)
+        .text_color(muted)
+        .child(if loading {
+            "Loading branches..."
+        } else {
+            "Local branches"
+        })
+        .into_any_element();
+    let rows = options.into_iter().enumerate().map(|(i, branch)| {
+        let is_selected = selected == Some(branch.as_str());
+        let label = div().whitespace_nowrap().child(branch.clone());
+        select_item(
+            ("draft-branch-option", i),
+            is_selected,
+            label,
+            move |this, cx| this.choose_draft_branch(branch.clone(), cx),
+            cx,
+        )
+        .into_any_element()
+    });
+    select_popup(
+        &ui.branch_anchor,
+        224.,
+        std::iter::once(header).chain(rows),
+        cx,
+    )
+}
+
+/// `DraftBranchCheckoutDialog` (`DialogContent` without its close button, `max-w-md gap-5`):
+/// what the checkout changes, the other active sessions, uncommitted files, the error, and
+/// Cancel/Close with the confirm action.
+pub fn checkout_dialog(pending: &crate::draft_branch::Pending, cx: &Context<Shell>) -> AnyElement {
+    use pc_ui::{Button, ButtonSize, ButtonVariant};
+    let p = Ui::get(cx).palette.clone();
+    let checking = pending.is_checking();
+    let backdrop = gpui_kit::hsla(0., 0., 0., if p.dark { 0.4 } else { 0.25 });
+    let header = div()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(
+            div()
+                .text_size(px(14.))
+                .line_height(px(14.))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child(pending.title()),
+        )
+        .child(
+            div()
+                .typo(Typo::UiLabel)
+                .text_color(p.c("muted-foreground"))
+                .child(pending.description()),
+        );
+    let sessions = pending.active_sessions_heading().map(|heading| {
+        div()
+            .rounded(px(9.))
+            .border_1()
+            .border_color(p.c("status-warning-border"))
+            .bg(p.c("status-warning-background"))
+            .p_3()
+            .child(
+                div()
+                    .typo(Typo::UiLabel)
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .child(heading),
+            )
+            .child(
+                div()
+                    .mt_1()
+                    .typo(Typo::Meta)
+                    .text_color(p.c("muted-foreground"))
+                    .child(pending.interrupt_line()),
+            )
+            .child(
+                // `max-h-32 list-disc space-y-1 pl-5`.
+                div()
+                    .id("checkout-sessions")
+                    .mt_2()
+                    .max_h(px(128.))
+                    .overflow_y_scroll()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .typo(Typo::Meta)
+                    .children(pending.active_sessions.iter().map(|s| {
+                        div()
+                            .flex()
+                            .child(
+                                div()
+                                    .w(px(20.))
+                                    .flex_none()
+                                    .flex()
+                                    .justify_center()
+                                    .child("•"),
+                            )
+                            .child(div().min_w_0().child(s.label().to_string()))
+                    })),
+            )
+            .when_some(pending.sessions_changed_line(), |d, line| {
+                d.child(
+                    div()
+                        .mt_2()
+                        .typo(Typo::Meta)
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(p.c("status-warning"))
+                        .child(line),
+                )
+            })
+    });
+    let files = pending.changed_files_line().map(|line| {
+        div()
+            .typo(Typo::UiLabel)
+            .text_color(p.c("muted-foreground"))
+            .child(line)
+    });
+    let error = pending.error.clone().map(|e| {
+        div()
+            .typo(Typo::UiLabel)
+            .text_color(p.c("status-error"))
+            .child(e)
+    });
+    let footer = div()
+        .flex()
+        .justify_end()
+        .gap_2()
+        .child(
+            Button::new("checkout-cancel", pending.cancel_label())
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Default)
+                .disabled(checking)
+                .on_click(cx.listener(|this, _, _, cx| this.cancel_branch_checkout(cx))),
+        )
+        .when_some(pending.confirm_label(), |d, label| {
+            d.child(
+                Button::new("checkout-confirm", label)
+                    .size(ButtonSize::Default)
+                    .disabled(checking)
+                    .on_click(cx.listener(|this, _, _, cx| this.confirm_branch_checkout(cx))),
+            )
+        });
+    let card = div()
+        .id("checkout-dialog")
+        .w_full()
+        .max_w(px(448.))
+        .flex()
+        .flex_col()
+        .gap_5()
+        .p_6()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(p.c("border"))
+        .bg(p.c("background"))
+        .text_color(p.c("foreground"))
+        .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation()
+        })
+        .child(header)
+        .children(sessions)
+        .children(files)
+        .children(error)
+        .child(footer);
+    div()
+        .id("checkout-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(backdrop)
+        .flex()
+        .items_center()
+        .justify_center()
+        .p_4()
+        .occlude()
+        .on_mouse_down(
+            gpui_kit::MouseButton::Left,
+            cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if !checking {
+                    this.cancel_branch_checkout(cx);
+                }
+            }),
+        )
+        .child(card)
         .into_any_element()
 }
 

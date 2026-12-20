@@ -933,3 +933,22 @@ fn dismissing_an_answered_dialog_locally_survives_the_daemons_dismiss() {
     apply(&mut s, &[ev("extension.dialog", 4, dialog("r1b"))]);
     assert_eq!(dialog_ids(&s), ["r2", "r1b"]);
 }
+
+#[test]
+fn only_lifecycle_events_stub_a_catalog_row() {
+    // `lifecycleFromEvent`: a starting session's extension controls may carry the server's
+    // default folder, so they leave the row to the detail or the list.
+    let mut s = store();
+    let toggle = json!({"control": {"id": "plan", "kind": "toggle", "label": "Plan", "command": "c", "value": false}});
+    apply(&mut s, &[ev("extension.control", 1, toggle)]);
+    assert!(s.catalog().get(SID).is_none());
+    assert_eq!(t(&s).extensions().controls.len(), 1);
+    apply(
+        &mut s,
+        &[ev("session.lifecycle", 2, json!({"state": "busy"}))],
+    );
+    assert_eq!(
+        s.catalog().get(SID).map(|e| e.directory.as_str()),
+        Some("/work")
+    );
+}

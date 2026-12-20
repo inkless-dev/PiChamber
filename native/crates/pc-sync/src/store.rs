@@ -417,6 +417,17 @@ impl Store {
         {
             self.reconcile_echo(id, start);
         }
+        // `lifecycleFromEvent`: only these stub a catalog row for an unlisted session. Other
+        // events (an extension's controls published while the session starts) may carry the
+        // server's default folder, so they must not decide where the row lives.
+        if matches!(
+            envelope.event,
+            Event::SessionLifecycle(_) | Event::AssistantMessageStart(_) | Event::SessionError(_)
+        ) && !self.catalog.by_id.contains_key(id)
+        {
+            self.catalog.upsert_stub(id, header.directory);
+            changes.catalog_changed = true;
+        }
         let now = self.now();
         let t = self.transcript_for_event(&header, &mut changes);
         t.last_sequence = header.sequence as i64;
@@ -539,10 +550,6 @@ impl Store {
             }
             self.transcripts
                 .insert(id.to_owned(), Transcript::new(id, h.directory));
-            if !self.catalog.by_id.contains_key(id) {
-                self.catalog.upsert_stub(id, h.directory);
-                changes.catalog_changed = true;
-            }
         }
         self.transcripts.get_mut(id).expect("inserted above")
     }
@@ -564,6 +571,7 @@ impl Store {
             });
         }
         if (resident || lifecycle_bearing)
+            && self.catalog.by_id.contains_key(id)
             && self.catalog.mirror_lifecycle(id, h.directory, &t.lifecycle)
         {
             changes.catalog_changed = true;

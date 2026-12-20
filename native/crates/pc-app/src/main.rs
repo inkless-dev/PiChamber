@@ -21,6 +21,7 @@ mod composer_toggles;
 mod context_usage;
 mod dialog_dock;
 mod draft;
+mod draft_branch;
 mod draft_view;
 mod file_icons;
 mod frame_log;
