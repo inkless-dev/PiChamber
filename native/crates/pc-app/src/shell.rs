@@ -70,6 +70,11 @@ pub struct Shell {
     git_for: Option<String>,
     /// Mutating tools seen running in the open session (git refresh hints).
     tool_watch: crate::git_changes::ToolWatch,
+    /// The changed-files popover is open.
+    changes_open: bool,
+    /// Where the press that closed it from outside went down: the trigger's click from that
+    /// same press must not reopen it.
+    changes_closed_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
 }
 
 impl Shell {
@@ -181,6 +186,8 @@ impl Shell {
             placeholder_mode: Default::default(),
             git_for: None,
             tool_watch: Default::default(),
+            changes_open: false,
+            changes_closed_at: None,
         }
     }
 
@@ -781,11 +788,42 @@ impl Shell {
         cx.notify();
     }
 
-    /// The open session's folder's uncommitted changes, if any (`hasPendingChanges`).
-    fn changes_summary(&self) -> Option<crate::git_changes::Summary> {
-        let directory = self.git_for.as_deref()?;
-        let status = self.live.as_ref()?.git.status(directory)?;
-        crate::git_changes::summary(&crate::git_changes::changed_files(status))
+    /// The open session's folder's uncommitted changes (`hasPendingChanges` when any).
+    fn changed_files(&self) -> Vec<crate::git_changes::ChangedFile> {
+        self.git_for
+            .as_deref()
+            .and_then(|directory| self.live.as_ref()?.git.status(directory))
+            .map(crate::git_changes::changed_files)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn toggle_changes(
+        &mut self,
+        press: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        if press.is_some() && self.changes_closed_at.take() == press {
+            return;
+        }
+        self.changes_open = !self.changes_open;
+        cx.notify();
+    }
+
+    pub(crate) fn close_changes(&mut self, cx: &mut Context<Self>) {
+        self.close_changes_from(None, cx);
+    }
+
+    /// Close the popover; `press` is the outside press that did it.
+    pub(crate) fn close_changes_from(
+        &mut self,
+        press: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.changes_open {
+            self.changes_open = false;
+            self.changes_closed_at = press;
+            cx.notify();
+        }
     }
 
     fn can_send(&self, cx: &gpui_kit::App) -> bool {
@@ -1179,9 +1217,12 @@ impl Render for Shell {
                     let chips = self
                         .queue_view()
                         .map(|v| crate::queue_chips::render(&v, cx));
-                    let changes = self
-                        .changes_summary()
-                        .map(|s| crate::git_changes::bar(s, cx));
+                    let changes = crate::git_changes::bar(
+                        &self.changed_files(),
+                        self.changes_open,
+                        window.scale_factor(),
+                        cx,
+                    );
                     (dialog.is_some() || chips.is_some() || changes.is_some()).then(|| {
                         div()
                             .flex()

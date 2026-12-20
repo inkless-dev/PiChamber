@@ -5,6 +5,8 @@
 
 pub mod assets;
 pub mod button;
+mod file_icon_tables;
+pub mod file_icons;
 pub mod fonts;
 #[rustfmt::skip]
 mod icons_gen;
@@ -20,6 +22,7 @@ pub mod ui;
 
 pub use assets::Assets;
 pub use button::{IconButton, Tone};
+pub use file_icons::{file_type_icon_id, file_type_icon_ids, file_type_icon_svg};
 pub use icon::Icon;
 pub use palette::Palette;
 pub use project_icon::{IconImage, IconTone, ProjectIcon, classify_icon_tone};

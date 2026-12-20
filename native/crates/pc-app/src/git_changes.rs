@@ -188,34 +188,39 @@ impl ToolWatch {
 
 /// The bar's row (`mb-3 flex justify-between gap-2 pl-2 pr-1`) with the trigger at its end:
 /// branch icon, `N files changed`, `+added -removed`, and the chevron (`typography-meta`).
-pub fn bar(s: Summary, cx: &gpui_kit::Context<crate::shell::Shell>) -> gpui_kit::AnyElement {
+/// Pressing it toggles the changed-files popover above it.
+pub fn bar(
+    files: &[ChangedFile],
+    open: bool,
+    // The window scale factor (file-type icons rasterise at device pixels).
+    scale: f32,
+    cx: &gpui_kit::Context<crate::shell::Shell>,
+) -> Option<gpui_kit::AnyElement> {
     use gpui_kit::prelude::FluentBuilder;
-    use gpui_kit::{IntoElement, ParentElement, Styled, div, px};
+    use gpui_kit::{
+        InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px,
+    };
     use pc_ui::{Icon, Typo, TypoExt, Ui};
+    let s = summary(files)?;
     let p = &Ui::get(cx).palette;
     let muted = p.c("muted-foreground");
     let fg = p.c("foreground");
-    let stats = div()
-        .flex()
-        .flex_none()
-        .gap_1()
-        .when_some((s.added > 0).then_some(s.added), |d, n| {
-            d.child(
-                div()
-                    .text_color(p.c("status-success"))
-                    .child(format!("+{n}")),
-            )
-        })
-        .when_some((s.removed > 0).then_some(s.removed), |d, n| {
-            d.child(div().text_color(p.c("status-error")).child(format!("-{n}")))
-        });
     let trigger = div()
+        .id("changes-trigger")
         .flex()
         .min_w_0()
         .items_center()
         .gap_1()
+        .cursor_pointer()
         .typo(Typo::Meta)
         .text_color(fg)
+        .on_click(cx.listener(|this, event: &gpui_kit::ClickEvent, _, cx| {
+            let press = match event {
+                gpui_kit::ClickEvent::Mouse(m) => Some(m.down.position),
+                _ => None,
+            };
+            this.toggle_changes(press, cx)
+        }))
         .child(
             div()
                 .flex_none()
@@ -223,24 +228,178 @@ pub fn bar(s: Summary, cx: &gpui_kit::Context<crate::shell::Shell>) -> gpui_kit:
         )
         .child(div().flex_none().child(files_label(s.files)))
         .child(div().min_w_0().truncate().child("changed"))
-        .child(stats)
+        .child(stats(s.added, s.removed, p))
+        .child(
+            div().flex_none().child(
+                Icon::new(if open { "arrow-up-s" } else { "arrow-down-s" })
+                    .size(14.)
+                    .color(muted),
+            ),
+        );
+    Some(
+        div()
+            .mb_3()
+            .flex()
+            .w_full()
+            .min_w_0()
+            .items_center()
+            .justify_end()
+            .gap_2()
+            .pl_2()
+            .pr(px(4.))
+            .child(
+                div()
+                    .relative()
+                    .min_w_0()
+                    .child(trigger)
+                    .when(open, |d| d.child(popover(files, scale, cx))),
+            )
+            .into_any_element(),
+    )
+}
+
+/// `+A -R` in success / error, each only when non-zero.
+fn stats(added: u64, removed: u64, p: &pc_ui::Palette) -> gpui_kit::Div {
+    use gpui_kit::prelude::FluentBuilder;
+    use gpui_kit::{ParentElement, Styled, div};
+    div()
+        .flex()
+        .flex_none()
+        .gap_1()
+        .when(added > 0, |d| {
+            d.child(
+                div()
+                    .text_color(p.c("status-success"))
+                    .child(format!("+{added}")),
+            )
+        })
+        .when(removed > 0, |d| {
+            d.child(
+                div()
+                    .text_color(p.c("status-error"))
+                    .child(format!("-{removed}")),
+            )
+        })
+}
+
+/// `ChangedFilesList` in its popover (`changedFilesPopoverClassName`): `Changed files N`, then
+/// a row per file (icon, muted folder, `/`, name, `+A -R`), at most 260 px before scrolling.
+/// It opens 4 px above the trigger, right edges aligned; a press outside closes it.
+fn popover(
+    files: &[ChangedFile],
+    scale: f32,
+    cx: &gpui_kit::Context<crate::shell::Shell>,
+) -> gpui_kit::AnyElement {
+    use gpui_kit::prelude::FluentBuilder;
+    use gpui_kit::{
+        FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+        Styled, div, px,
+    };
+    use pc_ui::{Typo, TypoExt, Ui};
+    let ui = Ui::get(cx);
+    let p = &ui.palette;
+    let muted = p.c("muted-foreground");
+    let fg = p.c("foreground");
+    let hover = p.c("interactive-hover");
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(px(6.))
+        .px_2()
+        .py_1()
+        .typo(Typo::UiLabel)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(muted)
+        .child("Changed files")
+        .child(div().typo(Typo::Meta).child(files.len().to_string()));
+    let rows = files.iter().enumerate().map(|(ix, file)| {
+        let (dir, name) = match file.relative_path.rsplit_once('/') {
+            Some((dir, name)) => (Some(dir.to_string()), name.to_string()),
+            None => (None, file.relative_path.clone()),
+        };
+        let path = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .children(dir.map(|dir| {
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .text_ellipsis_start()
+                    .text_color(muted)
+                    .child(dir)
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .when_dir(file.relative_path.contains('/'), muted)
+                    .child(div().text_color(fg).child(name)),
+            );
+        div()
+            .id(("changed-file", ix))
+            .flex()
+            .w_full()
+            .items_center()
+            .gap_2()
+            .rounded(px(9.))
+            .px_2()
+            .py_1()
+            .typo(Typo::UiLabel)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover))
+            // Opening the file's diff waits for the native diff view; the press closes.
+            .on_click(cx.listener(|this, _, _, cx| this.close_changes(cx)))
+            .child(crate::file_icons::file_type_icon(
+                &file.relative_path,
+                14.,
+                !p.dark,
+                scale,
+            ))
+            .child(path)
+            .when(file.insertions > 0 || file.deletions > 0, |d| {
+                d.child(stats(file.insertions, file.deletions, p).typo(Typo::Micro))
+            })
+    });
+    pc_ui::popover::surface(p, Some(p.c("surface-elevated")))
+        .id("changes-popover")
+        .absolute()
+        .bottom(px(19. + 4.))
+        .right_0()
+        .min_w(px(280.))
+        .max_w(px(448.))
+        .p_1()
+        .occlude()
+        .text_color(p.c("surface-elevated-foreground"))
+        .on_mouse_down_out(
+            cx.listener(|this, event: &gpui_kit::MouseDownEvent, _, cx| {
+                this.close_changes_from(Some(event.position), cx)
+            }),
+        )
+        .child(header)
         .child(
             div()
-                .flex_none()
-                .child(Icon::new("arrow-down-s").size(14.).color(muted)),
-        );
-    div()
-        .mb_3()
-        .flex()
-        .w_full()
-        .min_w_0()
-        .items_center()
-        .justify_end()
-        .gap_2()
-        .pl_2()
-        .pr(px(4.))
-        .child(trigger)
+                .id("changed-files")
+                .max_h(px(260.))
+                .overflow_y_scroll()
+                .children(rows),
+        )
         .into_any_element()
+}
+
+/// The `/` before a nested file's name, muted.
+trait WhenDir {
+    fn when_dir(self, nested: bool, color: gpui_kit::Hsla) -> Self;
+}
+
+impl WhenDir for gpui_kit::Div {
+    fn when_dir(self, nested: bool, color: gpui_kit::Hsla) -> Self {
+        use gpui_kit::prelude::FluentBuilder;
+        use gpui_kit::{ParentElement, Styled, div};
+        self.when(nested, |d| d.child(div().text_color(color).child("/")))
+    }
 }
 
 #[cfg(test)]
