@@ -214,6 +214,15 @@ impl Servers {
         }
     }
 
+    /// Keep a sign-in's token on its saved host (a `--server` address has none to keep).
+    pub fn save_client_token(&mut self, id: &str, token: Secret) -> anyhow::Result<()> {
+        self.reload();
+        if self.config.set_client_token(id, token) {
+            self.save()?;
+        }
+        Ok(())
+    }
+
     pub fn write(&self) -> anyhow::Result<()> {
         self.save()
     }
@@ -343,7 +352,9 @@ impl Shell {
                 this.servers
                     .probes
                     .insert(id.clone(), ProbeSnapshot::from(&result));
-                if result.status.is_blocked() {
+                if result.status == ProbeStatus::Auth {
+                    this.open_sign_in(&id, &label, endpoint, cx);
+                } else if result.status.is_blocked() {
                     let title = format!(
                         "Server \"{}\" is unreachable",
                         hosts::redact_sensitive_url(&label)
@@ -425,7 +436,9 @@ impl Shell {
                         log::warn!("pinning the default server: {e:#}");
                     }
                 }
-                if reachable {
+                if result.as_ref().is_ok_and(|r| r.status == ProbeStatus::Auth) {
+                    this.open_sign_in(&host.id, &host.label, endpoint, cx);
+                } else if reachable {
                     this.connect_endpoint(&endpoint);
                 } else {
                     this.servers.current = LOCAL_HOST_ID.to_owned();

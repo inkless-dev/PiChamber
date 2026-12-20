@@ -16,6 +16,7 @@
 //! host (no direct address) is listed but cannot be probed, edited or
 //! booted into.
 
+mod login;
 mod pairing;
 mod probe;
 mod store;
@@ -36,6 +37,7 @@ use serde_json::{Map, Value};
 
 use crate::secret::Secret;
 
+pub use login::{LoginOutcome, password_login};
 pub use pairing::{
     PairingCandidate, PairingError, PairingPayload, RedeemedHost, parse_pairing_link,
     parse_pairing_link_at, redeem_pairing,
@@ -374,6 +376,17 @@ impl HostsConfig {
                 "desktopInitialHostChoiceCompleted".into(),
                 self.initial_host_choice_completed.into(),
             );
+        }
+    }
+
+    /// Save the token a sign-in got for `id`; `false` for an unknown host.
+    pub fn set_client_token(&mut self, id: &str, token: Secret) -> bool {
+        match self.hosts.iter_mut().find(|h| h.id == id) {
+            Some(host) => {
+                host.client_token = Some(token);
+                true
+            }
+            None => false,
         }
     }
 

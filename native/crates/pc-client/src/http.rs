@@ -85,6 +85,8 @@ struct Inner {
     token: RwLock<Option<Secret>>,
     /// Sanitized extra headers (never `Authorization`), sent on every request.
     headers: BTreeMap<String, String>,
+    /// Set once the server answered 401: the credentials stopped working.
+    rejected: std::sync::atomic::AtomicBool,
 }
 
 /// A cheap-to-clone handle to one server.
@@ -305,6 +307,7 @@ impl HttpClient {
                 agent: build_agent(CONNECT_TIMEOUT),
                 token: RwLock::new(token),
                 headers: crate::hosts::sanitize_request_headers(&headers),
+                rejected: Default::default(),
             }),
         }
     }
@@ -313,9 +316,22 @@ impl HttpClient {
         &self.inner.base
     }
 
+    /// Whether the server has answered a request with 401 (the token is missing, expired or
+    /// revoked).
+    pub fn auth_rejected(&self) -> bool {
+        self.inner
+            .rejected
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// The shared ureq agent, for calls `attempt` cannot make (raw uploads).
     pub(crate) fn agent(&self) -> &ureq::Agent {
         &self.inner.agent
+    }
+
+    /// The sanitized extra headers (proxy or service-token headers) sent with every request.
+    pub fn request_headers(&self) -> &BTreeMap<String, String> {
+        &self.inner.headers
     }
 
     /// The sanitized extra headers, for requests built outside `attempt`.
@@ -390,6 +406,11 @@ impl HttpClient {
         let mut response = result.map_err(map_ureq_error)?;
         let status = response.status().as_u16();
         let retry_after = retry_after_header(response.headers());
+        if status == 401 {
+            self.inner
+                .rejected
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         if !(200..300).contains(&status) {
             let text = read_limited(response.body_mut().as_reader(), ERROR_BODY_LIMIT);
             return Err(ClientError::from_response(status, &text, retry_after));

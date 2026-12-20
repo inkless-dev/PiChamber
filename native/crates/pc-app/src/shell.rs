@@ -85,6 +85,8 @@ pub struct Shell {
     pub(crate) servers: crate::server_menu::Servers,
     /// The open "Add server" dialog.
     pub(crate) add_server: Option<crate::add_server::AddServer>,
+    /// A protected server waiting for its password.
+    pub(crate) sign_in: Option<crate::sign_in::SignIn>,
     /// `TimelineState::keys_epoch` the text selection was made under.
     pub(crate) selection_epoch: u64,
     /// Attachments taken by a draft's first send, sent with it once the session exists.
@@ -291,6 +293,7 @@ impl Shell {
             selection_epoch: 0,
             live_labels: Default::default(),
             add_server: None,
+            sign_in: None,
             servers: crate::server_menu::Servers::new(
                 crate::local_server::data_dir()
                     .ok()
@@ -491,6 +494,8 @@ impl Shell {
     /// Connect to a server with its request headers. Everything from the previous
     /// connection is dropped with its `Live`.
     pub fn connect_endpoint(&mut self, endpoint: &crate::server_menu::Endpoint) {
+        // Any connection replaces a pending sign-in.
+        self.sign_in = None;
         let wake = self.wake.clone();
         let live = Live::connect(
             &endpoint.base,
@@ -1630,6 +1635,7 @@ impl Shell {
     /// Drain one frame's slice of the inbox before drawing.
     fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pump_local();
+        self.check_auth_rejected(cx);
         let directory = self.session_directory();
         let starters_scope = self.draft_open().then(|| {
             let draft = self
@@ -3231,6 +3237,17 @@ impl Render for Shell {
                         cx,
                     )),
             );
+        // A protected server shows its unlock screen instead of the chat.
+        let body = match self.render_sign_in(window, cx) {
+            Some(sign_in) => div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .bg(bg)
+                .child(sign_in)
+                .into_any_element(),
+            None => body.into_any_element(),
+        };
         let main = div()
             .flex()
             .flex_col()

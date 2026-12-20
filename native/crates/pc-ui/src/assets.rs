@@ -32,8 +32,12 @@ impl AssetSource for Assets {
 }
 
 /// Icons React draws from its own components rather than the sprite (`StopIcon`), and sonner's
-/// toast icons (MIT, `sonner/dist`).
+/// toast icons (MIT, `sonner/dist`), and the app's logo (`PiChamberLogo`, still).
 const EXTRA_ICONS: &[(&str, &[u8])] = &[
+    (
+        "pichamber-logo",
+        include_bytes!("../assets/icons-extra/pichamber-logo.svg"),
+    ),
     (
         "stop-duotone",
         include_bytes!("../assets/icons-extra/stop-duotone.svg"),

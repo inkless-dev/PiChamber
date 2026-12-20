@@ -71,6 +71,7 @@ mod shell;
 mod shortcuts;
 mod sidebar;
 mod sidebar_frame;
+mod sign_in;
 mod starter_chips;
 mod starters_io;
 mod text_select;
