@@ -23,6 +23,7 @@ use crate::view::GitStatusModel;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToastKind {
     Success,
+    Warning,
     Error,
 }
 
@@ -31,20 +32,24 @@ pub enum ToastKind {
 pub struct Toast {
     pub kind: ToastKind,
     pub text: String,
+    /// The line under the title.
+    pub detail: Option<String>,
 }
 
 impl Toast {
-    fn success(text: impl Into<String>) -> Self {
+    pub fn success(text: impl Into<String>) -> Self {
         Self {
             kind: ToastKind::Success,
             text: text.into(),
+            detail: None,
         }
     }
 
-    fn error(text: impl Into<String>) -> Self {
+    pub fn error(text: impl Into<String>) -> Self {
         Self {
             kind: ToastKind::Error,
             text: text.into(),
+            detail: None,
         }
     }
 }
@@ -337,6 +342,94 @@ pub fn run_file_action<A: GitApi + GitHistoryApi>(
     result.map(|_| ()).map_err(|e| error_text(&e, fallback))
 }
 
+/// `GitView.handleCheckoutBranch`: a remote branch is checked out by its name without
+/// `remotes/`. `None` when it is already the current branch (nothing to do); otherwise the
+/// success or error toast text. Refresh status, branches and the log either way.
+pub fn checkout_branch<A: GitHistoryApi>(
+    api: &A,
+    directory: &str,
+    branch: &str,
+    current: Option<&str>,
+) -> Option<Result<String, String>> {
+    let normalized = branch.strip_prefix("remotes/").unwrap_or(branch);
+    if current == Some(normalized) {
+        return None;
+    }
+    Some(
+        api.git_checkout(directory, normalized, &Default::default())
+            .map(|_| format!("Checked out {normalized}"))
+            .map_err(|e| error_text(&e, &format!("Failed to checkout {normalized}"))),
+    )
+}
+
+/// `GitView.handleCreateBranch`: create `name` from the current branch (else `HEAD`), check
+/// it out, then push it with `--set-upstream` to `remote` (default `origin`). A failed push
+/// leaves the branch and warns. `Err` is the error toast (create or checkout failed).
+pub fn create_branch<A: GitHistoryApi>(
+    api: &A,
+    directory: &str,
+    name: &str,
+    current: Option<&str>,
+    remote: Option<&str>,
+) -> Result<Vec<Toast>, String> {
+    let fail = |e: ClientError| error_text(&e, "Failed to create branch");
+    api.git_create_branch(directory, name, Some(current.unwrap_or("HEAD")))
+        .map_err(fail)?;
+    let mut toasts = vec![Toast::success(format!("Created branch {name}"))];
+    api.git_checkout(directory, name, &Default::default())
+        .map_err(fail)?;
+    let remote = remote.unwrap_or("origin");
+    let pushed = api.git_push(
+        directory,
+        &PushOptions {
+            remote: Some(remote.to_owned()),
+            branch: Some(name.to_owned()),
+            options: Some(vec!["--set-upstream".to_owned()]),
+        },
+    );
+    match pushed {
+        Ok(_) => toasts.push(Toast::success(format!(
+            "Set upstream for {name} to {remote}"
+        ))),
+        Err(e) => toasts.push(Toast {
+            kind: ToastKind::Warning,
+            text: "Branch created locally, but failed to set upstream.".to_owned(),
+            detail: Some(format!(
+                "Upstream setup failed: {}",
+                error_text(&e, &format!("Unable to push new branch to {remote}."))
+            )),
+        }),
+    }
+    Ok(toasts)
+}
+
+/// `BranchSelector`'s `sanitizeBranchNameInput`: spaces and unsupported characters become
+/// `-`, runs of `-` and `/` collapse, and none are left at either end.
+pub fn sanitize_branch_name(value: &str) -> String {
+    let mut out = String::new();
+    for c in value.trim().chars() {
+        let c = if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '/' | '-') {
+            c
+        } else {
+            '-'
+        };
+        out.push(c);
+    }
+    let mut s = out;
+    loop {
+        let next = s
+            .replace("--", "-")
+            .replace("//", "/")
+            .replace("/-", "/")
+            .replace("-/", "/");
+        if next == s {
+            break;
+        }
+        s = next;
+    }
+    s.trim_matches(|c| c == '-' || c == '/').to_owned()
+}
+
 /// `GitView.handleRevertFile` (a row's revert button): success toast text
 /// `Reverted <path>` (refresh status after), or the error toast text.
 pub fn revert_file<A: GitApi + GitHistoryApi>(
@@ -524,10 +617,14 @@ mod tests {
         fn git_create_branch(
             &self,
             _: &str,
-            _: &str,
-            _: Option<&str>,
+            name: &str,
+            start: Option<&str>,
         ) -> Result<GitBranchResult, ClientError> {
-            unimplemented!()
+            self.log(&format!("create {name} {}", start.unwrap_or("-")))?;
+            Ok(GitBranchResult {
+                success: true,
+                branch: name.to_owned(),
+            })
         }
         fn git_rename_branch(
             &self,
@@ -551,10 +648,16 @@ mod tests {
         fn git_checkout(
             &self,
             _: &str,
-            _: &str,
+            branch: &str,
             _: &CheckoutOptions,
         ) -> Result<CheckoutBranchResponse, ClientError> {
-            unimplemented!()
+            self.log(&format!("checkout {branch}"))?;
+            Ok(CheckoutBranchResponse {
+                success: true,
+                branch: branch.to_owned(),
+                previous_branch: None,
+                current_branch: Some(branch.to_owned()),
+            })
         }
         fn git_checkout_commit(&self, _: &str, _: &str) -> Result<GitSuccess, ClientError> {
             unimplemented!()
@@ -717,6 +820,54 @@ mod tests {
 
     fn done(text: &str) -> Result<SyncOutcome, String> {
         Ok(SyncOutcome::Done(text.to_owned()))
+    }
+
+    #[test]
+    fn checkout_skips_the_current_branch_and_strips_remotes() {
+        let api = Fake::new(vec![]);
+        assert_eq!(checkout_branch(&api, "/r", "main", Some("main")), None);
+        assert_eq!(
+            checkout_branch(&api, "/r", "remotes/origin/dev", Some("main")),
+            Some(Ok("Checked out origin/dev".into()))
+        );
+        assert_eq!(api.calls(), ["checkout origin/dev"]);
+    }
+
+    #[test]
+    fn create_branch_checks_out_and_pushes_upstream() {
+        let api = Fake::new(vec![]);
+        let toasts = create_branch(&api, "/r", "feat/x", Some("main"), None).unwrap();
+        assert_eq!(
+            api.calls(),
+            ["create feat/x main", "checkout feat/x", "push"]
+        );
+        assert_eq!(
+            toasts,
+            [
+                Toast::success("Created branch feat/x"),
+                Toast::success("Set upstream for feat/x to origin")
+            ]
+        );
+    }
+
+    #[test]
+    fn create_branch_warns_when_the_push_fails() {
+        let mut api = Fake::new(vec![]);
+        api.fail_on = Some("push");
+        let toasts = create_branch(&api, "/r", "x", None, Some("up")).unwrap();
+        assert_eq!(api.calls()[0], "create x HEAD");
+        assert_eq!(toasts[1].kind, ToastKind::Warning);
+        assert_eq!(
+            toasts[1].detail.as_deref(),
+            Some("Upstream setup failed: boom")
+        );
+    }
+
+    #[test]
+    fn branch_names_are_sanitized_like_react() {
+        assert_eq!(sanitize_branch_name("  my new  branch! "), "my-new-branch");
+        assert_eq!(sanitize_branch_name("/-feat//x-/y-"), "feat/x/y");
+        assert_eq!(sanitize_branch_name("a--b"), "a-b");
     }
 
     #[test]

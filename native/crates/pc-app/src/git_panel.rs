@@ -34,6 +34,8 @@ pub enum GitOpKind {
     Sync,
     Commit,
     File(String),
+    /// A checkout or a new branch.
+    Branch,
 }
 
 /// A finished Git panel operation (`Live::git_op`).
@@ -53,11 +55,12 @@ pub struct GitOpReply {
 pub enum GitMenu {
     Scope,
     More,
+    Branch,
 }
 
 #[derive(Default)]
 pub struct GitPanel {
-    folder: Option<String>,
+    pub(crate) folder: Option<String>,
     /// When the status the model holds was fetched.
     seen: Option<Instant>,
     pub model: GitStatusModel,
@@ -75,6 +78,11 @@ pub struct GitPanel {
     sync_folded: Cell<bool>,
     scope_anchor: Rc<Cell<Bounds<Pixels>>>,
     more_anchor: Rc<Cell<Bounds<Pixels>>>,
+    branch_anchor: Rc<Cell<Bounds<Pixels>>>,
+    /// The branch menu's search and create state, while it is open.
+    pub(crate) branch: Option<crate::git_branch_menu::BranchMenu>,
+    /// Enter picked "Create new branch...": show its field at the next render.
+    pub(crate) branch_create_pending: bool,
 }
 
 /// The scopes the selector offers without a branch or turn diff (`ChangeScopeSelector`).
@@ -160,17 +168,11 @@ fn tone_color(tone: ChangeTone, p: &Palette) -> Hsla {
 }
 
 fn toast_ok(text: String) -> pc_git::ops::Toast {
-    pc_git::ops::Toast {
-        kind: pc_git::ops::ToastKind::Success,
-        text,
-    }
+    pc_git::ops::Toast::success(text)
 }
 
 fn toast_err(text: String) -> pc_git::ops::Toast {
-    pc_git::ops::Toast {
-        kind: pc_git::ops::ToastKind::Error,
-        text,
-    }
+    pc_git::ops::Toast::error(text)
 }
 
 fn files_label(n: usize) -> String {
@@ -374,9 +376,13 @@ impl Shell {
         for t in &reply.toasts {
             let kind = match t.kind {
                 pc_git::ops::ToastKind::Success => crate::toast::ToastKind::Success,
+                pc_git::ops::ToastKind::Warning => crate::toast::ToastKind::Warning,
                 pc_git::ops::ToastKind::Error => crate::toast::ToastKind::Error,
             };
-            self.toast(kind, &t.text, None, cx);
+            self.toast(kind, &t.text, t.detail.as_deref(), cx);
+        }
+        if reply.kind == GitOpKind::Branch {
+            self.branch_op_done(cx);
         }
         let git = &mut self.git_panel;
         if git.folder.as_deref() == Some(reply.directory.as_str()) {
@@ -386,6 +392,7 @@ impl Shell {
                 GitOpKind::File(path) => {
                     git.busy_files.remove(path);
                 }
+                GitOpKind::Branch => {}
             }
             if reply.committed
                 && let Some(editor) = &git.message
@@ -427,10 +434,13 @@ impl Shell {
         } else {
             Some(menu)
         };
+        git.branch = None;
         cx.notify();
     }
 
     pub(crate) fn close_git_menu(&mut self, cx: &mut Context<Self>) {
+        self.git_panel.branch = None;
+        self.git_panel.branch_create_pending = false;
         if self.git_panel.menu.take().is_some() {
             cx.notify();
         }
@@ -478,10 +488,15 @@ impl Shell {
             .min_w_0()
             .items_center()
             .gap(px(6.))
+            .relative()
             .h(px(32.))
             .px_2()
             .rounded(px(9.))
+            .cursor_pointer()
+            .when(git.menu == Some(GitMenu::Branch), |d| d.bg(hover))
             .hover(move |s| s.bg(hover))
+            .child(anchor_probe(&git.branch_anchor))
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_branch_menu(window, cx)))
             .child(Icon::new("git-branch").size(16.).color(p.c("primary")))
             .child(
                 pc_ui::middle_truncate::middle_truncate(branch)
@@ -599,7 +614,11 @@ impl Shell {
     }
 
     /// The open header menu, anchored under its button.
-    pub(crate) fn git_menu_overlay(&self, cx: &Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn git_menu_overlay(
+        &self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let git = &self.git_panel;
         let menu = git.menu?;
         let p = &Ui::get(cx).palette;
@@ -653,6 +672,11 @@ impl Shell {
                 }
                 (list, git.scope_anchor.get(), gpui_kit::Anchor::TopLeft)
             }
+            GitMenu::Branch => (
+                self.branch_menu_surface(f32::from(window.viewport_size().height), cx),
+                git.branch_anchor.get(),
+                gpui_kit::Anchor::TopLeft,
+            ),
             GitMenu::More => {
                 let label = if git.any_expanded() {
                     "Collapse all"

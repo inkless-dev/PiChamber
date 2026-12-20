@@ -40,6 +40,7 @@ mod draft_wiring;
 mod file_icons;
 mod folder_cycle;
 mod frame_log;
+mod git_branch_menu;
 mod git_changes;
 mod git_diff;
 mod git_panel;

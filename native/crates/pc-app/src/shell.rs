@@ -3354,6 +3354,7 @@ impl Render for Shell {
                 }),
             )
             .children(sidebar);
+        self.branch_menu_frame(window, cx);
         let folder_menu = (draft_open && self.draft_ui.folder_open).then(|| {
             crate::draft_view::folder_menu(self.draft_folder_options(), &self.draft_ui, cx)
         });
@@ -3390,7 +3391,7 @@ impl Render for Shell {
         let root = root
             .child(main)
             .children(overlay)
-            .children(self.git_menu_overlay(cx))
+            .children(self.git_menu_overlay(window, cx))
             .children(folder_menu)
             .children(branch_menu)
             .children(attach_menu)
