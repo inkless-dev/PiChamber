@@ -23,6 +23,7 @@ pub fn render(
     renaming: Option<&crate::session_menu::Renaming>,
     limit: usize,
     now: f64,
+    scroll: (gpui_kit::ScrollHandle, pc_ui::smooth_scroll::SmoothScroll),
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
     let p = Ui::get(cx).palette.clone();
@@ -47,7 +48,7 @@ pub fn render(
         .child(nav_row(&p, cx))
         .child(toolbar())
         .child(folders(model, &p, cx))
-        .child(session_list(model, renaming, limit, now, &p, cx))
+        .child(session_list(model, renaming, limit, now, scroll, &p, cx))
         .child(footer())
 }
 
@@ -245,6 +246,7 @@ fn session_list(
     renaming: Option<&crate::session_menu::Renaming>,
     limit: usize,
     now: f64,
+    scroll: (gpui_kit::ScrollHandle, pc_ui::smooth_scroll::SmoothScroll),
     p: &Palette,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
@@ -287,14 +289,24 @@ fn session_list(
             ),
         );
     }
+    let (handle, smooth) = scroll;
     div()
-        .id("session-list")
+        .relative()
         .flex_1()
         .min_h_0()
-        .overflow_y_scroll()
-        .pt(px(12.))
-        .pb_1()
-        .child(list)
+        .child(pc_ui::smooth_scroll::layer(
+            pc_ui::smooth_scroll::WheelTarget::Handle(handle.clone(), smooth),
+        ))
+        .child(
+            div()
+                .id("session-list")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .pt(px(12.))
+                .pb_1()
+                .child(list),
+        )
 }
 
 /// `SidebarSessionLikeButton`: a session-row-shaped button (`my-0.5 gap-1.5 rounded-xl px-3

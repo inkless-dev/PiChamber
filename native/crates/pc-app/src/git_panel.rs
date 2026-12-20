@@ -70,6 +70,7 @@ pub struct GitPanel {
     busy_files: HashSet<String>,
     message: Option<Entity<TextareaState>>,
     pub menu: Option<GitMenu>,
+    files_scroll: (gpui_kit::ScrollHandle, pc_ui::smooth_scroll::SmoothScroll),
     /// Sync is folded into the repository menu (a narrow header with nothing to move).
     sync_folded: Cell<bool>,
     scope_anchor: Rc<Cell<Bounds<Pixels>>>,
@@ -825,12 +826,22 @@ impl Shell {
                 .iter()
                 .map(|f| self.git_file(f, ch, cx))
                 .collect::<Vec<_>>();
+            let (handle, smooth) = git.files_scroll.clone();
             div()
-                .id("git-files")
+                .relative()
                 .size_full()
-                .overflow_y_scroll()
-                .child(div().flex().flex_col().children(rows))
-                .child(div().h(px(64.)).flex_none())
+                .child(pc_ui::smooth_scroll::layer(
+                    pc_ui::smooth_scroll::WheelTarget::Handle(handle.clone(), smooth),
+                ))
+                .child(
+                    div()
+                        .id("git-files")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&handle)
+                        .child(div().flex().flex_col().children(rows))
+                        .child(div().h(px(64.)).flex_none()),
+                )
                 .into_any_element()
         };
         div()

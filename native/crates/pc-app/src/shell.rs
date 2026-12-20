@@ -42,6 +42,8 @@ pub struct Shell {
     pub(crate) transcript_focus: FocusHandle,
     /// A keyboard scroll in flight.
     pub(crate) glide: Option<crate::transcript_keys::Glide>,
+    /// The sidebar's session list scroll and its wheel glide.
+    pub(crate) sidebar_scroll: (gpui_kit::ScrollHandle, pc_ui::smooth_scroll::SmoothScroll),
     /// The assistant message under the pointer (its items share one hover).
     hovered_assistant: Option<String>,
     /// How many sessions the sidebar lists before Show more (`allFoldersLimit`).
@@ -257,6 +259,7 @@ impl Shell {
             git_panel: Default::default(),
             transcript_focus: cx.focus_handle(),
             glide: None,
+            sidebar_scroll: Default::default(),
             hovered_assistant: None,
             sessions_limit: crate::sidebar::SESSIONS_PAGE,
             older_scroll_seen: 0.0,
@@ -3148,7 +3151,16 @@ impl Render for Shell {
                         }
                     }))
                     .when(show_list, |d| {
-                        d.child(
+                        let shell = cx.entity().downgrade();
+                        d.child(pc_ui::smooth_scroll::layer(
+                            pc_ui::smooth_scroll::WheelTarget::Callback(std::rc::Rc::new(
+                                move |distance, _, cx| {
+                                    let _ = shell
+                                        .update(cx, |this, cx| this.transcript_wheel(distance, cx));
+                                },
+                            )),
+                        ))
+                        .child(
                             list(self.timeline.list.clone(), cx.processor(Self::render_item))
                                 .flex_1()
                                 .min_h_0(),
@@ -3296,6 +3308,7 @@ impl Render for Shell {
                     this.renaming.as_ref(),
                     this.sessions_limit,
                     now,
+                    this.sidebar_scroll.clone(),
                     cx,
                 )
                 .into_any_element()

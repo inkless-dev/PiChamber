@@ -4,7 +4,7 @@
 //! animated. Arrow Up, Page Up and Home release auto-follow (`isReleaseKey`); reaching the
 //! end resumes it.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui_kit::{Context, FocusHandle, Focusable, Keystroke, ListOffset, Window, px};
 
@@ -43,39 +43,8 @@ pub fn step(ks: &Keystroke, viewport: f32) -> Option<Step> {
     })
 }
 
-/// A keyboard scroll in flight: `total` pixels over [`DURATION`], eased out. A key pressed
-/// during one adds to what is left of it.
-#[derive(Debug, Clone, Copy)]
-pub struct Glide {
-    start: Instant,
-    total: f32,
-    applied: f32,
-}
-
-fn ease_out(t: f32) -> f32 {
-    1. - (1. - t).powi(3)
-}
-
-impl Glide {
-    pub fn new(previous: Option<Glide>, distance: f32, now: Instant) -> Self {
-        let left = previous.map_or(0., |g| g.total - g.applied);
-        Self {
-            start: now,
-            total: left + distance,
-            applied: 0.,
-        }
-    }
-
-    /// The pixels to scroll this frame, and whether more frames follow.
-    pub fn advance(&mut self, now: Instant) -> (f32, bool) {
-        let t = (now.saturating_duration_since(self.start).as_secs_f32() / DURATION.as_secs_f32())
-            .min(1.);
-        let target = self.total * ease_out(t);
-        let delta = target - self.applied;
-        self.applied = target;
-        (delta, t < 1.)
-    }
-}
+/// Keyboard scrolls glide like wheel steps, a little quicker.
+pub use pc_ui::smooth_scroll::Glide;
 
 impl Shell {
     /// A click in the transcript focuses it, unless focus went somewhere else than the
@@ -102,7 +71,12 @@ impl Shell {
         match step {
             Step::By(distance) => {
                 // The next render moves it (and asks for the frames after).
-                self.glide = Some(Glide::new(self.glide, distance, std::time::Instant::now()));
+                self.glide = Some(Glide::new(
+                    self.glide,
+                    distance,
+                    std::time::Instant::now(),
+                    DURATION,
+                ));
             }
             Step::Top => {
                 self.glide = None;
@@ -118,6 +92,19 @@ impl Shell {
         }
         cx.notify();
         true
+    }
+
+    /// A mouse-wheel notch over the transcript: glide it like a key press, over the wheel's
+    /// longer ease.
+    pub fn transcript_wheel(&mut self, distance: f32, cx: &mut Context<Self>) {
+        self.timeline.scroll.mark();
+        self.glide = Some(Glide::new(
+            self.glide,
+            distance,
+            std::time::Instant::now(),
+            pc_ui::smooth_scroll::WHEEL_DURATION,
+        ));
+        cx.notify();
     }
 
     /// Render-time: move the transcript by this frame's share of a keyboard scroll.
@@ -156,18 +143,5 @@ mod tests {
         assert_eq!(step(&ks("end"), 800.), Some(Step::End));
         assert_eq!(step(&ks("ctrl-end"), 800.), None);
         assert_eq!(step(&ks("a"), 800.), None);
-    }
-
-    #[test]
-    fn a_glide_covers_the_distance_and_stacks() {
-        let t = Instant::now();
-        let mut g = Glide::new(None, 100., t);
-        let (a, more) = g.advance(t + Duration::from_millis(50));
-        assert!(more && a > 50. && a < 100.);
-        let g2 = Glide::new(Some(g), 40., t + Duration::from_millis(50));
-        let mut g2 = g2;
-        let (rest, more) = g2.advance(t + Duration::from_millis(300));
-        assert!(!more);
-        assert!((a + rest - 140.).abs() < 0.01);
     }
 }

@@ -20,6 +20,7 @@ pub mod project_icon;
 pub mod rich_text;
 pub mod scrollbar;
 pub mod selection;
+pub mod smooth_scroll;
 pub mod text_button;
 pub mod tokens;
 pub mod tooltip;
