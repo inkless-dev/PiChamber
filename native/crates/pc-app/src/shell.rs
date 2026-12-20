@@ -77,6 +77,8 @@ pub struct Shell {
     pub(crate) live_labels: crate::live_status::LiveLabels,
     /// Which server this window talks to, the saved ones, and the header menu.
     pub(crate) servers: crate::server_menu::Servers,
+    /// The open "Add server" dialog.
+    pub(crate) add_server: Option<crate::add_server::AddServer>,
     /// `TimelineState::keys_epoch` the text selection was made under.
     pub(crate) selection_epoch: u64,
     /// Attachments taken by a draft's first send, sent with it once the session exists.
@@ -278,6 +280,7 @@ impl Shell {
             composer_width: Default::default(),
             selection_epoch: 0,
             live_labels: Default::default(),
+            add_server: None,
             servers: crate::server_menu::Servers::new(
                 crate::local_server::data_dir()
                     .ok()
@@ -3185,7 +3188,12 @@ impl Render for Shell {
                 if e.keystroke.key == "escape" {
                     if this.anything_open() {
                         this.abort_primer.reset();
-                        if !this.rename_key("escape", window, cx) {
+                        // The topmost first: the Add server dialog, then the server menu.
+                        if this.add_server.is_some() {
+                            this.close_add_server(cx);
+                        } else if this.servers.open {
+                            this.close_server_menu(cx);
+                        } else if !this.rename_key("escape", window, cx) {
                             this.close_draft_menus(cx);
                             this.close_controls(window, cx);
                         }
@@ -3284,6 +3292,11 @@ impl Render for Shell {
             .children(starter_picker)
             .children(tasks_menu)
             .children(crate::server_menu::popover(&self.servers, cx))
+            .children(
+                self.add_server
+                    .as_ref()
+                    .map(|d| crate::add_server::render(d, cx)),
+            )
             .children(dialog)
             .children(toaster);
         chrome::frame(root.into_any_element(), window, cx)

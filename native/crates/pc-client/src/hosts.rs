@@ -16,11 +16,14 @@
 //! host (no direct address) is listed but cannot be probed, edited or
 //! booted into.
 
+mod pairing;
 mod probe;
 mod store;
 mod url;
 mod view;
 
+#[cfg(test)]
+mod pairing_tests;
 #[cfg(test)]
 mod tests;
 
@@ -33,6 +36,10 @@ use serde_json::{Map, Value};
 
 use crate::secret::Secret;
 
+pub use pairing::{
+    PairingCandidate, PairingError, PairingPayload, RedeemedHost, parse_pairing_link,
+    parse_pairing_link_at, redeem_pairing,
+};
 pub use probe::{ProbeResult, ProbeStatus, classify_version_payload, probe_host};
 pub use store::{SettingsPaths, mutate_settings_root, read_hosts, read_settings_root, write_hosts};
 pub use url::{

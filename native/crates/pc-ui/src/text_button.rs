@@ -57,6 +57,8 @@ pub struct Button {
     trailing_icon: Option<&'static str>,
     tip: Option<(crate::tooltip::TipContent, crate::tooltip::Placement)>,
     on_click: Option<ClickHandler>,
+    weight: FontWeight,
+    full_width: bool,
 }
 
 impl Button {
@@ -77,7 +79,21 @@ impl Button {
             trailing_icon: None,
             tip: None,
             on_click: None,
+            weight: FontWeight::MEDIUM,
+            full_width: false,
         }
+    }
+
+    /// `!font-normal`: the label at normal weight.
+    pub fn normal_weight(mut self) -> Self {
+        self.weight = FontWeight::NORMAL;
+        self
+    }
+
+    /// `w-full`.
+    pub fn full_width(mut self) -> Self {
+        self.full_width = true;
+        self
     }
 
     pub fn icon(mut self, icon: &'static str) -> Self {
@@ -268,7 +284,8 @@ impl RenderOnce for Button {
             .gap(px(gap))
             .rounded(px(radius))
             .typo(typo)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(self.weight)
+            .when(self.full_width, |d| d.w_full())
             .whitespace_nowrap()
             .text_color(fg)
             .when_some(bg, |d, bg| d.bg(bg))

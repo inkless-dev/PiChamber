@@ -14,8 +14,8 @@ use std::time::Duration;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, AppContext as _, Bounds, Context, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, Window,
-    anchored, deferred, div, point, px,
+    ParentElement, Pixels, Point, SharedString, StatefulInteractiveElement, Styled, anchored,
+    deferred, div, point, px,
 };
 use pc_client::Secret;
 use pc_client::hosts::{
@@ -207,6 +207,17 @@ impl Servers {
         })
     }
 
+    /// Re-read the saved servers (another window or Electron may have changed them).
+    pub fn reload(&mut self) {
+        if let Some(paths) = &self.paths {
+            self.config = hosts::read_hosts(paths);
+        }
+    }
+
+    pub fn write(&self) -> anyhow::Result<()> {
+        self.save()
+    }
+
     fn save(&self) -> anyhow::Result<()> {
         match &self.paths {
             Some(paths) => hosts::write_hosts(paths, &self.config),
@@ -379,11 +390,6 @@ impl Shell {
             );
         }
         cx.notify();
-    }
-
-    /// "Add server". TODO: the Add server dialog (React opens Settings → Servers).
-    pub fn open_add_server(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
-        self.close_server_menu(cx);
     }
 
     /// At start (no `--server`): connect to the saved default server when it answers, as

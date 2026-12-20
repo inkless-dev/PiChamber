@@ -16,6 +16,7 @@
 // to the log file; writes to the missing stdout/stderr are dropped by std).
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod add_server;
 mod ansi_text;
 mod attachments_ui;
 mod autocomplete;

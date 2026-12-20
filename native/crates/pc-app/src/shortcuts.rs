@@ -109,7 +109,9 @@ impl Shell {
     /// A dialog is up (React: settings, palette, help or the switcher; here the delete
     /// confirmation and the branch checkout).
     fn overlay_open(&self) -> bool {
-        self.delete_confirm.is_some() || self.draft_ui.checkout.is_some()
+        self.delete_confirm.is_some()
+            || self.draft_ui.checkout.is_some()
+            || self.add_server.is_some()
     }
 
     /// Any menu, picker or dialog Escape closes first.
@@ -123,6 +125,7 @@ impl Shell {
             || self.attachments.menu_open
             || self.tasks_ui.open
             || self.renaming.is_some()
+            || self.servers.open
     }
 
     /// `handleKeyDown`: a global shortcut; `true` when one took the key.
