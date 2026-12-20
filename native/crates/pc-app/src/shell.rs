@@ -1212,10 +1212,17 @@ impl Render for Shell {
             triggers,
             popup,
             {
-                // Without a transcript React draws the dock in its own column (`mb-2`)
-                // a `gap-2` above the composer form: 8 px more than inside it.
-                let dialog = crate::dialog_dock::render(&self.dialogs, cx)
-                    .map(|d| div().when(empty_session, |d| d.pb_2()).child(d));
+                // React draws the dock column (`mb-2`) a `gap-2` above the composer form.
+                let selected = self.model.selected_session.as_deref();
+                let others: Vec<_> = self
+                    .model
+                    .needing_input
+                    .iter()
+                    .filter(|n| Some(n.id.as_str()) != selected)
+                    .cloned()
+                    .collect();
+                let dialog = crate::dialog_dock::render(&self.dialogs, &others, cx)
+                    .map(|d| div().pb_2().child(d));
                 let chips = self
                     .queue_view()
                     .map(|v| crate::queue_chips::render(&v, cx));

@@ -21,7 +21,7 @@ use pc_protocol::rest::{
 use pc_protocol::server::UiSettings;
 use pc_sync::{Changes, Hydration, LoadError, SendOutcome, SendRefused, SendRequest, Store};
 
-use crate::model::{Project, SessionRow, ShellModel};
+use crate::model::{NeedingInput, Project, SessionRow, ShellModel};
 
 /// Results of HTTP calls, delivered through the inbox.
 /// A session operation in flight, with the ticket its result settles.
@@ -911,11 +911,7 @@ impl Live {
             .filter(|e| !e.archived && e.parent_id.is_none())
             .map(|e| SessionRow {
                 id: e.id.clone(),
-                title: e
-                    .title
-                    .clone()
-                    .filter(|t| !t.trim().is_empty())
-                    .unwrap_or_else(|| "New session".into()),
+                title: crate::model::display_title(e.title.as_deref(), e.message_count),
                 project_id: self
                     .projects
                     .iter()
@@ -930,15 +926,45 @@ impl Live {
                     .and_then(|s| s.current.clone().flatten())
                     .map(|b| b.trim().to_string())
                     .filter(|b| !b.is_empty()),
+                needs_input: waiting(&e.pending_input).cloned(),
             })
             .collect();
+        // `selectSessionsNeedingInput`: every row (children and archived too), by `since`, then id.
+        let mut needing_input: Vec<NeedingInput> = self
+            .store
+            .catalog()
+            .entries()
+            .filter_map(|e| {
+                Some(NeedingInput {
+                    id: e.id.clone(),
+                    title: crate::model::display_title(e.title.as_deref(), e.message_count),
+                    pending: waiting(&e.pending_input)?.clone(),
+                })
+            })
+            .collect();
+        needing_input.sort_by(|a, b| {
+            a.pending
+                .since
+                .partial_cmp(&b.pending.since)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.id.cmp(&b.id))
+        });
         ShellModel {
+            needing_input,
             projects,
             sessions,
             selected_session: self.store.selected().map(str::to_string),
             selected_project: previous.selected_project.clone(),
             server_label: self.server_label.clone(),
         }
+    }
+}
+
+/// `hasPendingInput`: open requests the daemon reported.
+fn waiting(pending: &pc_sync::PendingInput) -> Option<&pc_protocol::model::PendingInputSummary> {
+    match pending {
+        pc_sync::PendingInput::Waiting(p) if p.count > 0 => Some(p),
+        _ => None,
     }
 }
 

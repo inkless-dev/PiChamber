@@ -485,7 +485,128 @@ impl Shell {
 }
 
 /// The dock card (`relative mb-2`, the composer card's radius, fill and shadow).
-pub fn render(state: &DockState, cx: &Context<Shell>) -> Option<AnyElement> {
+/// `ExtensionPromptDock`'s column: the other-sessions strip over this session's dialog. The
+/// strip keeps the column up while other sessions wait, even with no dialog here.
+pub fn render(
+    state: &DockState,
+    others: &[crate::model::NeedingInput],
+    cx: &Context<Shell>,
+) -> Option<AnyElement> {
+    let strip = (!others.is_empty()).then(|| others_strip(others, cx));
+    let card = dialog_card(state, cx);
+    if strip.is_none() && card.is_none() {
+        return None;
+    }
+    Some(
+        div()
+            .w_full()
+            .mb_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(strip)
+            .children(card)
+            .into_any_element(),
+    )
+}
+
+/// At most this many waiting sessions are listed; the rest are "+N more".
+const MAX_OTHERS_SHOWN: usize = 3;
+
+/// `OtherSessionsNeedInputStrip`: a row per waiting session (dot, title, request count, Open).
+fn others_strip(others: &[crate::model::NeedingInput], cx: &Context<Shell>) -> AnyElement {
+    let p = &Ui::get(cx).palette;
+    let muted = p.c("muted-foreground");
+    let rows = others.iter().take(MAX_OTHERS_SHOWN).map(|item| {
+        let id = item.id.clone();
+        div()
+            .flex()
+            .min_h(px(44.))
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .child(needs_input_dot(p))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .text_color(p.c("foreground"))
+                    .child(item.title.clone()),
+            )
+            .when(item.pending.count > 1, |d| {
+                d.child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(muted)
+                        .child(format!("{} requests", item.pending.count)),
+                )
+            })
+            .child(
+                Button::new(SharedString::from(format!("open-waiting-{id}")), "Open")
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.select_session(id.clone(), cx)),
+                    ),
+            )
+    });
+    let remaining = others.len().saturating_sub(MAX_OTHERS_SHOWN);
+    div()
+        .overflow_hidden()
+        .rounded(px(12.))
+        .border_1()
+        .border_color(p.c("border").opacity(0.8))
+        .bg(p.c("card"))
+        .p(px(6.))
+        // shadow-md
+        .shadow(vec![
+            BoxShadow {
+                color: gpui_kit::hsla(0., 0., 0., 0.1),
+                offset: point(px(0.), px(4.)),
+                blur_radius: px(6.),
+                spread_radius: px(-1.),
+                inset: false,
+            },
+            BoxShadow {
+                color: gpui_kit::hsla(0., 0., 0., 0.1),
+                offset: point(px(0.), px(2.)),
+                blur_radius: px(4.),
+                spread_radius: px(-2.),
+                inset: false,
+            },
+        ])
+        .child(div().flex().flex_col().children(rows))
+        .when(remaining > 0, |d| {
+            d.child(
+                div()
+                    .px_2()
+                    .pb_1()
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(muted)
+                    .child(format!("+{remaining} more")),
+            )
+        })
+        .into_any_element()
+}
+
+/// `SessionNeedsInputIndicator`: a 6 px `status-warning` dot.
+pub fn needs_input_dot(p: &Palette) -> gpui_kit::Div {
+    div()
+        .flex_none()
+        .size(px(6.))
+        .rounded_full()
+        .bg(p.c("status-warning"))
+}
+
+/// The dialog card itself (`role="dialog"`).
+fn dialog_card(state: &DockState, cx: &Context<Shell>) -> Option<AnyElement> {
     let prompt = state.dock.prompt()?;
     let p = &Ui::get(cx).palette;
     let parts = prompt.title_parts();
@@ -662,7 +783,7 @@ pub fn render(state: &DockState, cx: &Context<Shell>) -> Option<AnyElement> {
         .child(header)
         .children(body)
         .children(error);
-    Some(div().w_full().mb_2().child(card).into_any_element())
+    Some(card.into_any_element())
 }
 
 /// `SelectBody` / `ChooseBody`: radio rows with quick keys 1–9; `choose` adds a

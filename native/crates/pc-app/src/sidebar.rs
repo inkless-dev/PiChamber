@@ -293,7 +293,11 @@ fn session_card(
         .text_color(p.c("subtle-foreground"))
         .whitespace_nowrap()
         .group_hover(group.clone(), |s| s.opacity(0.))
-        .child(compact_age(row.updated_ms, now));
+        // A session waiting on the user shows the needs-input dot where its age goes.
+        .map(|d| match &row.needs_input {
+            Some(_) => d.child(crate::dialog_dock::needs_input_dot(p)),
+            None => d.child(compact_age(row.updated_ms, now)),
+        });
     let archive = div()
         .absolute()
         .top_0()

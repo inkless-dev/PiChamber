@@ -20,6 +20,27 @@ pub struct SessionRow {
     pub updated_ms: f64,
     pub sandboxed: bool,
     pub branch: Option<String>,
+    /// The daemon's open-request summary (`pendingInput`): the row's needs-input dot.
+    pub needs_input: Option<pc_protocol::model::PendingInputSummary>,
+}
+
+/// `getSessionDisplayTitle(session, 'Untitled session')`: the title, else "Awaiting first
+/// prompt" for an authoritatively empty session, else the fallback. An unknown count never
+/// reads as empty.
+pub fn display_title(title: Option<&str>, message_count: Option<u64>) -> String {
+    match title.map(str::trim).filter(|t| !t.is_empty()) {
+        Some(t) => t.to_string(),
+        None if message_count == Some(0) => "Awaiting first prompt".into(),
+        None => "Untitled session".into(),
+    }
+}
+
+/// A session waiting on the user (`selectSessionsNeedingInput`), for the dock's strip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NeedingInput {
+    pub id: String,
+    pub title: String,
+    pub pending: pc_protocol::model::PendingInputSummary,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -30,6 +51,8 @@ pub struct ShellModel {
     /// `None` is "All sessions".
     pub selected_project: Option<String>,
     pub server_label: String,
+    /// Every catalog session with open requests, oldest waiter first.
+    pub needing_input: Vec<NeedingInput>,
 }
 
 impl ShellModel {
@@ -80,6 +103,7 @@ impl ShellModel {
             updated_ms: now - age,
             sandboxed: false,
             branch: None,
+            needs_input: None,
         };
         let mut sessions = vec![
             session(
@@ -136,6 +160,7 @@ impl ShellModel {
             selected_session: Some("s2".into()),
             selected_project: None,
             server_label: "This server".into(),
+            needing_input: Vec::new(),
         }
     }
 }
@@ -197,5 +222,18 @@ mod tests {
         m.selected_project = Some("acme-web".into());
         let ids: Vec<_> = m.visible_sessions().iter().map(|s| s.id.clone()).collect();
         assert_eq!(ids, ["s4"]);
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::display_title;
+
+    #[test]
+    fn display_title_follows_get_session_display_title() {
+        assert_eq!(display_title(Some("  Fix it "), Some(0)), "Fix it");
+        assert_eq!(display_title(Some("   "), Some(0)), "Awaiting first prompt");
+        assert_eq!(display_title(None, Some(3)), "Untitled session");
+        assert_eq!(display_title(None, None), "Untitled session");
     }
 }
