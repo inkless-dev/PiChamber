@@ -119,6 +119,14 @@ pub fn render(
         .pb(px(8. - 2.))
         .child(
             Textarea::new(editor_state)
+                .on_paste({
+                    let shell = cx.entity().downgrade();
+                    move |item, window, cx| {
+                        shell
+                            .update(cx, |this, cx| this.on_paste(item, window, cx))
+                            .unwrap_or(false)
+                    }
+                })
                 .disabled(locked)
                 .appearance(false)
                 .bordered(false)

@@ -517,7 +517,7 @@ impl Shell {
     }
 
     /// The editor's text or caret changed: re-resolve the picker and load what it lists.
-    fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn composer_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (value, cursor) = {
             let state = self.composer.read(cx);
             (state.value().to_string(), state.cursor())
@@ -1959,7 +1959,7 @@ impl Shell {
     /// Send the composer's text to the open session, clear it and follow the reply
     /// (`scrollToBottomOnSend`).
     /// The selected session failed to load with `SESSION_IN_USE`.
-    fn session_in_use(&self) -> bool {
+    pub(crate) fn session_in_use(&self) -> bool {
         self.live
             .as_ref()
             .and_then(Live::load_failure)

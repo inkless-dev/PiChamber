@@ -108,6 +108,98 @@ impl Shell {
         cx.notify();
     }
 
+    /// `useComposerPaste`: a URL over a selection becomes `[selection](url)`; clipboard images
+    /// are attached under distinct names with `[name]` citations inserted at the caret (after
+    /// any text that came with them); text over 16,000 UTF-16 units becomes `pasted-text.txt`.
+    /// `true` consumes the paste; `false` lets the editor insert the text.
+    pub(crate) fn on_paste(
+        &mut self,
+        item: &gpui_kit::ClipboardItem,
+        window: &mut gpui_kit::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::composer_data::paste;
+        if self.session_in_use() {
+            return false;
+        }
+        let text = item.text().unwrap_or_default();
+        let oversized = crate::composer_data::attachments::oversized_paste_attachment(&text);
+        let (value, sel) = {
+            let state = self.composer.read(cx);
+            (state.value().to_string(), state.selected_range())
+        };
+        if !self.input_mode().is_shell() && oversized.is_none() && sel.end > sel.start {
+            let url = text.trim();
+            let selected = value.get(sel.clone()).unwrap_or_default();
+            if paste::should_wrap_as_link(url, selected) {
+                let link = format!("[{selected}]({url})");
+                self.composer
+                    .update(cx, |state, cx| state.replace(link, window, cx));
+                self.composer_changed(window, cx);
+                return true;
+            }
+        }
+        let images: Vec<&gpui_kit::Image> = item
+            .entries()
+            .iter()
+            .filter_map(|e| match e {
+                gpui_kit::ClipboardEntry::Image(image) => Some(image),
+                _ => None,
+            })
+            .collect();
+        if images.is_empty() {
+            let Some(file) = oversized else {
+                return false;
+            };
+            self.attach(file, cx);
+            return true;
+        }
+        // Clipboard images carry no name; the browser calls them `image.png`.
+        let names: Vec<String> = images
+            .iter()
+            .map(|i| format!("image.{}", i.format.extension()))
+            .collect();
+        let candidates: Vec<paste::ImageCandidate<'_>> = images
+            .iter()
+            .zip(&names)
+            .map(|(i, name)| paste::ImageCandidate {
+                name,
+                mime: i.format.mime_type(),
+            })
+            .collect();
+        let existing: Vec<&str> = self
+            .attachments
+            .list
+            .items()
+            .iter()
+            .map(|a| a.filename.as_str())
+            .collect();
+        let assigned = paste::assign_image_filenames(&candidates, &existing);
+        let pasted = if oversized.is_some() {
+            ""
+        } else {
+            text.as_str()
+        };
+        let insertion = paste::with_inline_boundaries(
+            &paste::image_paste_insertion(pasted, &paste::citation_text(&assigned)),
+            value.get(..sel.start).unwrap_or_default(),
+            value.get(sel.end..).unwrap_or_default(),
+        );
+        self.composer
+            .update(cx, |state, cx| state.replace(insertion, window, cx));
+        self.composer_changed(window, cx);
+        if let Some(file) = oversized {
+            self.attach(file, cx);
+        }
+        for (image, name) in images.iter().zip(assigned) {
+            self.attach(
+                NewAttachment::from_bytes(&name, image.format.mime_type(), image.bytes.clone()),
+                cx,
+            );
+        }
+        true
+    }
+
     /// Open the system file picker (`handlePickLocalFiles`).
     pub(crate) fn pick_attachments(&mut self, cx: &mut Context<Self>) {
         self.attachments.menu_open = false;

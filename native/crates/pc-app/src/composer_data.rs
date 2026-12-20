@@ -10,6 +10,8 @@
 //!   (`FileMentionAutocomplete.tsx`).
 //! - [`attachments`]: pending attachments and their upload lifecycle
 //!   (`sync/input-store.ts`, `sync/attachment-files.ts`).
+//! - [`paste`]: pasted-image names, citations and URL links
+//!   (`attachmentCitations.ts`, `composer/text.ts`).
 //!
 //! Offsets are UTF-8 byte offsets; React uses UTF-16 code units. Every
 //! delimiter these rules look at is ASCII or whole-char whitespace, so the
@@ -22,6 +24,7 @@
 pub mod attachments;
 pub mod commands;
 pub mod mentions;
+pub mod paste;
 pub mod trigger;
 
 pub use attachments::{
