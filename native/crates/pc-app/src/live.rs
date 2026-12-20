@@ -334,8 +334,13 @@ pub struct Drain {
 impl Live {
     /// Connect to `base` (e.g. `http://127.0.0.1:3902`). `waker` runs on any thread when the
     /// inbox goes from empty to non-empty.
-    pub fn connect(base: &str, token: Option<Secret>, waker: Waker) -> Self {
-        let http = HttpClient::new(base, token);
+    pub fn connect(
+        base: &str,
+        token: Option<Secret>,
+        headers: std::collections::BTreeMap<String, String>,
+        waker: Waker,
+    ) -> Self {
+        let http = HttpClient::with_headers(base, token, headers);
         let inbox: Arc<Inbox<Reply>> = Arc::new(Inbox::new());
         inbox.set_waker(waker);
         let workers = Workers::new(4);

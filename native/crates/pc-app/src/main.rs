@@ -60,6 +60,7 @@ mod rail;
 mod reveal;
 mod sandbox_text;
 mod selection;
+mod server_menu;
 mod session_menu;
 mod shell;
 mod shortcuts;
@@ -225,6 +226,8 @@ fn main() {
                     // `--theme` wins over the settings' theme.
                     shell.theme_locked = theme_locked;
                     if let Some(base) = server.as_deref() {
+                        shell.servers.current = pc_client::hosts::ENV_HOST_ID.to_owned();
+                        shell.servers.cli = Some(base.to_owned());
                         shell.connect(base, None);
                         if let Some(id) = session.clone() {
                             shell.select_session(id, cx);
@@ -232,7 +235,11 @@ fn main() {
                     } else if !has_detail {
                         // Local mode, the default.
                         match local_server::config() {
-                            Ok(config) => shell.start_local(config, session.clone(), cx),
+                            Ok(config) => {
+                                shell.start_local(config, session.clone(), cx);
+                                // The saved default server, when it answers.
+                                shell.boot_default_server(cx);
+                            }
                             Err(e) => log::error!("local server: {e:#}"),
                         }
                     }

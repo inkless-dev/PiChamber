@@ -21,6 +21,7 @@ pub mod auth;
 pub mod conn;
 pub mod error;
 pub mod framer;
+pub mod hosts;
 pub mod http;
 pub mod inbox;
 pub mod local;

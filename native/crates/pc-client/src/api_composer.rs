@@ -137,6 +137,9 @@ impl HttpClient {
             .header("Content-Length", len.to_string())
             .header("X-PiChamber-Filename", encode_component(filename))
             .header("X-PiChamber-Mime", mime);
+        for (name, value) in self.extra_headers() {
+            request = request.header(name.as_str(), value.as_str());
+        }
         if let Some(token) = self.token() {
             request = request.header("Authorization", format!("Bearer {}", token.expose()));
         }

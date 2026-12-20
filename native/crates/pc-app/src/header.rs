@@ -2,11 +2,9 @@
 //! button and (frameless windows) window controls on the right. The whole row drags the window.
 
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::{
-    Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px, rgb,
-};
+use gpui_kit::{Context, InteractiveElement, IntoElement, ParentElement, Styled, Window, div, px};
 use pc_ui::tokens::chrome::HEADER_HEIGHT;
-use pc_ui::{Icon, IconButton, Typo, TypoExt, Ui};
+use pc_ui::{Icon, IconButton, Ui};
 
 use crate::chrome::{drag_region, frameless, window_controls};
 use crate::model::ShellModel;
@@ -18,6 +16,8 @@ pub fn render(
     draft: Option<(String, Option<String>)>,
     // `BackgroundTasksMenu`'s button, while there are tasks.
     tasks: Option<gpui_kit::AnyElement>,
+    // The server button (`server_menu::button`).
+    server: gpui_kit::AnyElement,
     sidebar_open: bool,
     window: &mut Window,
     cx: &mut Context<Shell>,
@@ -129,32 +129,6 @@ pub fn render(
                 ),
         );
 
-    // `ProjectActionsButton` server chip: OS mark + server name.
-    let server = div()
-        .id("server-info")
-        .flex()
-        .flex_none()
-        .items_center()
-        .gap(px(6.))
-        .h(px(32.))
-        .px(px(10.))
-        .rounded(px(pc_ui::tokens::radius::MD))
-        .cursor_pointer()
-        .hover({
-            let c = p.c("interactive-hover");
-            move |s| s.bg(c)
-        })
-        // Brand colour of the server OS mark (Ubuntu orange), not a theme colour.
-        .child(Icon::new(os_icon()).size(18.).color(rgb(0xe95420)))
-        .child(
-            div()
-                .typo(Typo::UiLabel)
-                .medium()
-                .truncate()
-                .text_color(p.c("foreground"))
-                .child(model.server_label.clone()),
-        );
-
     drag_region(div().id("header"))
         .h(px(HEADER_HEIGHT))
         .flex_none()
@@ -198,9 +172,4 @@ pub fn render(
                 ),
         )
         .when(frameless(), |d| d.child(window_controls(window)))
-}
-
-/// The server's OS mark. The demo server is Ubuntu; the runtime info will supply it.
-fn os_icon() -> &'static str {
-    "ubuntu-fill"
 }

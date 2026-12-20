@@ -3,7 +3,7 @@
 //
 // Usage: node native/tools/parity/dump-layout.mjs <url-path> <out.json> [--theme dark|light]
 //          [--selector css] [--wait "text"] [--click "text"] [--width 1440 --height 900]
-//          [--type "text"] [--context-click "text"]
+//          [--type "text"] [--context-click "text"] [--init file.js]
 // --click clicks the first visible element containing the text (e.g. to expand a tool rail);
 // --click-selector clicks the first element matching a CSS selector.
 // --hover X,Y leaves the pointer at a viewport point (e.g. to expand the toast stack).
@@ -34,6 +34,8 @@ const hoverAt = opt('hover', null);
 const typeText = opt('type', null);
 const contextText = opt('context-click', null);
 const evalFile = opt('eval', null);
+// --init FILE: a script run before the page's own (e.g. a stub desktop bridge).
+const initFile = opt('init', null);
 const width = Number(opt('width', 1440));
 const height = Number(opt('height', 900));
 const base = opt('base', 'http://127.0.0.1:5180');
@@ -45,6 +47,7 @@ const executablePath = join(cache, dir, 'chrome-linux64', 'chrome');
 
 const browser = await chromium.launch({ executablePath, args: ['--force-color-profile=srgb', '--font-render-hinting=none'] });
 const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, colorScheme: theme });
+if (initFile) await page.addInitScript({ content: readFileSync(initFile, 'utf8') });
 await page.goto(base + path, { waitUntil: 'networkidle' });
 if (waitText) await page.getByText(waitText, { exact: false }).first().waitFor({ timeout: 30_000 });
 // --eval FILE: run the file's async function body in the page (it may import dev-server

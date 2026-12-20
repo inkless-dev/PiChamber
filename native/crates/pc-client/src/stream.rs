@@ -215,6 +215,7 @@ fn supervise<R: Send + 'static>(
                             &stream_query(&cursor.resume_point(), &config),
                         ),
                         token: http.token(),
+                        headers: http.extra_headers().clone(),
                         agent: agent.clone(),
                         connect_timeout,
                         read_timeout,
@@ -272,6 +273,7 @@ struct Reader<R> {
     reconnect: bool,
     url: String,
     token: Option<crate::Secret>,
+    headers: std::collections::BTreeMap<String, String>,
     agent: ureq::Agent,
     connect_timeout: Duration,
     read_timeout: Duration,
@@ -302,6 +304,9 @@ impl<R> Reader<R> {
             .build()
             .header("Accept", "text/event-stream")
             .header("Cache-Control", "no-cache");
+        for (name, value) in &self.headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
         if let Some(token) = &self.token {
             request = request.header("Authorization", format!("Bearer {}", token.expose()));
         }

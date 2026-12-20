@@ -13,6 +13,7 @@
 //! Every method blocks. Run them on [`crate::Workers`], never on the UI
 //! thread.
 
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Read;
 use std::sync::{Arc, RwLock};
@@ -82,6 +83,8 @@ struct Inner {
     base: String,
     agent: ureq::Agent,
     token: RwLock<Option<Secret>>,
+    /// Sanitized extra headers (never `Authorization`), sent on every request.
+    headers: BTreeMap<String, String>,
 }
 
 /// A cheap-to-clone handle to one server.
@@ -95,6 +98,7 @@ impl fmt::Debug for HttpClient {
         f.debug_struct("HttpClient")
             .field("base", &self.inner.base)
             .field("has_token", &self.token().is_some())
+            .field("extra_headers", &self.inner.headers.len())
             .finish()
     }
 }
@@ -277,6 +281,20 @@ impl HttpClient {
     /// `base` is the server origin, e.g. `http://127.0.0.1:3902` (a trailing
     /// slash is dropped).
     pub fn new(base: impl Into<String>, token: Option<Secret>) -> Self {
+        Self::with_headers(base, token, BTreeMap::new())
+    }
+
+    /// [`HttpClient::new`] plus extra request headers (e.g. Cloudflare Access
+    /// service-token headers) sent on every request this client or its event
+    /// stream makes. They pass through
+    /// [`crate::hosts::sanitize_request_headers`], so `Authorization` and
+    /// malformed names or values are dropped and can never override the
+    /// bearer token.
+    pub fn with_headers(
+        base: impl Into<String>,
+        token: Option<Secret>,
+        headers: BTreeMap<String, String>,
+    ) -> Self {
         let mut base = base.into();
         while base.ends_with('/') {
             base.pop();
@@ -286,6 +304,7 @@ impl HttpClient {
                 base,
                 agent: build_agent(CONNECT_TIMEOUT),
                 token: RwLock::new(token),
+                headers: crate::hosts::sanitize_request_headers(&headers),
             }),
         }
     }
@@ -297,6 +316,11 @@ impl HttpClient {
     /// The shared ureq agent, for calls `attempt` cannot make (raw uploads).
     pub(crate) fn agent(&self) -> &ureq::Agent {
         &self.inner.agent
+    }
+
+    /// The sanitized extra headers, for requests built outside `attempt`.
+    pub(crate) fn extra_headers(&self) -> &BTreeMap<String, String> {
+        &self.inner.headers
     }
 
     /// Whether the base URL names this machine (`127.0.0.0/8`, `::1`,
@@ -343,6 +367,9 @@ impl HttpClient {
                     .timeout_global(Some(timeout))
                     .build()
                     .header("Accept", "application/json");
+                for (name, value) in &self.inner.headers {
+                    b = b.header(name.as_str(), value.as_str());
+                }
                 if let Some(auth) = &auth {
                     b = b.header("Authorization", auth.as_str());
                 }
@@ -440,6 +467,14 @@ impl HttpClient {
         options: CallOptions,
     ) -> Result<BytesResponse, ClientError> {
         let url = self.url(path, query);
+        // Client headers first; the caller's validators follow.
+        let all_headers: Vec<(&str, &str)> = self
+            .inner
+            .headers
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str()))
+            .chain(headers.iter().copied())
+            .collect();
         let attempts = if options.retry { 2 } else { 1 };
         let mut last = None;
         for attempt in 0..attempts {
@@ -451,7 +486,7 @@ impl HttpClient {
                 &self.inner.agent,
                 &url,
                 auth.as_deref(),
-                headers,
+                &all_headers,
                 limit,
                 options.timeout,
             ) {
@@ -551,5 +586,139 @@ mod tests {
         let client = HttpClient::new("http://127.0.0.1:1/", Some(Secret::new("oc_client_x")));
         assert_eq!(client.base_url(), "http://127.0.0.1:1");
         assert!(!format!("{client:?}").contains("oc_client"));
+    }
+
+    use std::io::Write as _;
+    use std::net::TcpListener;
+    use std::thread::JoinHandle;
+
+    /// Serve one connection with `status`/`body`; the thread returns the
+    /// request head, lowercased.
+    fn serve_head(status: &'static str, body: &'static str) -> (String, JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            while !raw.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+            }
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes());
+            String::from_utf8_lossy(&raw).to_ascii_lowercase()
+        });
+        (url, handle)
+    }
+
+    fn cf_headers() -> BTreeMap<String, String> {
+        BTreeMap::from([
+            ("CF-Access-Client-Id".to_owned(), "id.access".to_owned()),
+            ("CF-Access-Client-Secret".to_owned(), "s3cret".to_owned()),
+        ])
+    }
+
+    fn header_count(head: &str, name: &str) -> usize {
+        head.lines()
+            .filter(|l| l.starts_with(&format!("{name}:")))
+            .count()
+    }
+
+    #[test]
+    fn json_request_carries_extra_headers() {
+        let (url, server) = serve_head("200 OK", "{}");
+        let client = HttpClient::with_headers(url, Some(Secret::new("tok")), cf_headers());
+        let _: serde_json::Value = client
+            .json(Method::Get, "/x", &[], None::<&()>, CallOptions::default())
+            .unwrap();
+        let head = server.join().unwrap();
+        assert!(head.contains("cf-access-client-id: id.access"));
+        assert!(head.contains("cf-access-client-secret: s3cret"));
+        assert!(head.contains("authorization: bearer tok"));
+    }
+
+    #[test]
+    fn get_bytes_carries_extra_and_caller_headers() {
+        let (url, server) = serve_head("200 OK", "{}");
+        let client = HttpClient::with_headers(url, None, cf_headers());
+        client
+            .get_bytes(
+                "/x",
+                &[],
+                &[("If-None-Match", "\"v1\"")],
+                1024,
+                CallOptions::default(),
+            )
+            .unwrap();
+        let head = server.join().unwrap();
+        assert!(head.contains("cf-access-client-id: id.access"));
+        assert!(head.contains("if-none-match: \"v1\""));
+    }
+
+    #[test]
+    fn forbidden_headers_are_dropped_and_the_token_wins() {
+        let (url, server) = serve_head("200 OK", "{}");
+        let mut headers = cf_headers();
+        headers.insert("Authorization".to_owned(), "Bearer evil".to_owned());
+        headers.insert("bad\nname".to_owned(), "v".to_owned());
+        let client = HttpClient::with_headers(url, Some(Secret::new("tok")), headers);
+        assert_eq!(client.extra_headers().len(), 2);
+        let _: serde_json::Value = client
+            .json(Method::Get, "/x", &[], None::<&()>, CallOptions::default())
+            .unwrap();
+        let head = server.join().unwrap();
+        assert_eq!(header_count(&head, "authorization"), 1);
+        assert!(head.contains("authorization: bearer tok"));
+        assert!(!head.contains("evil"));
+    }
+
+    #[test]
+    fn debug_shows_only_the_header_count() {
+        let client = HttpClient::with_headers("http://127.0.0.1:1", None, cf_headers());
+        let text = format!("{client:?}");
+        assert!(text.contains("extra_headers: 2"));
+        assert!(!text.contains("CF-Access"));
+        assert!(!text.contains("s3cret"));
+    }
+
+    #[test]
+    fn upload_carries_extra_headers() {
+        let (url, server) = serve_head("201 Created", "{}");
+        let client = HttpClient::with_headers(url, None, cf_headers());
+        let _ = client.upload_attachment(
+            std::io::Cursor::new(Vec::new()),
+            0,
+            "a.txt",
+            "text/plain",
+            &mut |_, _| {},
+            &std::sync::atomic::AtomicBool::new(false),
+        );
+        let head = server.join().unwrap();
+        assert!(head.contains("cf-access-client-id: id.access"));
+    }
+
+    #[test]
+    fn event_stream_carries_extra_headers() {
+        use crate::inbox::Inbox;
+        use crate::stream::{EventStream, ResumePoint, StreamConfig};
+        let (url, server) = serve_head("401 Unauthorized", "{}");
+        let client = HttpClient::with_headers(url, Some(Secret::new("tok")), cf_headers());
+        let stream = EventStream::start(
+            client,
+            std::sync::Arc::new(Inbox::<()>::new()),
+            std::sync::Arc::new(ResumePoint::default),
+            StreamConfig::default(),
+        );
+        let head = server.join().unwrap();
+        stream.stop();
+        assert!(head.contains("cf-access-client-id: id.access"));
+        assert!(head.contains("authorization: bearer tok"));
     }
 }

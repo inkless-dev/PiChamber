@@ -59,7 +59,7 @@ pub struct Shell {
     /// The supervised local server (local mode).
     local: Option<crate::local_server::Local>,
     /// A session to open once the local server is up.
-    pending_session: Option<String>,
+    pub(crate) pending_session: Option<String>,
     _quit: Option<gpui_kit::Subscription>,
     _save_on_quit: gpui_kit::Subscription,
     pub(crate) persist: crate::persist::Persist,
@@ -75,6 +75,8 @@ pub struct Shell {
     composer_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// The live turn's status line.
     pub(crate) live_labels: crate::live_status::LiveLabels,
+    /// Which server this window talks to, the saved ones, and the header menu.
+    pub(crate) servers: crate::server_menu::Servers,
     /// `TimelineState::keys_epoch` the text selection was made under.
     pub(crate) selection_epoch: u64,
     /// Attachments taken by a draft's first send, sent with it once the session exists.
@@ -276,6 +278,11 @@ impl Shell {
             composer_width: Default::default(),
             selection_epoch: 0,
             live_labels: Default::default(),
+            servers: crate::server_menu::Servers::new(
+                crate::local_server::data_dir()
+                    .ok()
+                    .map(pc_client::hosts::SettingsPaths::new),
+            ),
             first_attachments: None,
             draft_rt: crate::draft_wiring::DraftWiring::restore(restored.remembered.clone()),
             autocomplete: Default::default(),
@@ -461,9 +468,24 @@ impl Shell {
 
     /// Connect to a server; the store then drives the sidebar and the transcript.
     pub fn connect(&mut self, base: &str, token: Option<pc_client::Secret>) {
+        self.connect_endpoint(&crate::server_menu::Endpoint {
+            base: base.to_owned(),
+            token,
+            headers: Default::default(),
+        });
+    }
+
+    /// Connect to a server with its request headers. Everything from the previous
+    /// connection is dropped with its `Live`.
+    pub fn connect_endpoint(&mut self, endpoint: &crate::server_menu::Endpoint) {
         let wake = self.wake.clone();
-        let live = Live::connect(base, token, Box::new(move || wake()));
-        self.draft_rt.connect(base);
+        let live = Live::connect(
+            &endpoint.base,
+            endpoint.token.clone(),
+            endpoint.headers.clone(),
+            Box::new(move || wake()),
+        );
+        self.draft_rt.connect(&endpoint.base);
         self.model = live.shell_model(&self.model);
         self.live = Some(live);
     }
@@ -505,6 +527,16 @@ impl Shell {
             }
         }
         if let Some((base, token)) = started {
+            self.servers.local = Some(crate::server_menu::Endpoint {
+                base: base.clone(),
+                token: token.clone(),
+                headers: Default::default(),
+            });
+            // On another server (the saved default, or switched away): keep it running for
+            // a switch back, but don't take the window.
+            if !self.servers.is_local() {
+                return;
+            }
             let reopen = self
                 .pending_session
                 .take()
@@ -2854,6 +2886,7 @@ impl Render for Shell {
             self.live_labels.clear();
         }
         self.selection_frame(cx);
+        self.refresh_server_icon(cx);
         // `--scroll`: once every row is measured, scroll by pixels.
         if let Some(y) = self.pending_scroll {
             if self.timeline.list.is_scrolled_to_end().is_some() {
@@ -3129,6 +3162,7 @@ impl Render for Shell {
                 tasks_view.as_ref().map(|(_, active)| {
                     crate::background_tasks::trigger(*active > 0, &self.tasks_ui, cx)
                 }),
+                crate::server_menu::button(&self.servers, cx).into_any_element(),
                 self.sidebar.open,
                 window,
                 cx,
@@ -3249,6 +3283,7 @@ impl Render for Shell {
             .children(checkout_dialog)
             .children(starter_picker)
             .children(tasks_menu)
+            .children(crate::server_menu::popover(&self.servers, cx))
             .children(dialog)
             .children(toaster);
         chrome::frame(root.into_any_element(), window, cx)
