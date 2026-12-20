@@ -4,7 +4,7 @@
 //! - `--theme <id>`: a built-in theme id (default `pichamber-dark`).
 //! - `--size <W>x<H>`: initial window size in logical px (default 1280x800).
 //! - `--server <url>`: connect to a running PiChamber server (e.g. `http://127.0.0.1:3902`,
-//!   or `tools/replay-server`). Without it the shell shows demo data.
+//!   or `tools/replay-server`). Without it the bundled local server is used.
 //! - `--session <id>`: open this session once connected.
 //! - `--expand`: open every turn's activity rail.
 //! - `--scroll <px>`: initial transcript scroll offset.
@@ -226,8 +226,14 @@ fn main() {
             },
             move |window, cx| {
                 cx.new(|cx| {
-                    let mut shell =
-                        shell::Shell::new(model::ShellModel::demo(), transcript, window, cx);
+                    // Sample data only for an offline `--detail` view (bench, parity shots); a
+                    // real connection starts empty and fills in from the server.
+                    let initial = if has_detail {
+                        model::ShellModel::demo()
+                    } else {
+                        model::ShellModel::default()
+                    };
+                    let mut shell = shell::Shell::new(initial, transcript, window, cx);
                     // `--theme` wins over the settings' theme.
                     shell.theme_locked = theme_locked;
                     if let Some(base) = server.as_deref() {
