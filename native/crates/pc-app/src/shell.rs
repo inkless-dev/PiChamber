@@ -739,8 +739,17 @@ impl Shell {
             .collect();
         let selected = self.draft_project().map(|p| p.id.as_str());
         let owner = owning_project_path(directory, &projects, selected);
-        // Native keeps no worktree list yet, so only the folder and its project count.
-        let directories = project_directories(directory, owner, &[]);
+        // `availableWorktreesByProject`: the owning project's linked worktrees count too.
+        let worktrees: Vec<String> = owner
+            .map(|root| {
+                live.worktrees
+                    .linked_worktrees(root)
+                    .into_iter()
+                    .map(|w| w.path)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let directories = project_directories(directory, owner, &worktrees);
         let mut sessions: Vec<ActiveSession> = live
             .store
             .catalog()
