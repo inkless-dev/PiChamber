@@ -23,6 +23,8 @@ pub struct DraftUi {
     /// The open select's highlighted item (`data-highlighted`): the pointer's, or the one the
     /// arrow keys moved to. Opening starts it on the selected item.
     pub highlight: Option<usize>,
+    /// Typing jumps to an item (base-ui's typeahead).
+    pub typeahead: pc_ui::typeahead::Typeahead,
     /// The starter chips' drag and the "+" picker.
     pub chips: crate::starter_chips::ChipsUi,
     /// The branch checkout dialog (`DraftBranchCheckoutDialog`'s state).

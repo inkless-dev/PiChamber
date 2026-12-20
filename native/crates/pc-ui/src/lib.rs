@@ -21,6 +21,7 @@ pub mod rich_text;
 pub mod text_button;
 pub mod tokens;
 pub mod tooltip;
+pub mod typeahead;
 pub mod ui;
 pub mod working_mark;
 

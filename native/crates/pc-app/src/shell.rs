@@ -708,6 +708,7 @@ impl Shell {
     pub fn toggle_draft_folders(&mut self, cx: &mut Context<Self>) {
         self.draft_ui.folder_open = !self.draft_ui.folder_open;
         self.draft_ui.branch_open = false;
+        self.draft_ui.typeahead.reset();
         self.draft_ui.highlight = self.draft_folder_options().iter().position(|o| o.selected);
         // `WorktreeDiscovery`: opening the list revalidates each project's worktrees (at
         // most every 30 s).
@@ -726,6 +727,7 @@ impl Shell {
         self.draft_ui.branch_open = !self.draft_ui.branch_open;
         self.draft_ui.folder_open = false;
         let (options, selected) = self.draft_branch_options();
+        self.draft_ui.typeahead.reset();
         self.draft_ui.highlight = options.iter().position(|b| Some(b) == selected.as_ref());
         if self.draft_ui.branch_open
             && let Some(directory) = self.draft.as_ref().map(|d| d.directory.clone())
@@ -1245,15 +1247,63 @@ impl Shell {
     }
 
     /// Keys while a draft select is open (base-ui's list navigation): Up and Down move the
-    /// highlight (without wrapping), Home and End jump, Enter or Space picks. `true` when the
-    /// key was the select's.
-    fn draft_menu_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    /// highlight (without wrapping), Home and End jump, Enter or Space picks, and typing jumps
+    /// to an item starting with what was typed. `true` when the key was the select's.
+    fn draft_menu_key(&mut self, keystroke: &gpui_kit::Keystroke, cx: &mut Context<Self>) -> bool {
         let ui = &self.draft_ui;
         if !(ui.folder_open || ui.branch_open) {
             return false;
         }
+        let m = &keystroke.modifiers;
+        if m.control || m.alt || m.platform || m.function {
+            return false;
+        }
         let folders = ui.folder_open.then(|| self.draft_folder_options());
-        let branches = ui.branch_open.then(|| self.draft_branch_options().0);
+        let branches = ui.branch_open.then(|| self.draft_branch_options());
+        let now = std::time::Instant::now();
+        let typed = match keystroke.key.as_str() {
+            "space" => Some(" "),
+            _ => keystroke
+                .key_char
+                .as_deref()
+                .filter(|c| c.chars().all(|c| !c.is_control())),
+        };
+        if let Some(ch) = typed {
+            let (labels, selected): (Vec<String>, Option<usize>) = match (&folders, &branches) {
+                (Some(f), _) => (
+                    f.iter()
+                        .map(|o| {
+                            o.project.as_ref().map_or_else(
+                                || crate::draft_view::HOME_LABEL.to_string(),
+                                |p| p.0.clone(),
+                            )
+                        })
+                        .collect(),
+                    f.iter().position(|o| o.selected),
+                ),
+                (None, Some((b, sel))) => {
+                    (b.clone(), b.iter().position(|x| Some(x) == sel.as_ref()))
+                }
+                _ => (Vec::new(), None),
+            };
+            let highlight = self.draft_ui.highlight;
+            if let Some(found) = self
+                .draft_ui
+                .typeahead
+                .key(ch, &labels, selected, highlight, now)
+            {
+                if found.is_some() {
+                    self.draft_ui.highlight = found;
+                    cx.notify();
+                }
+                return true;
+            }
+        }
+        if m.shift {
+            return false;
+        }
+        let key = keystroke.key.as_str();
+        let branches = branches.map(|b| b.0);
         let len = folders
             .as_ref()
             .map_or_else(|| branches.as_ref().map_or(0, Vec::len), Vec::len);
@@ -2787,7 +2837,7 @@ impl Render for Shell {
             .relative()
             // An open draft select takes the list keys before the composer sees them.
             .capture_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
-                if !e.keystroke.modifiers.modified() && this.draft_menu_key(&e.keystroke.key, cx) {
+                if this.draft_menu_key(&e.keystroke, cx) {
                     cx.stop_propagation();
                 }
             }))
