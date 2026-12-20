@@ -4,14 +4,14 @@
 //! tree with hits. Directories load lazily through `pc_files::FilesTree`; files and folders
 //! carry their Git change marks.
 
-use std::collections::HashSet;
 use std::time::Instant;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px,
+    AnimationExt as _, AnyElement, AppContext as _, Context, Entity, InteractiveElement,
+    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, Task, Window,
+    div, px,
 };
 use pc_files::tree::{
     Chrome, FilesTree, FinishOutcome, LoadFailure, LoadStart, TreeRow, TreeScope,
@@ -40,7 +40,8 @@ const INDENT: f32 = 22.;
 pub struct FilesPanel {
     pub(crate) folder: Option<String>,
     tree: FilesTree,
-    expanded: HashSet<String>,
+    /// The tab whose unsaved changes the dialog asks about.
+    pub(crate) confirm_close: Option<String>,
     search: SearchModel,
     search_input: Option<Entity<InputState>>,
     search_timer: Option<Task<()>>,
@@ -65,7 +66,7 @@ impl Default for FilesPanel {
         Self {
             folder: None,
             tree: FilesTree::new(scope("")),
-            expanded: HashSet::new(),
+            confirm_close: None,
             search: SearchModel::new(Chrome::Desktop),
             search_input: None,
             search_timer: None,
@@ -160,6 +161,15 @@ impl Shell {
             self.files_panel.tree.set_visible(true);
             self.files_panel.search.set_context(folder, false);
             self.files_load(folder.to_owned(), false, cx);
+            // The folder's saved tabs and expanded folders come back.
+            self.files_tabs.ensure_selected_path(folder);
+            self.files_panel.selected = self.files_tabs.selected_path(folder).map(str::to_owned);
+            for path in self.files_tabs.expanded_paths(folder).to_vec() {
+                self.files_load(path, false, cx);
+            }
+            if let Some(path) = self.files_panel.selected.clone() {
+                self.file_editor_open(path, false, window, cx);
+            }
         }
         self.files_panel.scale = window.scale_factor();
         if self.files_panel.search_input.is_none() {
@@ -188,7 +198,7 @@ impl Shell {
                         })
                         .collect()
                 });
-                let open: Vec<String> = self.files_panel.selected.iter().cloned().collect();
+                let open = self.files_tabs.open_paths(folder).to_vec();
                 self.files_panel.marks =
                     FileTreeStatusIndex::new(folder, &open, changes.as_deref());
             }
@@ -231,9 +241,12 @@ impl Shell {
                     Ok((ticket, entries)) => f.tree.finish_load(ticket, Ok(entries)),
                     Err((ticket, e)) => f.tree.finish_load(ticket, Err(e.clone())),
                 };
-                if let FinishOutcome::DirectoryRemoved { path } = outcome {
-                    f.expanded
-                        .retain(|p| p != &path && !p.starts_with(&format!("{path}/")));
+                if let (FinishOutcome::DirectoryRemoved { path }, Some(root)) =
+                    (outcome, f.folder.clone())
+                {
+                    this.files_tabs
+                        .remove_expanded_paths_by_prefix(&root, &path);
+                    this.save_files();
                 }
                 cx.notify();
             });
@@ -243,10 +256,14 @@ impl Shell {
     }
 
     fn files_toggle_dir(&mut self, path: String, cx: &mut Context<Self>) {
-        if !self.files_panel.expanded.remove(&path) {
-            self.files_panel.expanded.insert(path.clone());
+        let Some(root) = self.files_panel.folder.clone() else {
+            return;
+        };
+        self.files_tabs.toggle_expanded(&root, &path);
+        if self.files_tabs.expanded_paths(&root).contains(&path) {
             self.files_load(path, false, cx);
         }
+        self.save_files();
         cx.notify();
     }
 
@@ -258,7 +275,7 @@ impl Shell {
         let Some(root) = f.folder.clone() else {
             return;
         };
-        let expanded: Vec<String> = f.expanded.iter().cloned().collect();
+        let expanded = self.files_tabs.expanded_paths(&root).to_vec();
         let Some(live) = self.live.as_ref() else {
             return;
         };
@@ -330,10 +347,63 @@ impl Shell {
 
     /// Open a file in the editor (`handleOpenFile`).
     pub(crate) fn files_open(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.files_panel.folder.clone() else {
+            return;
+        };
+        self.files_tabs.add_open_path(&root, &path, true);
+        self.files_tabs.set_selected_path(&root, Some(&path), true);
         self.files_panel.selected = Some(path.clone());
         self.files_panel.crowded_shown = false;
-        self.file_editor_open(path, window, cx);
+        self.files_panel.git_seen = None;
+        self.file_editor_open(path, false, window, cx);
+        self.save_files();
         cx.notify();
+    }
+
+    /// A tab's close button: unsaved changes ask first (`UnsavedChangesDialog`).
+    pub(crate) fn files_close(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.open_files.get(&path).is_some_and(|f| f.dirty) {
+            self.files_panel.confirm_close = Some(path);
+        } else {
+            self.files_close_now(path, cx);
+        }
+        cx.notify();
+    }
+
+    /// Close a tab: its neighbour (right, else left) becomes the selection.
+    pub(crate) fn files_close_now(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(root) = self.files_panel.folder.clone() else {
+            return;
+        };
+        self.files_panel.confirm_close = None;
+        self.open_files.remove(&path);
+        self.files_tabs.close_tab(&root, &path);
+        self.files_panel.selected = self.files_tabs.selected_path(&root).map(str::to_owned);
+        self.files_panel.git_seen = None;
+        self.save_files();
+        cx.notify();
+    }
+
+    /// Switch to an open tab.
+    fn files_select(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.files_panel.folder.clone() else {
+            return;
+        };
+        self.files_tabs.set_selected_path(&root, Some(&path), true);
+        self.files_panel.selected = Some(path.clone());
+        self.file_editor_open(path, false, window, cx);
+        self.save_files();
+        cx.notify();
+    }
+
+    /// The `files-view` document: tabs per folder and the tree column.
+    pub(crate) fn save_files(&mut self) {
+        let doc = serde_json::json!({
+            "tabs": serde_json::to_value(&self.files_tabs).unwrap_or_default(),
+            "treeWidth": self.files_panel.tree_width,
+            "treeVisible": self.files_panel.tree_visible,
+        });
+        self.persist.save_files(doc);
     }
 
     /// The tree column (or the whole surface while it fills the panel).
@@ -439,7 +509,10 @@ impl Shell {
                         "Collapse all folders",
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.files_panel.expanded.clear();
+                        if let Some(root) = this.files_panel.folder.clone() {
+                            this.files_tabs.collapse_all(&root);
+                            this.save_files();
+                        }
                         cx.notify();
                     })),
                 );
@@ -513,7 +586,8 @@ impl Shell {
         } else if !f.tree.has_tree() {
             list = list.child(note("Loading...".into(), muted));
         } else {
-            for row in f.tree.rows(&f.expanded) {
+            let root = f.folder.clone().unwrap_or_default();
+            for row in f.tree.rows(&self.files_tabs.expanded_set(&root)) {
                 list = list.child(self.tree_row(row, cx));
             }
         }
@@ -864,69 +938,53 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The header for Files: the open file's tab (or "Files"), then the tree toggle.
+    /// The header for Files: a tab per open file (or "Files"), then the tree toggle.
     pub(crate) fn files_header(&self, cx: &Context<Self>) -> AnyElement {
         let f = &self.files_panel;
         let ui = Ui::get(cx);
         let p = ui.palette.clone();
         let l = f.layout(f.panel_width);
-        let (icon, label, dirty): (AnyElement, String, bool) = match &self.file_editor {
-            Some(open) => (
-                crate::file_icons::file_type_icon(&open.path, 14., !p.dark, self.files_panel.scale),
-                open.path
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or(&open.path)
-                    .to_owned(),
-                open.dirty,
-            ),
-            None => (div().into_any_element(), "Files".to_owned(), false),
-        };
-        let has_file = self.file_editor.is_some();
-        let tab = div()
-            .relative()
+        let root = f.folder.clone().unwrap_or_default();
+        let open = self.files_tabs.open_paths(&root);
+        let mut strip = div()
+            .id("files-tabs")
             .flex()
-            .items_center()
-            .gap(px(6.))
-            .pl(px(12.))
-            .pr(px(6.))
+            .flex_1()
+            .min_w_0()
             .h_full()
-            .max_w(px(220.))
-            .typo(Typo::UiLabel)
-            .text_color(p.c("foreground"))
-            .when(has_file, |d| d.child(icon))
-            .child(div().min_w_0().truncate().child(label))
-            .when(dirty, |d| {
-                d.child(
-                    div()
-                        .size(px(6.))
-                        .flex_none()
-                        .rounded_full()
-                        .bg(p.c("foreground").opacity(0.6)),
-                )
-            })
-            .child(
-                IconButton::new("files-tab-close", "close")
-                    .size(18.)
-                    .icon_size(12.)
-                    .tone(pc_ui::Tone::Quiet)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.file_editor.is_some() {
-                            this.file_editor_close(cx);
-                        } else {
-                            this.close_panel(window, cx);
-                        }
-                    })),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(px(2.))
-                    .bg(p.c("foreground")),
-            );
+            .items_stretch()
+            .overflow_x_scroll();
+        if open.is_empty() {
+            strip = strip.child(files_tab(
+                "files-tab-empty".into(),
+                None,
+                "Files".into(),
+                true,
+                false,
+                &p,
+                f.scale,
+                cx.listener(|_, _, _, _| {}),
+                cx.listener(|this, _, window, cx| this.close_panel(window, cx)),
+            ));
+        }
+        for path in open {
+            let active = f.selected.as_deref() == Some(path.as_str());
+            let dirty = self.open_files.get(path).is_some_and(|o| o.dirty);
+            let name = path.rsplit('/').next().unwrap_or(path).to_owned();
+            let (a, b) = (path.clone(), path.clone());
+            strip = strip.child(files_tab(
+                SharedString::from(format!("files-tab-{path}")),
+                Some(path),
+                name,
+                active,
+                dirty,
+                &p,
+                f.scale,
+                cx.listener(move |this, _, window, cx| this.files_select(a.clone(), window, cx)),
+                cx.listener(move |this, _, _, cx| this.files_close(b.clone(), cx)),
+            ));
+        }
+        let has_file = f.selected.is_some();
         let width = f.panel_width;
         let shown = l.shown;
         div()
@@ -934,12 +992,11 @@ impl Shell {
             .flex_1()
             .min_w_0()
             .items_stretch()
-            .child(tab)
-            .child(div().flex_1())
+            .child(strip)
             .when(has_file && !l.fills, |d| {
                 let selected = p.c("interactive-selection");
                 d.child(
-                    div().flex().items_center().child(
+                    div().flex().flex_none().items_center().pl_1().child(
                         div().rounded(px(6.)).when(shown, |d| d.bg(selected)).child(
                             IconButton::new("files-tree-toggle", "node-tree")
                                 .size(32.)
@@ -954,6 +1011,7 @@ impl Shell {
                                 )
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.files_panel.toggle_tree(width);
+                                    this.save_files();
                                     cx.notify();
                                 })),
                         ),
@@ -962,4 +1020,201 @@ impl Shell {
             })
             .into_any_element()
     }
+
+    /// `UnsavedChangesDialog` for the tab being closed.
+    pub(crate) fn render_unsaved_dialog(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        let path = self.files_panel.confirm_close.clone()?;
+        let p = Ui::get(cx).palette.clone();
+        let saving = self.open_files.get(&path).is_some_and(|f| f.saving);
+        let backdrop = gpui_kit::hsla(0., 0., 0., if p.dark { 0.4 } else { 0.25 });
+        let success = p.c("status-success");
+        let destructive = p.c("destructive");
+        let button = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .h(px(32.))
+                .px_3()
+                .rounded(px(8.))
+                .typo(Typo::UiLabel)
+                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                .cursor_pointer()
+                .child(label)
+        };
+        let (save_path, discard_path) = (path.clone(), path.clone());
+        let card = div()
+            .id("unsaved-dialog")
+            .w_full()
+            .max_w(px(448.))
+            .flex()
+            .flex_col()
+            .gap_4()
+            .p_6()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(p.c("border"))
+            .bg(p.c("background"))
+            .text_color(p.c("foreground"))
+            .on_mouse_down(gpui_kit::MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation()
+            })
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        div()
+                            .typo(Typo::Markdown)
+                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                            .child("Unsaved changes"),
+                    )
+                    .child(
+                        div()
+                            .typo(Typo::UiLabel)
+                            .text_color(p.c("muted-foreground"))
+                            .child("Save your edits before continuing?"),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(
+                        button("unsaved-save", "Save changes")
+                            .border_1()
+                            .border_color(success.opacity(0.35))
+                            .bg(success.opacity(0.1))
+                            .text_color(success)
+                            .hover(move |s| s.bg(success.opacity(0.2)))
+                            .when(saving, |d| d.opacity(0.5))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.file_save(save_path.clone(), true, cx)
+                            })),
+                    )
+                    .child(
+                        button("unsaved-discard", "Discard")
+                            .bg(destructive)
+                            .text_color(gpui_kit::white())
+                            .hover(move |s| s.bg(destructive.opacity(0.9)))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.files_close_now(discard_path.clone(), cx)
+                            })),
+                    ),
+            );
+        Some(
+            div()
+                .id("unsaved-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .p_4()
+                .bg(backdrop)
+                .occlude()
+                .on_mouse_down(
+                    gpui_kit::MouseButton::Left,
+                    cx.listener(|this, _, _, cx| {
+                        this.files_panel.confirm_close = None;
+                        cx.notify();
+                    }),
+                )
+                .child(card)
+                .with_animation(
+                    "unsaved-enter",
+                    gpui_kit::Animation::new(pc_ui::popover::ENTER)
+                        .with_easing(|t| pc_ui::motion::curve::TW_EASE_OUT.ease(t)),
+                    |d, t| d.opacity(t),
+                )
+                .into_any_element(),
+        )
+    }
+}
+
+impl FilesPanel {
+    /// The tree column's saved width and visibility.
+    pub fn restore(doc: &serde_json::Value) -> Self {
+        Self {
+            tree_width: doc["treeWidth"]
+                .as_f64()
+                .map_or(TREE_WIDTH, |w| (w as f32).clamp(TREE_MIN, TREE_MAX)),
+            tree_visible: doc["treeVisible"].as_bool().unwrap_or(true),
+            ..Self::default()
+        }
+    }
+}
+
+/// One header tab (`SortableTabsStrip`'s default variant): the file icon, the name, a dirty dot,
+/// and its close button (shown on the active tab, on hover for the rest), underlined while active.
+#[allow(clippy::too_many_arguments)]
+fn files_tab(
+    id: SharedString,
+    path: Option<&str>,
+    name: String,
+    active: bool,
+    dirty: bool,
+    p: &pc_ui::Palette,
+    scale: f32,
+    on_select: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+    on_close: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut gpui_kit::App) + 'static,
+) -> AnyElement {
+    let group = SharedString::from(format!("{id}-group"));
+    let muted = p.c("muted-foreground");
+    let fg = p.c("foreground");
+    div()
+        .id(id.clone())
+        .group(group.clone())
+        .relative()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .pl(px(12.))
+        .pr(px(4.))
+        .h_full()
+        .max_w(px(224.))
+        .cursor_pointer()
+        .typo(Typo::UiLabel)
+        .text_color(if active { fg } else { muted })
+        .when(!active, |d| d.hover(move |s| s.text_color(fg)))
+        .on_click(on_select)
+        .children(path.map(|path| crate::file_icons::file_type_icon(path, 14., !p.dark, scale)))
+        .child(div().min_w_0().truncate().child(name))
+        .when(dirty, |d| {
+            d.child(
+                div()
+                    .size(px(6.))
+                    .flex_none()
+                    .rounded_full()
+                    .bg(fg.opacity(0.6)),
+            )
+        })
+        .child(
+            div()
+                .when(!active, |d| {
+                    d.invisible().group_hover(group, |s| s.visible())
+                })
+                .child(
+                    IconButton::new(SharedString::from(format!("{id}-close")), "close")
+                        .size(18.)
+                        .icon_size(12.)
+                        .tone(pc_ui::Tone::Quiet)
+                        .on_click(on_close),
+                ),
+        )
+        .when(active, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(2.))
+                    .bg(fg),
+            )
+        })
+        .into_any_element()
 }

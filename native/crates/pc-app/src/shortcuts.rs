@@ -145,6 +145,7 @@ impl Shell {
             || self.git_panel.menu.is_some()
             || self.history.is_some()
             || self.stashes.is_some()
+            || self.files_panel.confirm_close.is_some()
     }
 
     /// `handleKeyDown`: a global shortcut; `true` when one took the key.

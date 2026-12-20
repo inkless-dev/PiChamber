@@ -40,7 +40,10 @@ pub struct Shell {
     pub(crate) git_panel: crate::git_panel::GitPanel,
     /// The Files surface's tree and search, and the file open in its editor.
     pub(crate) files_panel: crate::files_panel::FilesPanel,
-    pub(crate) file_editor: Option<crate::file_editor::OpenFile>,
+    pub(crate) files_tabs: pc_files::FilesTabs,
+    /// Every open file's editor, by path.
+    pub(crate) open_files: std::collections::HashMap<String, crate::file_editor::OpenFile>,
+    pub(crate) file_request: u64,
     /// The transcript, focused by a click in it, scrolls with the keyboard.
     pub(crate) transcript_focus: FocusHandle,
     /// A keyboard scroll in flight.
@@ -264,10 +267,17 @@ impl Shell {
             sidebar: crate::sidebar_frame::SidebarFrame::new(restored.sidebar_width),
             focus: cx.focus_handle(),
             panels: crate::context_panel::ContextPanels::restore(&restored.context_panel),
+            files_panel: crate::files_panel::FilesPanel::restore(&restored.files),
             panel_focus: cx.focus_handle(),
             git_panel: Default::default(),
-            files_panel: Default::default(),
-            file_editor: None,
+            files_tabs: restored
+                .files
+                .get("tabs")
+                .and_then(|v| serde_json::from_value::<pc_files::FilesTabs>(v.clone()).ok())
+                .map(pc_files::FilesTabs::sanitize)
+                .unwrap_or_default(),
+            open_files: Default::default(),
+            file_request: 0,
             transcript_focus: cx.focus_handle(),
             glide: None,
             sidebar_scroll: Default::default(),
@@ -3302,6 +3312,9 @@ impl Render for Shell {
                             this.close_history(cx);
                         } else if this.stashes.is_some() {
                             this.close_stashes(cx);
+                        } else if this.files_panel.confirm_close.is_some() {
+                            this.files_panel.confirm_close = None;
+                            cx.notify();
                         } else if this.git_panel.menu.is_some() {
                             this.close_git_menu(cx);
                         } else if this.servers.open {
@@ -3411,6 +3424,7 @@ impl Render for Shell {
             .children(self.git_menu_overlay(window, cx))
             .children(self.render_history(window, cx))
             .children(self.render_stashes(window, cx))
+            .children(self.render_unsaved_dialog(cx))
             .children(folder_menu)
             .children(branch_menu)
             .children(attach_menu)

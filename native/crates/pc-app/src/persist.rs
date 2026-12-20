@@ -20,6 +20,9 @@ pub const REMEMBERED_DOC: &str = "remembered-composer-controls";
 pub const ACTIVITY_DOC: &str = "session-activity-timing";
 /// The context panel per folder (`ui-store`'s `contextPanelByDirectory`).
 pub const CONTEXT_PANEL_DOC: &str = "context-panel";
+/// Open files, selection and expanded folders per folder (`useFilesViewTabsStore`), and the
+/// Files tree column's width and visibility.
+pub const FILES_DOC: &str = "files-view";
 
 /// How long a queued send waits for its delivery-attempt marker to reach disk.
 pub const QUEUE_FLUSH: Duration = Duration::from_secs(2);
@@ -46,6 +49,8 @@ pub struct Restored {
     pub remembered: Value,
     /// The context panel document.
     pub context_panel: Value,
+    /// The Files document.
+    pub files: Value,
 }
 
 impl Persist {
@@ -69,6 +74,7 @@ impl Persist {
             sidebar_width: None,
             remembered: Value::Null,
             context_panel: Value::Null,
+            files: Value::Null,
         };
         let Some(store) = store else {
             return (persist, restored);
@@ -111,6 +117,10 @@ impl Persist {
         if let Some(value) = persist.load(&store, CONTEXT_PANEL_DOC) {
             restored.context_panel = value.clone();
             persist.last.insert(CONTEXT_PANEL_DOC, value);
+        }
+        if let Some(value) = persist.load(&store, FILES_DOC) {
+            restored.files = value.clone();
+            persist.last.insert(FILES_DOC, value);
         }
         if let Some(value) = persist.load(&store, ACTIVITY_DOC) {
             if let Value::Object(map) = &value {
@@ -174,6 +184,10 @@ impl Persist {
 
     pub fn save_context_panel(&mut self, value: Value) {
         self.save(CONTEXT_PANEL_DOC, value);
+    }
+
+    pub fn save_files(&mut self, value: Value) {
+        self.save(FILES_DOC, value);
     }
 
     /// The saved turn timing for one server, to restore when connecting to it.

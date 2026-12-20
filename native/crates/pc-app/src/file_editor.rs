@@ -39,41 +39,55 @@ pub struct OpenFile {
     revision: Revision,
     line_ending: LineEnding,
     pub(crate) dirty: bool,
-    saving: bool,
+    pub(crate) saving: bool,
     request: u64,
 }
 
 impl Shell {
-    /// Load `path` into the editor (replacing what was open).
+    /// The file shown in the editor (the selected tab), if loaded or loading.
+    pub(crate) fn active_file(&self) -> Option<&OpenFile> {
+        self.files_panel
+            .selected
+            .as_ref()
+            .and_then(|p| self.open_files.get(p))
+    }
+
+    /// Load `path` into its own editor unless it has one (`reload` reads it again).
     pub(crate) fn file_editor_open(
         &mut self,
         path: String,
+        reload: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let request = self.file_editor.as_ref().map_or(0, |f| f.request) + 1;
-        self.file_editor = Some(OpenFile {
-            path: path.clone(),
-            body: Body::Loading,
-            saved: String::new(),
-            revision: Revision::Unknown,
-            line_ending: LineEnding::Lf,
-            dirty: false,
-            saving: false,
-            request,
-        });
-        let plan = pc_files::classify::plan_load(&path);
-        if !matches!(plan, LoadPlan::ReadText) {
-            // Images and PDFs get their viewers later; for now they read as binary.
-            if let Some(f) = self.file_editor.as_mut() {
-                f.body = Body::Binary;
-            }
+        if !reload && self.open_files.contains_key(&path) {
+            return;
+        }
+        self.file_request += 1;
+        let request = self.file_request;
+        let binary = !matches!(pc_files::classify::plan_load(&path), LoadPlan::ReadText);
+        self.open_files.insert(
+            path.clone(),
+            OpenFile {
+                path: path.clone(),
+                // Images and PDFs get their viewers later; for now they read as binary.
+                body: if binary { Body::Binary } else { Body::Loading },
+                saved: String::new(),
+                revision: Revision::Unknown,
+                line_ending: LineEnding::Lf,
+                dirty: false,
+                saving: false,
+                request,
+            },
+        );
+        if binary {
             return;
         }
         let (Some(live), Some(root)) = (self.live.as_ref(), self.files_panel.folder.clone()) else {
             return;
         };
         let http = live.http().clone();
+        let key = path.clone();
         let task = cx.background_spawn(async move {
             http.fs_read(&root, &path).map(|read| {
                 let load = pc_files::classify::finish_text_load(&read.content);
@@ -83,7 +97,11 @@ impl Shell {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let Some(f) = this.file_editor.as_mut().filter(|f| f.request == request) else {
+                let Some(f) = this
+                    .open_files
+                    .get_mut(&key)
+                    .filter(|f| f.request == request)
+                else {
                     return;
                 };
                 match result {
@@ -100,10 +118,11 @@ impl Shell {
                         f.saved = content;
                         f.revision = revision;
                         f.line_ending = line_ending;
+                        f.dirty = false;
                         let editor = new_editor(&f.path, &draft, window, cx);
-                        cx.subscribe(&editor, |this, editor, e: &InputEvent, cx| {
+                        cx.subscribe(&editor, move |this, editor, e: &InputEvent, cx| {
                             if let InputEvent::Change = e
-                                && let Some(f) = this.file_editor.as_mut()
+                                && let Some(f) = this.open_files.get_mut(&key)
                             {
                                 let dirty = editor.read(cx).value().as_ref() != f.saved;
                                 if dirty != f.dirty {
@@ -120,42 +139,56 @@ impl Shell {
             });
         })
         .detach();
-    }
-
-    pub(crate) fn file_editor_close(&mut self, cx: &mut Context<Self>) {
-        self.file_editor = None;
-        self.files_panel.selected = None;
         cx.notify();
     }
 
-    /// Mod+S: write the draft, guarded by the revision it was read at.
+    /// Mod+S on the active file.
     pub(crate) fn file_editor_save(&mut self, cx: &mut Context<Self>) {
+        if let Some(path) = self.files_panel.selected.clone() {
+            self.file_save(path, false, cx);
+        }
+    }
+
+    /// Write a file's draft, guarded by the revision it was read at. With `then_close`, its
+    /// tab closes once the write succeeds (the unsaved-changes dialog's Save changes).
+    pub(crate) fn file_save(&mut self, path: String, then_close: bool, cx: &mut Context<Self>) {
         let (Some(live), Some(root)) = (self.live.as_ref(), self.files_panel.folder.clone()) else {
             return;
         };
-        let Some(f) = self.file_editor.as_mut() else {
+        let Some(f) = self.open_files.get_mut(&path) else {
             return;
         };
         let Body::Text(editor) = &f.body else {
             return;
         };
-        if f.saving || !f.dirty {
+        if f.saving {
+            return;
+        }
+        if !f.dirty {
+            if then_close {
+                self.files_close_now(path, cx);
+            }
             return;
         }
         f.saving = true;
         let text = editor.read(cx).value().to_string();
         let content = pc_files::classify::serialize_editor_content(&text, f.line_ending);
         let options = WriteOptions::guarded(&f.revision, false);
-        let (http, path, request) = (live.http().clone(), f.path.clone(), f.request);
+        let (http, request) = (live.http().clone(), f.request);
+        let target = path.clone();
         let task = cx.background_spawn(async move {
-            http.fs_write(&root, &path, &content, &options)
+            http.fs_write(&root, &target, &content, &options)
                 .map(|r| r.revision)
                 .map_err(|e| e.message())
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ = this.update(cx, |this, cx| {
-                let Some(f) = this.file_editor.as_mut().filter(|f| f.request == request) else {
+                let Some(f) = this
+                    .open_files
+                    .get_mut(&path)
+                    .filter(|f| f.request == request)
+                else {
                     return;
                 };
                 f.saving = false;
@@ -169,6 +202,9 @@ impl Shell {
                         let folder = this.files_panel.folder.clone();
                         if let (Some(live), Some(folder)) = (this.live.as_mut(), folder) {
                             live.ensure_git_status(&folder, true);
+                        }
+                        if then_close {
+                            this.files_close_now(path.clone(), cx);
                         }
                     }
                     Err(message) => {
@@ -187,7 +223,7 @@ impl Shell {
         let ui = Ui::get(cx);
         let p = ui.palette.clone();
         let muted = p.c("muted-foreground");
-        let Some(f) = self.file_editor.as_ref() else {
+        let Some(f) = self.active_file() else {
             return files_empty_state(self.files_panel.folder.as_deref(), &p);
         };
         let root = self.files_panel.folder.clone().unwrap_or_default();
