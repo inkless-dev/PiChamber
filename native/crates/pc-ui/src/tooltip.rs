@@ -54,11 +54,22 @@ impl Side {
 pub struct Placement {
     pub side: Side,
     pub offset: f32,
+    /// `delayDuration` on the `Tooltip` (the provider's is 0).
+    pub delay_ms: u64,
 }
 
 impl Placement {
     pub const fn new(side: Side, offset: f32) -> Self {
-        Self { side, offset }
+        Self {
+            side,
+            offset,
+            delay_ms: 0,
+        }
+    }
+
+    pub const fn delayed(mut self, ms: u64) -> Self {
+        self.delay_ms = ms;
+        self
     }
 }
 
@@ -133,7 +144,7 @@ pub trait Tip: StatefulInteractiveElement + ParentElement + Sized {
             };
             AnyView::from(cx.new(|_| view))
         })
-        .tooltip_show_delay(Duration::ZERO)
+        .tooltip_show_delay(Duration::from_millis(placement.delay_ms))
     }
 
     /// An HTML `title`: the browser's tooltip, shown by the pointer after GPUI's usual delay.

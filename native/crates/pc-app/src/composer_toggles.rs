@@ -20,7 +20,7 @@ use gpui_kit::{
 };
 use pc_protocol::extension::{ComposerControl, ComposerControlKind};
 use pc_protocol::plugins::{PluginComposerToggle, PluginOverrides, PluginStateValue, PluginView};
-use pc_ui::{Icon, Palette, Typo, TypoExt, Ui};
+use pc_ui::{Icon, Palette, Tip, TipContent, Typo, TypoExt, Ui};
 use serde_json::Value;
 
 use crate::shell::Shell;
@@ -146,6 +146,58 @@ pub fn pill_text(c: &ComposerControl, shown: &ControlValue) -> String {
     }
     c.label.clone()
 }
+
+/// `controlAccessibleName`: `Mode: Balance` for a cycle, the label otherwise.
+pub fn accessible_name(c: &ComposerControl, shown: &ControlValue) -> String {
+    let option = pill_text(c, shown);
+    match c.kind {
+        ComposerControlKind::Cycle { .. } if option != c.label => format!("{}: {option}", c.label),
+        _ => c.label.clone(),
+    }
+}
+
+/// `controlHintText`: the tooltip's second line, what a click does.
+pub fn hint_text(c: &ComposerControl, shown: &ControlValue) -> String {
+    match &c.kind {
+        ComposerControlKind::Toggle { .. } if *shown == ControlValue::Bool(true) => {
+            "On. Click to turn off".into()
+        }
+        ComposerControlKind::Toggle { .. } => "Off. Click to turn on".into(),
+        ComposerControlKind::Action { command } => format!("Runs /{command}"),
+        ComposerControlKind::Menu { .. } | ComposerControlKind::Unknown => String::new(),
+        ComposerControlKind::Cycle { options, .. } => {
+            if opens_list(c) {
+                return "Click to choose".into();
+            }
+            let next = next_value(c, shown);
+            options
+                .iter()
+                .find(|o| matches!(&next, ControlValue::Text(v) if *v == o.value))
+                .map(|o| format!("Next: {}", o.label))
+                .unwrap_or_default()
+        }
+    }
+}
+
+/// `sessionStateText`: a toggle's state here and, when it differs, its default.
+fn session_state_text(item: &ToggleItem) -> String {
+    let here = if item.on {
+        "On for this session"
+    } else {
+        "Off for this session"
+    };
+    if item.on == item.default_on {
+        here.into()
+    } else {
+        format!(
+            "{here}, {} by default",
+            if item.default_on { "on" } else { "off" }
+        )
+    }
+}
+
+/// The pills' tooltip: `side="top"`, after 600 ms.
+const PILL_TIP: pc_ui::Placement = pc_ui::Placement::new(pc_ui::Side::Top, 0.).delayed(600);
 
 /// `resolvePluginIcon` / `resolveExtensionControlIcon`: the sprite names a manifest may use.
 fn plugin_icon(name: Option<&str>, filled: bool, fallback: bool) -> Option<&'static str> {
@@ -424,6 +476,16 @@ pub fn render(
         let flip = item.clone();
         pills.push(
             pill(id.into(), look, icon, item.toggle.label.clone(), false, p)
+                .tip_content(
+                    TipContent::text(
+                        item.toggle
+                            .description
+                            .clone()
+                            .unwrap_or_else(|| item.toggle.label.clone()),
+                    )
+                    .muted_line(session_state_text(&item), Typo::Meta),
+                    PILL_TIP,
+                )
                 .on_click(cx.listener(move |this, _, _, cx| this.flip_plugin_toggle(&flip, cx)))
                 .into_any_element(),
         );
@@ -443,6 +505,17 @@ pub fn render(
         let icon = plugin_icon(c.icon.as_deref(), on, false);
         let list = opens_list(c);
         let control = c.clone();
+        let hint = hint_text(c, &shown);
+        let tip = TipContent::text(
+            c.description
+                .clone()
+                .unwrap_or_else(|| accessible_name(c, &shown)),
+        );
+        let tip = if hint.is_empty() {
+            tip
+        } else {
+            tip.muted_line(hint, Typo::Meta)
+        };
         let el = pill(
             format!("ext-{}", c.id).into(),
             look,
@@ -450,7 +523,8 @@ pub fn render(
             pill_text(c, &shown),
             list,
             p,
-        );
+        )
+        .tip_content(tip, PILL_TIP);
         let el =
             if list {
                 let anchor = std::rc::Rc::clone(
@@ -654,6 +728,28 @@ mod tests {
                 value: Some("c".into()),
             },
         }
+    }
+
+    #[test]
+    fn tooltip_copy_names_the_option_and_what_a_click_does() {
+        let c = cycle();
+        let shown = ControlValue::Text("c".into());
+        assert_eq!(accessible_name(&c, &shown), "Mode: C");
+        assert_eq!(hint_text(&c, &shown), "Next: A");
+        let mut t = cycle();
+        t.kind = ComposerControlKind::Toggle {
+            value: true,
+            command: "t".into(),
+        };
+        assert_eq!(accessible_name(&t, &ControlValue::Bool(true)), "Mode");
+        assert_eq!(
+            hint_text(&t, &ControlValue::Bool(true)),
+            "On. Click to turn off"
+        );
+        t.kind = ComposerControlKind::Action {
+            command: "go".into(),
+        };
+        assert_eq!(hint_text(&t, &ControlValue::None), "Runs /go");
     }
 
     #[test]
