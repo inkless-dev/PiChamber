@@ -32,6 +32,13 @@ pub enum SessionOp {
     Delete(pc_sync::DeleteTicket),
 }
 
+/// An attachment upload's progress or end.
+#[derive(Debug)]
+pub enum UploadEvent {
+    Progress { sent: u64, total: u64 },
+    Done(Result<pc_protocol::composer::UploadedAttachment, ClientError>),
+}
+
 /// A draft session call's answer (`draft_runtime`), for the shell to feed back.
 #[derive(Debug)]
 pub enum DraftAnswer {
@@ -109,6 +116,8 @@ pub struct Prepared {
 pub enum Reply {
     /// A draft session call finished.
     Draft(DraftAnswer),
+    /// An attachment upload moved on: `(card, generation, event)`.
+    Upload(u64, u32, UploadEvent),
     /// A draft's new session took its switches and picks.
     Prepared(Box<Prepared>),
     /// A call whose only result is a log line.
@@ -257,6 +266,8 @@ pub struct Live {
     pub theme_prefs: Option<crate::theme_prefs::Prefs>,
     /// Built-in and server themes.
     pub themes: pc_theme::ThemeRegistry,
+    /// Attachment upload progress and results; the shell drains them.
+    pub uploads: Vec<(u64, u32, UploadEvent)>,
     /// Draft sessions ready for their first send; the shell drains them.
     pub prepared: Vec<Prepared>,
     /// The draft session's stream events and call answers.
@@ -322,6 +333,7 @@ impl Live {
             draft_switches: Default::default(),
             draft_inbox: DraftInbox::default(),
             prepared: Vec::new(),
+            uploads: Vec::new(),
             theme_prefs: None,
             themes: pc_theme::ThemeRegistry::new(),
             commands: std::collections::HashMap::new(),
@@ -544,14 +556,30 @@ impl Live {
         // Runs on the worker before the request (the queue's save of its delivery marker).
         before: Option<Box<dyn FnOnce() + Send>>,
     ) -> Result<(), SendRefused> {
+        self.send_with(session_id, text, kind, commit, operation_id, before, None)
+    }
+
+    /// [`send`](Self::send) with uploaded attachments (`{ id }` each).
+    #[allow(clippy::too_many_arguments)]
+    pub fn send_with(
+        &mut self,
+        session_id: &str,
+        text: &str,
+        kind: pc_protocol::enums::SendKind,
+        commit: (Option<ModelRef>, Option<ThinkingLevel>),
+        operation_id: Option<String>,
+        before: Option<Box<dyn FnOnce() + Send>>,
+        attachments: Option<Vec<pc_protocol::rest::AttachmentRef>>,
+    ) -> Result<(), SendRefused> {
         let queued = operation_id.is_some();
         let operation_id = operation_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let (input, _changes) = self.store.begin_send(SendRequest {
+        let (mut input, _changes) = self.store.begin_send(SendRequest {
             session_id: session_id.to_string(),
             text: text.to_string(),
             kind: kind.clone(),
             operation_id: operation_id.clone(),
         })?;
+        input.attachments = attachments.filter(|a| !a.is_empty());
         if queued {
             self.queued_ops.insert(operation_id.clone());
         }
@@ -694,6 +722,61 @@ impl Live {
             result: Box::new(h.create_session(&input)),
             then,
         });
+    }
+
+    /// Upload one attachment on its own thread (uploads are long; the workers stay free).
+    /// Progress is reported at whole percents; `cancel` stops the body.
+    pub fn upload(
+        &self,
+        job: crate::composer_data::attachments::UploadJob,
+        cancel: Arc<std::sync::atomic::AtomicBool>,
+    ) {
+        use crate::composer_data::attachments::AttachmentData;
+        let http = self.http.clone();
+        let inbox = Arc::clone(&self.inbox);
+        let spawned = std::thread::Builder::new()
+            .name("upload".into())
+            .spawn(move || {
+                let (id, generation) = (job.id, job.generation);
+                let mut last = None;
+                let mut progress = |sent: u64, total: u64| {
+                    let pct = (total > 0).then(|| sent * 100 / total);
+                    if pct != last {
+                        last = pct;
+                        inbox.push_reply(Reply::Upload(
+                            id,
+                            generation,
+                            UploadEvent::Progress { sent, total },
+                        ));
+                    }
+                };
+                let result = match &job.data {
+                    AttachmentData::Path(path) => std::fs::File::open(path)
+                        .map_err(|e| ClientError::Invalid(format!("read {}: {e}", path.display())))
+                        .and_then(|file| {
+                            http.upload_attachment(
+                                std::io::BufReader::new(file),
+                                job.size,
+                                &job.filename,
+                                &job.mime,
+                                &mut progress,
+                                &cancel,
+                            )
+                        }),
+                    AttachmentData::Bytes(bytes) => http.upload_attachment(
+                        std::io::Cursor::new(bytes.clone()),
+                        job.size,
+                        &job.filename,
+                        &job.mime,
+                        &mut progress,
+                        &cancel,
+                    ),
+                };
+                inbox.push_reply(Reply::Upload(id, generation, UploadEvent::Done(result)));
+            });
+        if let Err(e) = spawned {
+            log::error!("upload thread: {e}");
+        }
     }
 
     /// Write the draft's switches to the new session, then run its control picks there, one at
@@ -1287,6 +1370,10 @@ impl Live {
         match reply {
             Reply::Draft(answer) => {
                 self.draft_inbox.answers.push(answer);
+                Changes::default()
+            }
+            Reply::Upload(id, generation, event) => {
+                self.uploads.push((id, generation, event));
                 Changes::default()
             }
             Reply::Prepared(done) => {

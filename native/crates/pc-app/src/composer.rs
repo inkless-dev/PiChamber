@@ -65,6 +65,10 @@ pub fn render(
     dock: Option<gpui_kit::AnyElement>,
     // Below the card, in the same column (the draft's starter chips).
     below: Option<gpui_kit::AnyElement>,
+    // The attachment cards, above the editor (`AttachedFilesList`).
+    attachments: Option<gpui_kit::AnyElement>,
+    // The + button's bounds, for its menu.
+    attach_anchor: &std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
     let ui = Ui::get(cx);
@@ -104,11 +108,13 @@ pub fn render(
     }
     // `min-h-[52px] px-3 pt-3 pb-2`, `typography-ui-label` (14 px / 20 px). The textarea pads
     // itself 8 px across and 2 px down at this size, so the wrapper keeps the difference.
+    // Under attachment cards the editor's top padding is `pt-1.5`.
+    let top = if attachments.is_some() { 6. } else { 12. };
     let editor = div()
         .flex_1()
         .min_h(px(52.))
         .when(shell, |d| d.font_family(ui.fonts.mono.clone()))
-        .pt(px(12. - 2.))
+        .pt(px(top - 2.))
         .px(px(12. - 8.))
         .pb(px(8. - 2.))
         .child(
@@ -162,11 +168,27 @@ pub fn render(
                 .items_center()
                 .gap(px(6.))
                 .child(
-                    IconButton::new("attach", "add-circle")
-                        .size(24.)
-                        .icon_size(18.)
-                        .tone(Tone::Foreground)
-                        .radius(0.),
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(crate::model_controls::anchor_probe(attach_anchor))
+                        .child(
+                            IconButton::new("attach", "add-circle")
+                                .size(24.)
+                                .icon_size(18.)
+                                .tone(Tone::Foreground)
+                                .radius(0.)
+                                .on_click({
+                                    let this = cx.entity().downgrade();
+                                    move |_, _, cx| {
+                                        let _ = this.update(cx, |this, cx| {
+                                            this.attachments.menu_open =
+                                                !this.attachments.menu_open;
+                                            cx.notify();
+                                        });
+                                    }
+                                }),
+                        ),
                 )
                 .children(model),
         )
@@ -180,9 +202,28 @@ pub fn render(
         .bg(p.c("surface-elevated"))
         .shadow(shadows)
         .when(shell, |d| d.child(shell_banner(mode, cx)))
+        .children(attachments)
         .child(editor)
         .child(controls)
-        .children(popup);
+        .children(popup)
+        // `useComposerDrop`: files dragged in from the system show the overlay; a drop adds
+        // them (shell mode takes none).
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .invisible()
+                .group_drag_over::<gpui_kit::ExternalPaths>("composer-card", |s| s.visible())
+                .child(crate::attachments_ui::drop_overlay(RADIUS, cx)),
+        )
+        .group("composer-card")
+        .on_drop(cx.listener(|this, paths: &gpui_kit::ExternalPaths, _, cx| {
+            if !this.input_mode().is_shell() {
+                this.attach_paths(paths.paths().to_vec(), cx);
+            }
+        }));
     div().w_full().flex_none().pb_4().child(
         div()
             .w_full()

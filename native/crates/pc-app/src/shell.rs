@@ -52,6 +52,12 @@ pub struct Shell {
     pending_scroll: Option<f32>,
     /// The composer's model and thinking controls.
     pub(crate) controls: crate::model_controls::Controls,
+    /// The composer's attachments.
+    pub(crate) attachments: crate::attachments_ui::Attach,
+    /// The + button's bounds, for its menu.
+    pub(crate) attach_anchor: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
+    /// Attachments taken by a draft's first send, sent with it once the session exists.
+    pub(crate) first_attachments: Option<Vec<pc_protocol::rest::AttachmentRef>>,
     /// The draft session runtime and remembered controls.
     pub(crate) draft_rt: crate::draft_wiring::DraftWiring,
     /// `--theme` was given: the settings' theme is not applied.
@@ -232,6 +238,9 @@ impl Shell {
             starter_search,
             starters_for: None,
             theme_locked: false,
+            attachments: Default::default(),
+            attach_anchor: Default::default(),
+            first_attachments: None,
             draft_rt: crate::draft_wiring::DraftWiring::restore(restored.remembered.clone()),
             autocomplete: Default::default(),
             row_menu: None,
@@ -1553,6 +1562,7 @@ impl Shell {
         let branch_replies = std::mem::take(&mut live.branch_replies);
         let worktree_done = std::mem::take(&mut live.worktree_done);
         let prepared = std::mem::take(&mut live.prepared);
+        let uploads = std::mem::take(&mut live.uploads);
         for notice in notices {
             self.show_notice(notice, window, cx);
         }
@@ -1567,6 +1577,10 @@ impl Shell {
         }
         for done in prepared {
             self.on_prepared(done, cx);
+        }
+        self.on_uploads(uploads, cx);
+        if !self.attachments.list.items().is_empty() {
+            self.expire_attachments(cx);
         }
         self.drive_draft(cx);
         let Some(live) = self.live.as_mut() else {
@@ -1890,8 +1904,11 @@ impl Shell {
         let target = self.live.is_some()
             && (self.selected_session().is_some()
                 || (self.draft_open() && self.draft.as_ref().is_some_and(|d| !d.creating)));
+        let has_content = !self.composer.read(cx).value().trim().is_empty()
+            || (!self.attachments.list.items().is_empty() && !self.input_mode().is_shell());
         target
-            && !self.composer.read(cx).value().trim().is_empty()
+            && has_content
+            && !self.attachments_block_send()
             && (self.model_selected() || self.shell_runs_without_model())
     }
 
@@ -1959,7 +1976,13 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() || self.session_in_use() {
+        let shell_mode = self.input_mode().is_shell();
+        let with_files = !shell_mode && !self.attachments.list.items().is_empty();
+        if (text.is_empty() && !with_files) || self.session_in_use() {
+            return;
+        }
+        // `areAttachmentsReadyToSend`: uploads finish (or are removed) first.
+        if with_files && self.attachments_block_send() {
             return;
         }
         if !self.model_selected() && !self.shell_runs_without_model() {
@@ -2001,6 +2024,15 @@ impl Shell {
                 }
                 return;
             }
+            if with_files {
+                let refs = self
+                    .attachments
+                    .list
+                    .to_refs(attachments_now())
+                    .unwrap_or_default();
+                self.first_attachments = Some(refs);
+                self.attachments.list.take_all();
+            }
             self.create_from_draft(first, window, cx);
             return;
         }
@@ -2014,6 +2046,8 @@ impl Shell {
                 let lifecycle = self.lifecycle().unwrap_or_default();
                 match pc_sync::route_submit(&lifecycle, self.queue.queue.follow_up_behavior()) {
                     pc_sync::SendRoute::Send(kind) => kind,
+                    // The client queue keeps text only; attachments wait in the composer.
+                    pc_sync::SendRoute::HoldInClientQueue if with_files => return,
                     pc_sync::SendRoute::HoldInClientQueue => {
                         self.enqueue_draft(&text, window, cx);
                         return;
@@ -2034,8 +2068,14 @@ impl Shell {
                 .choices
                 .effective(&session, model.as_ref(), thinking.as_ref(), providers);
         let commit = selection::commits(&effective, model.as_ref(), thinking.as_ref());
-        match live.send(&session, &text, kind, commit, None, None) {
+        let refs = with_files
+            .then(|| self.attachments.list.to_refs(attachments_now()).ok())
+            .flatten();
+        match live.send_with(&session, &text, kind, commit, None, None, refs) {
             Ok(()) => {
+                if with_files {
+                    self.attachments.list.take_all();
+                }
                 self.composer
                     .update(cx, |state, cx| state.set_value("", window, cx));
                 self.jump_to_latest(cx);
@@ -2353,13 +2393,14 @@ impl Shell {
             };
             match first {
                 crate::draft::FirstSend::Prompt(text) => {
-                    if let Err(refused) = live.send(
+                    if let Err(refused) = live.send_with(
                         &id,
                         &text,
                         pc_protocol::enums::SendKind::Prompt,
                         (None, None),
                         None,
                         None,
+                        self.first_attachments.take(),
                     ) {
                         log::warn!("first send refused: {refused:?}");
                     }
@@ -2703,6 +2744,7 @@ impl Render for Shell {
         };
         let draft_target = draft_open.then(|| self.draft_target(window, cx));
         let starters = draft_open.then(|| self.starter_view()).flatten();
+        let attachment_strip = self.attachment_strip(window, cx);
         let composer = composer::render(
             viewport_width,
             focused && !locked,
@@ -2749,6 +2791,8 @@ impl Render for Shell {
             starters
                 .as_ref()
                 .map(|v| crate::starter_chips::row(v, &self.draft_ui, window, cx)),
+            attachment_strip,
+            &self.attach_anchor,
             cx,
         );
         let chat = div()
@@ -2892,6 +2936,9 @@ impl Render for Shell {
         let branch_menu = (draft_open && self.draft_ui.branch_open)
             .then(|| self.draft_branch_menu(cx))
             .flatten();
+        let attach_menu = self.attachments.menu_open.then(|| {
+            crate::attachments_ui::menu(self.attach_anchor.get(), window.viewport_size().height, cx)
+        });
         let starter_picker = starters.as_ref().and_then(|v| {
             crate::starter_chips::picker(v, &self.draft_ui, &self.starter_search, window, cx)
         });
@@ -2905,6 +2952,7 @@ impl Render for Shell {
             .children(overlay)
             .children(folder_menu)
             .children(branch_menu)
+            .children(attach_menu)
             .children(checkout_dialog)
             .children(starter_picker)
             .children(tasks_menu)
@@ -2912,4 +2960,11 @@ impl Render for Shell {
             .children(toaster);
         chrome::frame(root.into_any_element(), window, cx)
     }
+}
+
+/// The clock attachment expiry is measured against (epoch ms).
+fn attachments_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_millis() as f64)
 }

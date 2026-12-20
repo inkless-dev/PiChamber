@@ -13,6 +13,7 @@
 //! - `--frame-log <path>`: append one JSONL timing line per rendered frame (`tools/bench`).
 
 mod ansi_text;
+mod attachments_ui;
 mod autocomplete;
 mod background_tasks;
 mod chrome;
