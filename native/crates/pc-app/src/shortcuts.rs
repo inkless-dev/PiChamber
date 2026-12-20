@@ -153,6 +153,10 @@ impl Shell {
                 return false;
             }
             return self.cycle_thinking(cx);
+        } else if is("cycle_session_folder") {
+            return self.cycle_session_folder(cx);
+        } else if is("cycle_draft_folder") {
+            return self.cycle_draft_folder(cx);
         } else if is("cycle_favorite_model_forward") || is("cycle_favorite_model_backward") {
             if self.overlay_open() {
                 return false;
@@ -261,6 +265,8 @@ mod tests {
             assert!(matches(&ks("ctrl-alt-l"), "toggle_sidebar", &none));
             assert!(matches(&ks("ctrl-shift-m"), "open_model_selector", &none));
             assert!(!matches(&ks("ctrl-m"), "open_model_selector", &none));
+            assert!(matches(&ks("ctrl-shift-f"), "cycle_session_folder", &none));
+            assert!(matches(&ks("ctrl-shift-d"), "cycle_draft_folder", &none));
             assert!(matches(
                 &ks("ctrl-]"),
                 "cycle_favorite_model_forward",

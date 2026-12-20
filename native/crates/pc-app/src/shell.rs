@@ -1447,7 +1447,7 @@ impl Shell {
     }
 
     /// The folder select's options: "Don't work in a folder", then every project.
-    fn draft_folder_options(&self) -> Vec<crate::draft_view::FolderOption> {
+    pub(crate) fn draft_folder_options(&self) -> Vec<crate::draft_view::FolderOption> {
         let current = self
             .draft
             .as_ref()

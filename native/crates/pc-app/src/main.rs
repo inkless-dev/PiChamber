@@ -31,6 +31,7 @@ mod draft_switches;
 mod draft_view;
 mod draft_wiring;
 mod file_icons;
+mod folder_cycle;
 mod frame_log;
 mod git_changes;
 mod header;
