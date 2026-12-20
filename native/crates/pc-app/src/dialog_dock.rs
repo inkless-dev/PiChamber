@@ -2,8 +2,7 @@
 //! editor / choose`) docked above the composer, on the composer card's surface. The state
 //! and rules are pc-ext's (`DialogDock`); this module draws it and wires keys and answers.
 //!
-//! Not yet here: `form` dialogs (header, message and Cancel only), ANSI colour in the
-//! texts (stripped), links in the request text, the "Other sessions need input" strip, and
+//! Not yet here: ANSI colour in the texts (stripped), links in the request text, the "Other sessions need input" strip, and
 //! the plugin hook that folds a question a chat component already draws.
 
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -14,6 +13,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window, div, point, px,
 };
 use pc_ext::{DialogAnswer, DialogBody, DialogPrompt, KeyFocus, KeyOutcome};
+use pc_protocol::enums::FormFieldType;
 use pc_ui::{Button, ButtonSize, ButtonVariant, Icon, Palette, Typo, TypoExt, Ui};
 
 use crate::shell::Shell;
@@ -27,6 +27,23 @@ struct Fields {
     editor: Option<Entity<TextareaState>>,
     /// `choose` with `allowNote`.
     note: Option<Entity<InputState>>,
+    /// `form`: the text, number and textarea fields by field id. Checkbox and select values
+    /// live only in the prompt's `FormState`.
+    form: Vec<(String, FormInput)>,
+}
+
+enum FormInput {
+    Line(Entity<InputState>),
+    Area(Entity<TextareaState>),
+}
+
+impl FormInput {
+    fn focused(&self, window: &Window, cx: &gpui_kit::App) -> bool {
+        match self {
+            Self::Line(e) => e.read(cx).focus_handle(cx).is_focused(window),
+            Self::Area(e) => e.read(cx).focus_handle(cx).is_focused(window),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -36,6 +53,11 @@ pub struct DockState {
     fields: Option<Fields>,
     /// The countdown's repaint timer is running.
     ticking: bool,
+    /// The form `select` field whose option list is open.
+    select_open: Option<String>,
+    /// Where the press that closed that list from outside went down (its own field's click
+    /// from that press must not reopen it).
+    select_closed_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
 }
 
 fn now_ms() -> u64 {
@@ -110,6 +132,7 @@ impl Shell {
             line: None,
             editor: None,
             note: None,
+            form: Vec::new(),
         };
         match prompt.body() {
             DialogBody::Input => {
@@ -138,6 +161,59 @@ impl Shell {
                     Some(cx.new(|cx| {
                         InputState::new(window, cx).placeholder("Add a note (optional)")
                     }));
+            }
+            DialogBody::Form => {
+                for field in prompt.fields() {
+                    let id = field.id.clone();
+                    let initial = pc_ext::dialog::form_initial_value(field);
+                    let placeholder = field
+                        .placeholder
+                        .as_deref()
+                        .map(pc_ext::strip_ansi)
+                        .unwrap_or_default();
+                    let input = match field.field_type {
+                        FormFieldType::Checkbox | FormFieldType::Select => continue,
+                        FormFieldType::Textarea => {
+                            let area = cx.new(|cx| {
+                                let mut state = TextareaState::new(window, cx)
+                                    .rows(2)
+                                    .placeholder(placeholder);
+                                state.set_value(initial, window, cx);
+                                state
+                            });
+                            let field_id = id.clone();
+                            cx.subscribe_in(&area, window, move |this, area, e, _, cx| {
+                                if let InputEvent::Change = e {
+                                    let value = area.read(cx).value().to_string();
+                                    this.set_form_value(&field_id, value, cx);
+                                }
+                            })
+                            .detach();
+                            FormInput::Area(area)
+                        }
+                        _ => {
+                            let line = cx.new(|cx| {
+                                let mut state =
+                                    InputState::new(window, cx).placeholder(placeholder);
+                                state.set_value(initial, window, cx);
+                                state
+                            });
+                            let field_id = id.clone();
+                            cx.subscribe_in(&line, window, move |this, line, e, _, cx| match e {
+                                InputEvent::Change => {
+                                    let value = line.read(cx).value().to_string();
+                                    this.set_form_value(&field_id, value, cx);
+                                }
+                                // A text field's Enter submits the form, as in an HTML form.
+                                InputEvent::PressEnter { .. } => this.submit_dialog_form(cx),
+                                _ => {}
+                            })
+                            .detach();
+                            FormInput::Line(line)
+                        }
+                    };
+                    fields.form.push((id, input));
+                }
             }
             _ => {}
         }
@@ -221,6 +297,79 @@ impl Shell {
         self.answer_dialog(DialogAnswer::value(text), cx);
     }
 
+    fn set_form_value(&mut self, field_id: &str, value: String, cx: &mut Context<Self>) {
+        if let Some(prompt) = self.dialogs.dock.prompt_mut() {
+            prompt.form_mut().set(field_id, value);
+            cx.notify();
+        }
+    }
+
+    /// A checkbox press: flip `true` / `false`.
+    fn toggle_form_checkbox(&mut self, field_id: &str, cx: &mut Context<Self>) {
+        if let Some(prompt) = self.dialogs.dock.prompt_mut() {
+            let next = if prompt.form().value(field_id) == "true" {
+                "false"
+            } else {
+                "true"
+            };
+            prompt.form_mut().set(field_id, next);
+            cx.notify();
+        }
+    }
+
+    fn toggle_form_select(
+        &mut self,
+        field_id: &str,
+        press: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        if press.is_some() && self.dialogs.select_closed_at.take() == press {
+            return;
+        }
+        self.dialogs.select_open = match self.dialogs.select_open.take() {
+            Some(open) if open == field_id => None,
+            _ => Some(field_id.to_string()),
+        };
+        cx.notify();
+    }
+
+    fn close_form_select(
+        &mut self,
+        press: Option<gpui_kit::Point<gpui_kit::Pixels>>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialogs.select_open.take().is_some() {
+            self.dialogs.select_closed_at = press;
+            cx.notify();
+        }
+    }
+
+    fn pick_form_option(&mut self, field_id: &str, option: String, cx: &mut Context<Self>) {
+        self.dialogs.select_open = None;
+        self.set_form_value(field_id, option, cx);
+    }
+
+    /// The form's Submit (or Enter in a text field): validate, then send the values; a
+    /// blocked submit shows the alert.
+    fn submit_dialog_form(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let Some(prompt) = self.dialogs.dock.prompt_mut() else {
+            return;
+        };
+        let catalog_dir = live
+            .store
+            .catalog()
+            .get(prompt.session_id())
+            .map(|e| e.directory.clone());
+        let directory = pc_ext::answer_directory(catalog_dir.as_deref(), None);
+        if let pc_ext::dialog::FormSubmit::Send(submit) = prompt.submit_form(directory.as_deref()) {
+            live.respond_dialog(*submit);
+        }
+        cx.notify();
+    }
+
     fn choose_dialog(&mut self, index: usize, cx: &mut Context<Self>) {
         let note = self
             .dialogs
@@ -297,6 +446,7 @@ impl Shell {
                 || f.editor
                     .as_ref()
                     .is_some_and(|n| n.read(cx).focus_handle(cx).is_focused(window))
+                || f.form.iter().any(|(_, input)| input.focused(window, cx))
         });
         // In a text field only Escape is a shortcut; Enter is the field's own.
         if in_text && key != "Escape" {
@@ -451,7 +601,8 @@ pub fn render(state: &DockState, cx: &Context<Shell>) -> Option<AnyElement> {
             DialogBody::Select | DialogBody::Choose => options_body(prompt, state, p, cx),
             DialogBody::Confirm => confirm_body(prompt, p, cx),
             DialogBody::Input | DialogBody::Editor => text_body(prompt, state, p, cx),
-            DialogBody::Form | DialogBody::Unknown => form_fallback(prompt, p, cx),
+            DialogBody::Form => form_body(prompt, state, p, cx),
+            DialogBody::Unknown => form_fallback(prompt, p, cx),
         };
         div()
             .px_4()
@@ -735,7 +886,231 @@ fn text_body(
         .into_any_element()
 }
 
-/// Forms are not drawn yet: the message and Cancel, so the agent is never stuck.
+/// `FormBody`: the message, then each field (label with a red `*` when required, and its
+/// input; a checkbox is one row), at most 240 px before scrolling; the alert after a blocked
+/// submit; Cancel and Submit.
+fn form_body(
+    prompt: &DialogPrompt,
+    state: &DockState,
+    p: &Palette,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let form = prompt.form();
+    let fg = p.c("foreground");
+    let inputs = state
+        .fields
+        .as_ref()
+        .map(|f| f.form.as_slice())
+        .unwrap_or(&[]);
+    let rows = prompt.fields().iter().map(|field| {
+        let id = field.id.clone();
+        let label = pc_ext::strip_ansi(&field.label);
+        if field.field_type == FormFieldType::Checkbox {
+            let checked = form.value(&field.id) == "true";
+            return div()
+                .id(SharedString::from(format!("form-check-{id}")))
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_form_checkbox(&id, cx)))
+                .child(checkbox(checked, p))
+                .child(label)
+                .into_any_element();
+        }
+        let input = match field.field_type {
+            FormFieldType::Select => select_field(field, form.value(&field.id), state, p, cx),
+            _ => match inputs.iter().find(|(fid, _)| *fid == field.id) {
+                Some((_, FormInput::Line(line))) => field_frame(p)
+                    .child(Input::new(line).appearance(false).bordered(false))
+                    .into_any_element(),
+                // `rows={2}`: two 20 px lines inside `p-1.5` and the border, 54 px.
+                Some((_, FormInput::Area(area))) => field_frame(p)
+                    .py(px(6.))
+                    .child(
+                        Textarea::new(area)
+                            .appearance(false)
+                            .bordered(false)
+                            .h(px(40.)),
+                    )
+                    .into_any_element(),
+                None => div().into_any_element(),
+            },
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_size(px(14.))
+            .child(
+                div()
+                    .flex()
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .font_weight(gpui_kit::FontWeight::MEDIUM)
+                    .text_color(fg)
+                    .child(label)
+                    .when(field.required == Some(true), |d| {
+                        d.child(div().text_color(p.c("status-error")).child("\u{a0}*"))
+                    }),
+            )
+            .child(input)
+            .into_any_element()
+    });
+    let alert = form.blocked(prompt.fields()).map(|text| {
+        div()
+            .mt_2()
+            .text_size(px(12.))
+            .line_height(px(16.))
+            .text_color(p.c("status-error"))
+            .child(text)
+    });
+    div()
+        .children(message(prompt, 8., p))
+        .child(
+            div()
+                .id("form-fields")
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .max_h(px(240.))
+                .overflow_y_scroll()
+                .children(rows),
+        )
+        .children(alert)
+        .child(
+            div()
+                .mt(px(10.))
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(
+                    Button::new("dialog-cancel", "Cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.answer_dialog(DialogAnswer::cancel(), cx)
+                        })),
+                )
+                .child(
+                    Button::new("dialog-submit", "Submit")
+                        .on_click(cx.listener(|this, _, _, cx| this.submit_dialog_form(cx))),
+                ),
+        )
+        .into_any_element()
+}
+
+/// A form `select`: the frame shows the value and a chevron; pressing it lists the options
+/// below (the native `<select>` popup), and an option press picks it.
+fn select_field(
+    field: &pc_protocol::extension::FormField,
+    value: &str,
+    state: &DockState,
+    p: &Palette,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let open = state.select_open.as_deref() == Some(field.id.as_str());
+    let id = field.id.clone();
+    let frame = field_frame(p)
+        .id(SharedString::from(format!("form-select-{id}")))
+        .flex()
+        .items_center()
+        .justify_between()
+        // A `<select>` is 32 px tall: 18 px of content inside `p-1.5` and the border.
+        .px(px(10.))
+        .py(px(6.))
+        .h(px(32.))
+        .line_height(px(18.))
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, e: &gpui_kit::ClickEvent, _, cx| {
+            let press = match e {
+                gpui_kit::ClickEvent::Mouse(m) => Some(m.down.position),
+                _ => None,
+            };
+            this.toggle_form_select(&id, press, cx)
+        }))
+        .child(div().min_w_0().truncate().child(value.to_string()))
+        .child(
+            Icon::new("arrow-down-s")
+                .size(14.)
+                .color(p.c("muted-foreground")),
+        );
+    let list = open.then(|| {
+        let hover = p.c("interactive-hover");
+        let selected = p.c("interactive-selection");
+        let options = field.options.clone().unwrap_or_default();
+        let rows =
+            options.into_iter().enumerate().map(|(ix, option)| {
+                let id = field.id.clone();
+                let chosen = option == value;
+                div()
+                    .id(("form-option", ix))
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.))
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .cursor_pointer()
+                    .when(chosen, |d| d.bg(selected))
+                    .hover(move |s| s.bg(hover))
+                    .child(option.clone())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pick_form_option(&id, option.clone(), cx)
+                    }))
+            });
+        gpui_kit::deferred(
+            // Under the 32 px field, 2 px apart, like Chrome's `<select>` popup.
+            gpui_kit::anchored()
+                .position_mode(gpui_kit::AnchoredPositionMode::Local)
+                .position(gpui_kit::point(px(0.), px(34.)))
+                .snap_to_window_with_margin(px(8.))
+                .child(
+                    pc_ui::popover::surface(p, Some(p.c("surface-elevated")))
+                        .id("form-select-list")
+                        .min_w(px(200.))
+                        .p_1()
+                        .occlude()
+                        .on_mouse_down_out(cx.listener(
+                            |this, e: &gpui_kit::MouseDownEvent, _, cx| {
+                                this.close_form_select(Some(e.position), cx)
+                            },
+                        ))
+                        .children(rows),
+                ),
+        )
+        .with_priority(3)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .child(frame)
+        .children(list)
+        .into_any_element()
+}
+
+/// `<input type="checkbox" className="size-4">`: a 16 px box, filled `primary-base` with a
+/// check when on.
+fn checkbox(checked: bool, p: &Palette) -> gpui_kit::Div {
+    let d = div()
+        .flex()
+        .flex_none()
+        .size(px(16.))
+        .items_center()
+        .justify_center()
+        .rounded(px(3.));
+    if checked {
+        d.bg(p.c("primary-base")).child(
+            Icon::new("check")
+                .size(12.)
+                .color(p.c("primary-foreground")),
+        )
+    } else {
+        d.border_1().border_color(p.c("interactive-border-hover"))
+    }
+}
+
+/// An unknown dialog method: the message and Cancel, so the agent is never stuck.
 fn form_fallback(prompt: &DialogPrompt, p: &Palette, cx: &Context<Shell>) -> AnyElement {
     div()
         .children(message(prompt, 8., p))
