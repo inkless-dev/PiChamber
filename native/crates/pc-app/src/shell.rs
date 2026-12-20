@@ -73,6 +73,8 @@ pub struct Shell {
     tool_watch: crate::git_changes::ToolWatch,
     /// The changed-files popover is open.
     changes_open: bool,
+    /// When the selected session started loading with nothing to show (the loading logo).
+    loading_since: Option<std::time::Instant>,
     /// Where the press that closed it from outside went down: the trigger's click from that
     /// same press must not reopen it.
     changes_closed_at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
@@ -188,6 +190,7 @@ impl Shell {
             git_for: None,
             tool_watch: Default::default(),
             changes_open: false,
+            loading_since: None,
             changes_closed_at: None,
         }
     }
@@ -1070,6 +1073,58 @@ impl Shell {
 impl Shell {
     /// ChatContainer's failed-load state: what went wrong and Try again, centred over the
     /// timeline; the composer stays docked below.
+    /// ChatContainer's loading state: the animated logo, centred, shown after 400 ms and
+    /// faded in. Frames are requested only while it is up; the rasterised frames are dropped
+    /// when loading ends.
+    fn loading_view(
+        &mut self,
+        no_error: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let loading = no_error && self.live.as_ref().is_some_and(Live::selected_loading);
+        if !loading {
+            if self.loading_since.take().is_some() {
+                crate::loading_logo::release();
+            }
+            return None;
+        }
+        let since = self
+            .loading_since
+            .get_or_insert_with(std::time::Instant::now)
+            .elapsed();
+        window.request_animation_frame();
+        let opacity = crate::loading_logo::opacity(since);
+        let logo = (opacity > 0.).then(|| {
+            let c = Ui::get(cx).palette.c("foreground").to_rgb();
+            let hex = format!(
+                "#{:02x}{:02x}{:02x}",
+                (c.r * 255.).round() as u8,
+                (c.g * 255.).round() as u8,
+                (c.b * 255.).round() as u8
+            );
+            let size = crate::loading_logo::SIZE;
+            let pixels = (size * window.scale_factor()).ceil() as u32;
+            let index = crate::loading_logo::frame_index(since);
+            crate::loading_logo::frame(index, &hex, pixels).map(|image| {
+                gpui_kit::img(image)
+                    .size(px(size))
+                    .opacity(opacity)
+                    .into_any_element()
+            })
+        });
+        Some(
+            div()
+                .flex()
+                .flex_1()
+                .min_h_0()
+                .items_center()
+                .justify_center()
+                .children(logo.flatten())
+                .into_any_element(),
+        )
+    }
+
     fn load_error_view(
         &self,
         code: Option<pc_protocol::enums::ErrorCode>,
@@ -1187,6 +1242,11 @@ impl Render for Shell {
                 state.set_placeholder(placeholder, window, cx)
             });
         }
+        let no_error = self
+            .live
+            .as_ref()
+            .is_none_or(|l| l.load_failure().is_none());
+        let loading = self.loading_view(no_error, window, cx);
         // Borrow the transcript next to (not through) `self.timeline`.
         let transcript = match &self.live {
             Some(live) => live
@@ -1395,6 +1455,7 @@ impl Render for Shell {
                         )
                     })
                     .children(load_error)
+                    .children(loading)
                     .children(jump),
             )
             .child(composer)

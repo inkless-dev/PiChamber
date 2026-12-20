@@ -611,7 +611,8 @@ fn dialog_card(state: &DockState, cx: &Context<Shell>) -> Option<AnyElement> {
     let p = &Ui::get(cx).palette;
     let parts = prompt.title_parts();
     let collapsed = prompt.collapsed();
-    let label = parts.label.as_deref().map(pc_ext::strip_ansi);
+    let raw_label = parts.label.clone();
+    let raw_text = parts.text.clone();
     let text = Some(pc_ext::strip_ansi(&parts.text)).filter(|t| !t.is_empty());
     let subtle = p.c("subtle-foreground");
     let muted = p.c("muted-foreground");
@@ -643,7 +644,10 @@ fn dialog_card(state: &DockState, cx: &Context<Shell>) -> Option<AnyElement> {
                         d.flex_1()
                     }
                 })
-                .child(label.clone().unwrap_or_else(|| "Extension".into())),
+                .child(match &raw_label {
+                    Some(l) => crate::ansi_text::ansi_text("dialog-label", l, false, p),
+                    None => "Extension".into_any_element(),
+                }),
         );
     if collapsed && let Some(text) = &text {
         title = title
@@ -728,7 +732,7 @@ fn dialog_card(state: &DockState, cx: &Context<Shell>) -> Option<AnyElement> {
         div()
             .px_4()
             .pb_3()
-            .when_some(text.clone(), |d, text| {
+            .when(text.is_some(), |d| {
                 d.child(
                     div()
                         .id("dialog-question")
@@ -737,7 +741,12 @@ fn dialog_card(state: &DockState, cx: &Context<Shell>) -> Option<AnyElement> {
                         .overflow_y_scroll()
                         .typo(Typo::UiLabel)
                         .text_color(p.c("foreground"))
-                        .child(text),
+                        .child(crate::ansi_text::ansi_text(
+                            "dialog-question-text",
+                            &raw_text,
+                            true,
+                            p,
+                        )),
                 )
             })
             .child(
@@ -799,19 +808,10 @@ fn options_body(
         prompt
             .choices()
             .iter()
-            .map(|c| {
-                (
-                    pc_ext::strip_ansi(&c.label),
-                    c.description.as_deref().map(pc_ext::strip_ansi),
-                )
-            })
+            .map(|c| (c.label.clone(), c.description.clone()))
             .collect()
     } else {
-        prompt
-            .options()
-            .iter()
-            .map(|o| (pc_ext::strip_ansi(o), None))
-            .collect()
+        prompt.options().iter().map(|o| (o.clone(), None)).collect()
     };
     let highlighted = prompt.highlighted();
     let hover = p.c("interactive-hover");
@@ -875,18 +875,27 @@ fn options_body(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .child(
-                                    div()
-                                        .typo(Typo::UiLabel)
-                                        .text_color(label_color)
-                                        .child(label),
-                                )
+                                .child(div().typo(Typo::UiLabel).text_color(label_color).child(
+                                    crate::ansi_text::ansi_text(
+                                        SharedString::from(format!("dialog-option-text-{i}")),
+                                        &label,
+                                        false,
+                                        p,
+                                    ),
+                                ))
                                 .when_some(description, |d, text| {
                                     d.child(
                                         div()
                                             .typo(Typo::Meta)
                                             .text_color(p.c("muted-foreground"))
-                                            .child(text),
+                                            .child(crate::ansi_text::ansi_text(
+                                                SharedString::from(format!(
+                                                    "dialog-option-note-{i}"
+                                                )),
+                                                &text,
+                                                false,
+                                                p,
+                                            )),
                                     )
                                 }),
                         )
@@ -1025,7 +1034,12 @@ fn form_body(
         .unwrap_or(&[]);
     let rows = prompt.fields().iter().map(|field| {
         let id = field.id.clone();
-        let label = pc_ext::strip_ansi(&field.label);
+        let label = crate::ansi_text::ansi_text(
+            SharedString::from(format!("form-label-{id}")),
+            &field.label,
+            false,
+            p,
+        );
         if field.field_type == FormFieldType::Checkbox {
             let checked = form.value(&field.id) == "true";
             return div()
@@ -1258,7 +1272,12 @@ fn message(prompt: &DialogPrompt, gap: f32, p: &Palette) -> Option<gpui_kit::Div
             .text_size(px(14.))
             .line_height(px(20.))
             .text_color(p.c("muted-foreground"))
-            .child(pc_ext::strip_ansi(text)),
+            .child(crate::ansi_text::ansi_text(
+                "dialog-message",
+                text,
+                false,
+                p,
+            )),
     )
 }
 

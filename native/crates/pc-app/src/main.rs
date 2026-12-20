@@ -12,6 +12,7 @@
 //!   `*.rest.json`, whose `detail` key is used).
 //! - `--frame-log <path>`: append one JSONL timing line per rendered frame (`tools/bench`).
 
+mod ansi_text;
 mod autocomplete;
 mod chrome;
 mod composer;
@@ -25,6 +26,7 @@ mod header;
 mod icons;
 mod input_mode;
 mod live;
+mod loading_logo;
 mod local_server;
 mod md_view;
 mod message_queue;

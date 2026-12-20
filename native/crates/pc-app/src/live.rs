@@ -327,6 +327,18 @@ impl Live {
     }
 
     /// "Try again" on a failed load.
+    /// The selected session is loading with nothing to show yet (ChatContainer's
+    /// `isSessionLoading` without an error).
+    pub fn selected_loading(&self) -> bool {
+        self.store.selected().is_some_and(|id| {
+            self.store.transcript(id).is_none()
+                && matches!(
+                    self.store.hydration(id),
+                    Hydration::Loading | Hydration::NotLoaded
+                )
+        })
+    }
+
     /// The selected session's transcript came from a successful load.
     pub fn selected_resident(&self) -> bool {
         self.store

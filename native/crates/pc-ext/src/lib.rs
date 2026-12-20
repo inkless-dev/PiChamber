@@ -19,6 +19,7 @@
 //! See `README.md` for the endpoint table and React parity notes.
 
 pub mod actions;
+pub mod ansi;
 pub mod api;
 pub mod blocks;
 pub mod card;
