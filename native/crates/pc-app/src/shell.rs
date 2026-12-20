@@ -27,13 +27,17 @@ pub struct Shell {
     transcript: Option<Transcript>,
     /// The server connection, when there is one.
     pub(crate) live: Option<Live>,
-    timeline: timeline::TimelineState,
+    pub(crate) timeline: timeline::TimelineState,
     icons: Icons,
     /// Wakes the window from worker and transport threads.
     wake: Wake,
     /// The left sidebar's width, slide and resize drag.
     pub(crate) sidebar: crate::sidebar_frame::SidebarFrame,
-    focus: FocusHandle,
+    pub(crate) focus: FocusHandle,
+    /// The transcript, focused by a click in it, scrolls with the keyboard.
+    pub(crate) transcript_focus: FocusHandle,
+    /// A keyboard scroll in flight.
+    pub(crate) glide: Option<crate::transcript_keys::Glide>,
     /// The assistant message under the pointer (its items share one hover).
     hovered_assistant: Option<String>,
     /// How many sessions the sidebar lists before Show more (`allFoldersLimit`).
@@ -232,6 +236,8 @@ impl Shell {
             wake,
             sidebar: crate::sidebar_frame::SidebarFrame::new(restored.sidebar_width),
             focus: cx.focus_handle(),
+            transcript_focus: cx.focus_handle(),
+            glide: None,
             hovered_assistant: None,
             sessions_limit: crate::sidebar::SESSIONS_PAGE,
             older_scroll_seen: 0.0,
@@ -2729,6 +2735,7 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _frame = crate::frame_log::begin();
         self.pump(window, cx);
+        self.glide_frame(window);
         let now = now_ms();
         // Background tasks: the rows, and how many are still working (no tasks, no button).
         let tasks_view = self
@@ -3001,7 +3008,16 @@ impl Render for Shell {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .track_focus(&self.transcript_focus)
                     .on_scroll(move |_, _, _| intent.mark())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.transcript_clicked(window, cx);
+                    }))
+                    .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
+                        if this.transcript_key(&e.keystroke, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .when(show_list, |d| {
                         d.child(
                             list(self.timeline.list.clone(), cx.processor(Self::render_item))

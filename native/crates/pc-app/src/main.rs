@@ -62,6 +62,7 @@ mod starters_io;
 mod theme_prefs;
 mod timeline;
 mod toast;
+mod transcript_keys;
 mod wallpaper;
 mod wallpaper_prefs;
 mod wallpaper_view;
