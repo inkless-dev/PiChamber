@@ -203,7 +203,8 @@ struct TooltipView {
     /// `None` for a `title`: GPUI places it by the pointer.
     placement: Option<Placement>,
     trigger: Bounds<Pixels>,
-    /// Measured on the first frame, which draws nothing visible.
+    /// Measured on the first frame, which draws nothing visible, and again on each frame
+    /// after.
     size: Rc<Cell<Option<Size<Pixels>>>>,
     shown: Instant,
 }
@@ -295,12 +296,13 @@ impl Render for TooltipView {
 /// `border` (both sides together) is added back.
 fn measure_canvas(measure: Rc<Cell<Option<Size<Pixels>>>>, border: f32) -> impl IntoElement {
     canvas(
-        move |b, _, _| {
-            if measure.get().is_none() {
-                measure.set(Some(size(
-                    b.size.width + px(border),
-                    b.size.height + px(border),
-                )));
+        move |b, window, _| {
+            // Re-measured every frame: a custom body can grow after it first shows (an image
+            // decodes), and the next frame places it again.
+            let next = Some(size(b.size.width + px(border), b.size.height + px(border)));
+            let previous = measure.replace(next);
+            if previous.is_some() && previous != next {
+                window.request_animation_frame();
             }
         },
         |_, _, _, _| {},

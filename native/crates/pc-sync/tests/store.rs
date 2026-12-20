@@ -488,6 +488,38 @@ fn the_optimistic_row_is_rekeyed_by_the_echo_and_keeps_its_row_key() {
 }
 
 #[test]
+fn the_echo_gives_the_optimistic_row_its_files() {
+    let mut s = store();
+    resident(&mut s, SID, 0);
+    send(&mut s, "op-1", "look at [image-1.png]");
+    s.on_send_result("op-1", accepted("op-1"));
+    apply(
+        &mut s,
+        &[ev(
+            "assistant.message.start",
+            1,
+            json!({
+                "messageId": "user-sess-1-1", "role": "user", "text": "look at [image-1.png]",
+                "startedAt": 1000,
+                "files": [{"type": "file", "id": "user-sess-1-1:image:1", "index": 1,
+                           "mime": "image/png", "filename": "image.png", "url": "data:image/png;base64,AA=="}],
+            }),
+        )],
+    );
+    let row = &t(&s).messages()[0];
+    assert_eq!(row.row_key, "msg_op-1");
+    let files: Vec<_> = row
+        .parts
+        .iter()
+        .filter_map(|p| match &p.body {
+            pc_sync::PartBody::File(f) => f.filename.as_deref(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(files, ["image.png"]);
+}
+
+#[test]
 fn an_echo_before_the_post_reply_settles_the_send() {
     let mut s = store();
     resident(&mut s, SID, 0);

@@ -92,6 +92,7 @@ pub(crate) fn resolve_assistant(t: &mut Transcript, message_id: &str) -> Option<
 /// `ensureMessage` for `assistant.message.start`. Returns the position.
 pub(crate) fn ensure_message(t: &mut Transcript, payload: &MessageStartPayload) -> usize {
     if let Some(position) = t.position(&payload.message_id) {
+        adopt_files(t, position, payload);
         return position;
     }
     let role = match payload.role {
@@ -105,6 +106,7 @@ pub(crate) fn ensure_message(t: &mut Transcript, payload: &MessageStartPayload) 
     {
         let canonical = t.messages[position].id.clone();
         t.alias(&payload.message_id, &canonical);
+        adopt_files(t, position, payload);
         return position;
     }
     let mut message = Message::new(payload.message_id.clone(), role, payload.started_at);
@@ -116,23 +118,46 @@ pub(crate) fn ensure_message(t: &mut Transcript, payload: &MessageStartPayload) 
     message.model = payload.model.clone();
     message.thinking_level = payload.thinking_level.clone();
     if role == Role::User {
-        for file in payload.files.iter().flatten() {
-            if let MessagePart::File(file) = file {
-                message.parts.push(Part {
-                    id: file.id.clone(),
-                    aliases: Vec::new(),
-                    index: file.index,
-                    streaming: false,
-                    body: PartBody::File(FileRef {
-                        mime: file.mime.clone(),
-                        filename: file.filename.clone(),
-                        url: file.url.clone(),
-                    }),
-                });
-            }
-        }
+        message.parts.extend(file_parts(payload));
     }
     t.insert_message(message)
+}
+
+/// A user message start's `file` parts.
+fn file_parts(payload: &MessageStartPayload) -> impl Iterator<Item = Part> + '_ {
+    payload
+        .files
+        .iter()
+        .flatten()
+        .filter_map(|file| match file {
+            MessagePart::File(file) => Some(Part {
+                id: file.id.clone(),
+                aliases: Vec::new(),
+                index: file.index,
+                streaming: false,
+                body: PartBody::File(FileRef {
+                    mime: file.mime.clone(),
+                    filename: file.filename.clone(),
+                    url: file.url.clone(),
+                }),
+            }),
+            _ => None,
+        })
+}
+
+/// NOTE(diff): the server's echo of a sent user message lands on the optimistic row, which
+/// TypeScript returns untouched; that row has no files (native's optimistic rows carry only
+/// text), so the echo's files fill them in. A row that already has files keeps them.
+fn adopt_files(t: &mut Transcript, position: usize, payload: &MessageStartPayload) {
+    let message = &mut t.messages[position];
+    if message.role != Role::User || message.parts.iter().any(|p| p.kind() == PartKind::File) {
+        return;
+    }
+    let before = message.parts.len();
+    message.parts.extend(file_parts(payload));
+    if message.parts.len() != before {
+        t.mark_structure(position);
+    }
 }
 
 /// `settleThinkingParts`.

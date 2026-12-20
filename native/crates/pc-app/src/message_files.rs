@@ -243,7 +243,36 @@ fn popover(files: &[&FileChip], scale: f32, cx: &Context<Shell>) -> AnyElement {
         .child(format!("Attachments ({})", files.len()));
     let rows = files.iter().enumerate().map(|(ix, f)| {
         let name = display_name(f);
+        // An image row previews in a tooltip to its left (`AttachmentPreviewTooltipContent`).
+        let preview = f
+            .mime
+            .as_deref()
+            .filter(|m| m.starts_with("image/"))
+            .and(f.url.clone())
+            .map(|url| {
+                let ext = extension(&name).to_uppercase();
+                let size = format_size(f.size.unwrap_or(0));
+                let meta = [ext, size]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let name = name.clone();
+                std::rc::Rc::new(move |_: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+                    match data_url_image(&url) {
+                        Some(image) => {
+                            crate::attachments_ui::image_tip(image.into(), &name, &meta, cx)
+                        }
+                        None => div().into_any_element(),
+                    }
+                }) as pc_ui::TipBuilder
+            });
         div()
+            .id(("message-file", ix))
+            .when_some(preview, |d, build| {
+                d.cursor_pointer()
+                    .tip_custom(build, Placement::new(Side::Left, 4.))
+            })
             .when(ix > 0, |d| {
                 d.mt_3().pt_3().border_t_1().border_color(p.c("border/20"))
             })
@@ -301,6 +330,68 @@ fn popover(files: &[&FileChip], scale: f32, cx: &Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+/// A `data:<mime>;base64,` URL's image, decoded once and kept (the last few).
+fn data_url_image(url: &str) -> Option<std::sync::Arc<gpui_kit::Image>> {
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::sync::Arc;
+    thread_local! {
+        static CACHE: RefCell<VecDeque<(u64, Arc<gpui_kit::Image>)>> = const { RefCell::new(VecDeque::new()) };
+    }
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        url.hash(&mut h);
+        h.finish()
+    };
+    if let Some(hit) = CACHE.with(|c| {
+        c.borrow()
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, i)| i.clone())
+    }) {
+        return Some(hit);
+    }
+    let (head, data) = url.strip_prefix("data:")?.split_once(',')?;
+    let mime = head.strip_suffix(";base64")?;
+    let format = gpui_kit::ImageFormat::from_mime_type(mime)?;
+    let image = Arc::new(gpui_kit::Image::from_bytes(format, decode_base64(data)?));
+    CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        c.push_back((key, image.clone()));
+        if c.len() > 8 {
+            c.pop_front();
+        }
+    });
+    Some(image)
+}
+
+/// Standard base64 (padding optional, whitespace skipped).
+fn decode_base64(text: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    let (mut acc, mut bits) = (0u32, 0u32);
+    for b in text.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        acc = (acc << 6) | u32::from(v);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+            acc &= (1 << bits) - 1;
+        }
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +445,13 @@ mod tests {
         assert_eq!(meta_line(&one), "TXT · text/plain · 17 B");
         assert_eq!(meta_line(&two), "FILE");
         assert!(!shown(&chip(None, None, None, Some(3))));
+    }
+
+    #[test]
+    fn base64_decodes() {
+        assert_eq!(decode_base64("aGVsbG8=").unwrap(), b"hello");
+        assert_eq!(decode_base64("aGVsbG8").unwrap(), b"hello");
+        assert_eq!(decode_base64("YQ==").unwrap(), b"a");
+        assert!(decode_base64("a$b").is_none());
     }
 }
