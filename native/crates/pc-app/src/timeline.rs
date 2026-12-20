@@ -475,6 +475,17 @@ impl TimelineState {
         schedule
     }
 
+    /// The live turn's header status, when one is drawn.
+    pub fn live_header(&self) -> Option<&pc_timeline::rows::LiveStatus> {
+        self.shown.iter().rev().find_map(|row| match &row.kind {
+            RowKind::Header {
+                status: HeaderStatus::Live(live),
+                ..
+            } => Some(live),
+            _ => None,
+        })
+    }
+
     /// Flatten rows into list items, reusing parsed Markdown whose text is unchanged.
     fn items_for(&mut self, rows: &[Row], t: &Transcript) -> Vec<Item> {
         let mut parsed = HashMap::with_capacity(self.parsed.len());
@@ -560,6 +571,8 @@ pub struct ItemCx<'a> {
     pub pad: f32,
     /// The list item being drawn (text selection keys).
     pub ix: u32,
+    /// The live turn's status line.
+    pub live: Option<&'a crate::live_status::LiveLabel>,
     pub notices: crate::notice_row::NoticeCx<'a>,
 }
 
@@ -626,7 +639,7 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
             RowKind::Header { status, toggle } => column(c.pad)
                 .mt(px(8.))
                 .mb(px(4.))
-                .child(header(row, status, *toggle, cx))
+                .child(header(row, status, *toggle, (c.live, c.now), cx))
                 .into_any_element(),
             RowKind::Rail {
                 items,
@@ -1041,9 +1054,18 @@ fn user_row(
 
 /// `TurnWorkingHeader`: the label, then ` · 1 file read …` in `subtle-foreground`, errors in
 /// `status-error`, and a chevron when the turn has an activity rail to open.
-fn header(row: &Row, status: &HeaderStatus, toggle: RailToggle, cx: &Context<Shell>) -> AnyElement {
+fn header(
+    row: &Row,
+    status: &HeaderStatus,
+    toggle: RailToggle,
+    (live, now): (Option<&crate::live_status::LiveLabel>, Ms),
+    cx: &Context<Shell>,
+) -> AnyElement {
     let p = &Ui::get(cx).palette;
     let has_rail = toggle != RailToggle::None;
+    if let HeaderStatus::Live(_) = status {
+        return live_header(row, live, now, toggle, cx);
+    }
     let Some(label) = status.label(has_rail) else {
         return div().into_any_element();
     };
@@ -1125,6 +1147,60 @@ fn header(row: &Row, status: &HeaderStatus, toggle: RailToggle, cx: &Context<She
                     .color(p.c("muted-foreground")),
                 ),
         )
+        .into_any_element()
+}
+
+/// A live turn's header: the status line, then its own chevron button when there is
+/// activity to open (`h-6 w-6` ghost).
+fn live_header(
+    row: &Row,
+    live: Option<&crate::live_status::LiveLabel>,
+    now: Ms,
+    toggle: RailToggle,
+    cx: &Context<Shell>,
+) -> AnyElement {
+    let p = &Ui::get(cx).palette;
+    let turn = row.turn_id.clone().unwrap_or_default();
+    let open = toggle == RailToggle::Open;
+    div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .min_h(px(24.))
+        .py(px(2.))
+        .child(
+            div()
+                .flex()
+                .min_w_0()
+                .items_center()
+                .overflow_hidden()
+                .children(live.map(|l| crate::live_status::render(l, now, cx))),
+        )
+        .when(toggle != RailToggle::None, |d| {
+            d.child(
+                div()
+                    .id(SharedString::from(format!("header-{turn}")))
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(24.))
+                    .rounded(px(6.))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(p.c("interactive-hover")))
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_turn(&turn, cx)))
+                    .child(
+                        Icon::new(if open {
+                            "arrow-down-s"
+                        } else {
+                            "arrow-right-s"
+                        })
+                        .size(16.)
+                        .color(p.c("muted-foreground")),
+                    ),
+            )
+        })
         .into_any_element()
 }
 

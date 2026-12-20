@@ -42,6 +42,7 @@ mod header;
 mod icons;
 mod input_mode;
 mod live;
+mod live_status;
 mod loading_logo;
 mod local_server;
 mod md_images;
@@ -74,6 +75,7 @@ mod transcript_keys;
 mod wallpaper;
 mod wallpaper_prefs;
 mod wallpaper_view;
+mod working_status;
 mod worktree_tasks;
 
 use gpui_kit::*;

@@ -73,6 +73,8 @@ pub struct Shell {
     pub(crate) attach_anchor: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
     /// The composer card's last laid-out width.
     composer_width: std::rc::Rc<std::cell::Cell<f32>>,
+    /// The live turn's status line.
+    pub(crate) live_labels: crate::live_status::LiveLabels,
     /// `TimelineState::keys_epoch` the text selection was made under.
     pub(crate) selection_epoch: u64,
     /// Attachments taken by a draft's first send, sent with it once the session exists.
@@ -273,6 +275,7 @@ impl Shell {
             attach_anchor: Default::default(),
             composer_width: Default::default(),
             selection_epoch: 0,
+            live_labels: Default::default(),
             first_attachments: None,
             draft_rt: crate::draft_wiring::DraftWiring::restore(restored.remembered.clone()),
             autocomplete: Default::default(),
@@ -1746,6 +1749,7 @@ impl Shell {
             scale: window.scale_factor(),
             files_open: self.message_files.open_for(),
             ix: ix as u32,
+            live: self.live_labels.current(),
             pad: pc_ui::tokens::chrome::chat_column_padding(
                 f32::from(window.viewport_size().width),
                 Ui::get(cx).spacing.padding_scale,
@@ -2837,7 +2841,17 @@ impl Render for Shell {
         if let Some(t) = transcript {
             let instant = self.jump.is_on();
             let schedule = self.timeline.sync(t, instant);
+            self.live_labels.update(
+                self.timeline.live_header(),
+                t,
+                self.live.as_ref().and_then(|l| l.providers.as_deref()),
+                &mut self.icons,
+                window,
+                cx,
+            );
             self.schedule_reveal(schedule, window, cx);
+        } else {
+            self.live_labels.clear();
         }
         self.selection_frame(cx);
         // `--scroll`: once every row is measured, scroll by pixels.
