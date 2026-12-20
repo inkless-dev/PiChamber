@@ -53,6 +53,7 @@ mod sandbox_text;
 mod selection;
 mod session_menu;
 mod shell;
+mod shortcuts;
 mod sidebar;
 mod starter_chips;
 mod starters_io;

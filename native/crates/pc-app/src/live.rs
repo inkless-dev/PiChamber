@@ -284,6 +284,8 @@ pub struct Live {
     wallpaper_failed: Option<String>,
     /// Sessions with an older page in flight (`historyInflightById`).
     older_in_flight: BTreeSet<String>,
+    /// `shortcutOverrides` from UI settings, sanitized.
+    pub shortcut_overrides: std::collections::BTreeMap<String, String>,
     /// The cursor whose page last failed, per session: not asked again until the user scrolls
     /// (React re-checks on the next scroll event).
     older_failed: std::collections::BTreeMap<String, String>,
@@ -363,6 +365,7 @@ impl Live {
             wallpaper_loading: None,
             wallpaper_failed: None,
             older_in_flight: BTreeSet::new(),
+            shortcut_overrides: std::collections::BTreeMap::new(),
             older_failed: std::collections::BTreeMap::new(),
             themes: pc_theme::ThemeRegistry::new(),
             commands: std::collections::HashMap::new(),
@@ -1182,6 +1185,16 @@ impl Live {
         }
     }
 
+    /// The session has a `!command` running.
+    pub fn bash_running(&self, session_id: &str) -> bool {
+        self.store.transcript(session_id).is_some_and(|t| {
+            t.extensions()
+                .bash
+                .iter()
+                .any(|b| b.phase == pc_protocol::BashPhase::Running)
+        })
+    }
+
     /// Stop the session's running shell command (`abortShellCommand`).
     pub fn abort_bash(&mut self, session_id: &str) {
         let id = session_id.to_string();
@@ -1557,6 +1570,16 @@ impl Live {
                         .synced(&settings),
                 );
                 self.wallpaper = self.wallpaper.synced(&settings);
+                self.shortcut_overrides = settings
+                    .0
+                    .get("shortcutOverrides")
+                    .and_then(pc_settings::fields::sanitize_shortcut_overrides)
+                    .map(|m| {
+                        m.into_iter()
+                            .filter_map(|(k, v)| Some((k, v.as_str()?.to_string())))
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 self.want_wallpaper_picture();
                 self.relist_all();
                 // `WorktreeDiscovery`: sessions in linked worktrees resolve to their project.

@@ -37,6 +37,8 @@ pub struct Shell {
     hovered_assistant: Option<String>,
     /// How many sessions the sidebar lists before Show more (`allFoldersLimit`).
     pub(crate) sessions_limit: usize,
+    /// Escape-twice-to-stop.
+    pub(crate) abort_primer: crate::shortcuts::AbortPrimer,
     /// The list's scroll top when older history was last asked for.
     older_scroll_seen: f32,
     /// `DraftWallpaper` and `SessionWallpaper`.
@@ -232,6 +234,7 @@ impl Shell {
             hovered_assistant: None,
             sessions_limit: crate::sidebar::SESSIONS_PAGE,
             older_scroll_seen: 0.0,
+            abort_primer: Default::default(),
             wallpaper: crate::wallpaper_view::WallpaperView::new(|s| &mut s.wallpaper),
             session_wallpaper: crate::wallpaper_view::WallpaperView::new(|s| {
                 &mut s.session_wallpaper
@@ -1979,7 +1982,7 @@ impl Shell {
     }
 
     /// The open session's lifecycle, if it is resident.
-    fn lifecycle(&self) -> Option<pc_sync::Lifecycle> {
+    pub(crate) fn lifecycle(&self) -> Option<pc_sync::Lifecycle> {
         let live = self.live.as_ref()?;
         let id = live.store.selected()?;
         Some(live.store.transcript(id)?.lifecycle().clone())
@@ -3063,9 +3066,18 @@ impl Render for Shell {
                 }
             }))
             .on_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, window, cx| {
-                if e.keystroke.key == "escape" && !this.rename_key("escape", window, cx) {
-                    this.close_draft_menus(cx);
-                    this.close_controls(window, cx);
+                if e.keystroke.key == "escape" {
+                    if this.anything_open() {
+                        this.abort_primer.reset();
+                        if !this.rename_key("escape", window, cx) {
+                            this.close_draft_menus(cx);
+                            this.close_controls(window, cx);
+                        }
+                    } else {
+                        this.escape_abort(cx);
+                    }
+                } else if this.shortcut_key(&e.keystroke, window, cx) {
+                    cx.stop_propagation();
                 }
             }))
             // A press outside the open picker closes it (the pickers stop their own presses).

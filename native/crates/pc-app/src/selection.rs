@@ -213,9 +213,40 @@ pub fn matches(query: &str, model_name: &str, provider_name: &str) -> bool {
         || provider_name.to_lowercase().contains(&q)
 }
 
+/// `cycleThinkingLevel(levels, current, 1)`: the next of Default and the model's known levels
+/// after the current one, wrapping. `None` when the model has no level besides Off.
+pub fn cycle_thinking(
+    levels: &[ThinkingLevel],
+    current: Option<&ThinkingLevel>,
+) -> Option<Option<ThinkingLevel>> {
+    let known: Vec<ThinkingLevel> = levels
+        .iter()
+        .filter(|l| !matches!(l, ThinkingLevel::Other(_)))
+        .cloned()
+        .collect();
+    if !known.iter().any(|l| *l != ThinkingLevel::Off) {
+        return None;
+    }
+    let options = slider_options(&known);
+    let current = current.filter(|c| known.contains(c)).cloned();
+    let index = options.iter().position(|o| *o == current).unwrap_or(0);
+    Some(options[(index + 1) % options.len()].clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thinking_cycles_through_default_and_wraps() {
+        use ThinkingLevel::{High, Low, Off};
+        let levels = [Off, Low, High];
+        assert_eq!(cycle_thinking(&levels, None), Some(Some(Off)));
+        assert_eq!(cycle_thinking(&levels, Some(&Low)), Some(Some(High)));
+        assert_eq!(cycle_thinking(&levels, Some(&High)), Some(None));
+        assert_eq!(cycle_thinking(&[Off], None), None);
+        assert_eq!(cycle_thinking(&[], None), None);
+    }
 
     fn mref(p: &str, m: &str) -> ModelRef {
         ModelRef {
