@@ -58,6 +58,14 @@ impl ClientError {
         }
     }
 
+    /// The server's reason (`SANDBOX_UNAVAILABLE`'s launcher reason, `SESSION_SWITCHING`).
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Self::Server { reason, .. } => reason.as_deref(),
+            _ => None,
+        }
+    }
+
     /// 401 or 403: the token is missing, revoked or the server is locked.
     pub fn is_auth(&self) -> bool {
         matches!(self.status(), Some(401 | 403))

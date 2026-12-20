@@ -248,6 +248,7 @@ fn a_snapshot_asks_to_rehydrate_its_session_and_resync_widens_it() {
         LoadError {
             code: None,
             message: "offline".into(),
+            reason: None,
         },
     );
     assert!(s.recovery_queue().contains(&"c".to_owned()));
@@ -268,6 +269,7 @@ fn a_failed_fetch_keeps_the_resident_transcript() {
         LoadError {
             code: None,
             message: "500".into(),
+            reason: None,
         },
     );
     assert!(matches!(s.hydration(SID), Hydration::Failed { .. }));
@@ -284,6 +286,7 @@ fn an_event_after_a_failed_first_load_queues_a_restore() {
         LoadError {
             code: None,
             message: "409".into(),
+            reason: None,
         },
     );
     // An event lands while nothing is resident: a skeleton, and a restore the caller claims.
@@ -328,6 +331,7 @@ fn invalid_session_on_fetch_is_an_authoritative_deletion() {
         LoadError {
             code: Some(ErrorCode::InvalidSession),
             message: "gone".into(),
+            reason: None,
         },
     );
     assert_eq!(changes.deleted, [SID]);

@@ -315,7 +315,7 @@ impl Live {
     /// paints in the next frame).
     /// The selected session failed to load and has no transcript to show: its error code
     /// (`None` inside when the server sent none). React's `sessionMessageLoadState` error.
-    pub fn load_failure(&self) -> Option<Option<pc_protocol::enums::ErrorCode>> {
+    pub fn load_failure(&self) -> Option<LoadFailure> {
         let id = self.store.selected()?;
         // A transcript an event started after the failure is a skeleton: still failed.
         if self
@@ -326,7 +326,7 @@ impl Live {
             return None;
         }
         match self.store.hydration(id) {
-            Hydration::Failed { code, .. } => Some(code),
+            Hydration::Failed { code, reason, .. } => Some(LoadFailure { code, reason }),
             _ => None,
         }
     }
@@ -785,6 +785,7 @@ impl Live {
                     LoadError {
                         code: e.code().cloned(),
                         message: e.to_string(),
+                        reason: e.reason().map(str::to_string),
                     }
                 });
                 match op {
@@ -952,6 +953,7 @@ impl Live {
                         LoadError {
                             code: e.code().cloned(),
                             message: e.to_string(),
+                            reason: e.reason().map(str::to_string),
                         },
                     );
                     // Repaint: the selected session may now show its load error.
@@ -1035,6 +1037,14 @@ impl Live {
             server_label: self.server_label.clone(),
         }
     }
+}
+
+/// Why the selected session could not load (`sessionMessageLoadState`'s error code and
+/// reason).
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoadFailure {
+    pub code: Option<pc_protocol::enums::ErrorCode>,
+    pub reason: Option<String>,
 }
 
 /// A failure the user hears about (a toast).

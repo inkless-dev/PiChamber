@@ -38,6 +38,7 @@ mod queue_chips;
 mod queue_wiring;
 mod rail;
 mod reveal;
+mod sandbox_text;
 mod selection;
 mod session_menu;
 mod shell;

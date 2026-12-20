@@ -17,6 +17,7 @@ fn failure() -> LoadError {
     LoadError {
         code: None,
         message: "boom".into(),
+        reason: None,
     }
 }
 

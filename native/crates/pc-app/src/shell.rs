@@ -967,8 +967,10 @@ impl Shell {
     /// (`scrollToBottomOnSend`).
     /// The selected session failed to load with `SESSION_IN_USE`.
     fn session_in_use(&self) -> bool {
-        self.live.as_ref().and_then(Live::load_failure)
-            == Some(Some(pc_protocol::enums::ErrorCode::SessionInUse))
+        self.live
+            .as_ref()
+            .and_then(Live::load_failure)
+            .is_some_and(|f| f.code == Some(pc_protocol::enums::ErrorCode::SessionInUse))
     }
 
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1194,10 +1196,15 @@ impl Shell {
 
     fn load_error_view(
         &self,
-        code: Option<pc_protocol::enums::ErrorCode>,
+        failure: crate::live::LoadFailure,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         use pc_protocol::enums::ErrorCode;
+        let code = failure.code;
+        let sandbox_detail = format!(
+            "This project is sandboxed, so its sessions do not run without the sandbox. {}",
+            crate::sandbox_text::reason_text(failure.reason.as_deref())
+        );
         let ui = Ui::get(cx);
         let p = &ui.palette;
         let (title, detail) = match code {
@@ -1205,12 +1212,7 @@ impl Shell {
                 "Session is open elsewhere",
                 "Another PiChamber instance is using this session. Close it there, then try again.",
             ),
-            // `sandboxReasonText` without a reason.
-            Some(ErrorCode::SandboxUnavailable) => (
-                "Sandbox unavailable",
-                "This project is sandboxed, so its sessions do not run without the sandbox. \
-                 The sandbox is unavailable on the server machine.",
-            ),
+            Some(ErrorCode::SandboxUnavailable) => ("Sandbox unavailable", sandbox_detail.as_str()),
             Some(ErrorCode::MalformedSessionJsonl | ErrorCode::SessionJsonlUnreadable) => (
                 "Session file could not be read",
                 "PiChamber could not read this session's file on the server. The file was not \
@@ -1259,7 +1261,7 @@ impl Shell {
                             .mt_1()
                             .typo(Typo::Meta)
                             .text_color(p.c("muted-foreground"))
-                            .child(detail),
+                            .child(gpui_kit::SharedString::from(detail.to_string())),
                     )
                     .child(
                         div().mt_4().child(
@@ -1327,7 +1329,7 @@ impl Render for Shell {
             .live
             .as_ref()
             .and_then(Live::load_failure)
-            .map(|code| self.load_error_view(code, cx));
+            .map(|f| self.load_error_view(f, cx));
         let show_list = has_transcript && load_error.is_none();
         // ChatContainer's transcript-less session: no messages and nothing running. The
         // composer (and the dialog dock above it) is centred instead of docked at the bottom.

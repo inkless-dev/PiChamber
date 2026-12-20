@@ -35,6 +35,8 @@ pub enum Rejected {
 pub struct LoadError {
     pub code: Option<ErrorCode>,
     pub message: String,
+    /// The server's reason code (why a sandbox is unavailable).
+    pub reason: Option<String>,
 }
 
 impl Store {
@@ -163,6 +165,7 @@ impl Store {
             Hydration::Failed {
                 error: error.message,
                 code: error.code,
+                reason: error.reason,
             },
         );
         Changes::default()

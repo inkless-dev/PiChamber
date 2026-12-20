@@ -58,6 +58,8 @@ pub enum Hydration {
         error: String,
         /// The server's error code (`SESSION_IN_USE`, `SANDBOX_UNAVAILABLE`, ...), when it sent one.
         code: Option<pc_protocol::enums::ErrorCode>,
+        /// The server's reason code, for `SANDBOX_UNAVAILABLE`.
+        reason: Option<String>,
     },
 }
 
