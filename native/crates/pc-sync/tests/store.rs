@@ -275,6 +275,24 @@ fn a_failed_fetch_keeps_the_resident_transcript() {
     assert_eq!(s.cursor(SID), Some(3));
 }
 
+#[test]
+fn an_event_after_a_failed_first_load_queues_a_restore() {
+    let mut s = store();
+    assert!(s.begin_hydrate(SID));
+    s.on_detail_failed(
+        SID,
+        LoadError {
+            code: None,
+            message: "409".into(),
+        },
+    );
+    // An event lands while nothing is resident: a skeleton, and a restore the caller claims.
+    let changes = s.apply_event(&ev("session.lifecycle", 2, json!({"state": "idle"})));
+    assert_eq!(changes.needs_rehydrate, [SID]);
+    assert!(s.transcript(SID).is_some_and(|t| t.messages().is_empty()));
+    assert_eq!(s.next_rehydrations(), [SID]);
+}
+
 // ------------------------------------------------------------- tombstones
 
 #[test]

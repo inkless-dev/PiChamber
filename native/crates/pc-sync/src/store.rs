@@ -54,7 +54,11 @@ pub enum Hydration {
     Resident,
     /// The last load failed. A resident transcript (if any) is kept as it
     /// was; failure never reads as an empty transcript.
-    Failed { error: String },
+    Failed {
+        error: String,
+        /// The server's error code (`SESSION_IN_USE`, `SANDBOX_UNAVAILABLE`, ...), when it sent one.
+        code: Option<pc_protocol::enums::ErrorCode>,
+    },
 }
 
 /// Where to resume the event stream (`streamCursor`).
@@ -528,6 +532,8 @@ impl Store {
                 || self.access.contains_key(id);
             if was_hydrated {
                 changes.push_rehydrate(id);
+                // The caller claims restores from the recovery queue (`next_rehydrations`).
+                self.queue_recovery([id.to_owned()]);
             }
             self.transcripts
                 .insert(id.to_owned(), Transcript::new(id, h.directory));

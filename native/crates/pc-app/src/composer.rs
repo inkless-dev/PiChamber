@@ -52,6 +52,8 @@ pub fn editor_state(
 pub fn render(
     viewport_width: f32,
     focused: bool,
+    // `isComposerLocked`: the editor takes no input.
+    locked: bool,
     mode: crate::input_mode::InputMode,
     editor_state: &Entity<TextareaState>,
     action: Action,
@@ -109,6 +111,7 @@ pub fn render(
         .pb(px(8. - 2.))
         .child(
             Textarea::new(editor_state)
+                .disabled(locked)
                 .appearance(false)
                 .bordered(false)
                 .with_size(Size::Size(px(16.))),

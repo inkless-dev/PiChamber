@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 use gpui_kit::{AppContext, Entity};
 use pc_sync::Transcript;
-use pc_ui::Ui;
+use pc_ui::{Icon, Typo, TypoExt, Ui};
 
 use crate::icons::{Icons, Wake};
 use crate::live::Live;
@@ -65,7 +65,8 @@ pub struct Shell {
     /// The composer's mode and the session it was set in (`inputMode`).
     input_mode: (Option<String>, crate::input_mode::InputMode),
     /// The mode whose placeholder the editor shows.
-    placeholder_mode: crate::input_mode::InputMode,
+    /// The composer placeholder last set (`set_placeholder` only on change).
+    placeholder: &'static str,
     /// The folder whose git status was last ensured.
     git_for: Option<String>,
     /// Mutating tools seen running in the open session (git refresh hints).
@@ -183,7 +184,7 @@ impl Shell {
             delete_confirm: None,
             ask_before_delete: restored.ask_before_delete,
             input_mode: (None, Default::default()),
-            placeholder_mode: Default::default(),
+            placeholder: crate::composer::PLACEHOLDER,
             git_for: None,
             tool_watch: Default::default(),
             changes_open: false,
@@ -894,6 +895,12 @@ impl Shell {
 
     /// Send the composer's text to the open session, clear it and follow the reply
     /// (`scrollToBottomOnSend`).
+    /// The selected session failed to load with `SESSION_IN_USE`.
+    fn session_in_use(&self) -> bool {
+        self.live.as_ref().and_then(Live::load_failure)
+            == Some(Some(pc_protocol::enums::ErrorCode::SessionInUse))
+    }
+
     pub fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.submit_as(None, window, cx);
     }
@@ -907,7 +914,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let text = self.composer.read(cx).value().trim().to_string();
-        if text.is_empty() {
+        if text.is_empty() || self.session_in_use() {
             return;
         }
         if self.input_mode().is_shell() {
@@ -1060,6 +1067,96 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// ChatContainer's failed-load state: what went wrong and Try again, centred over the
+    /// timeline; the composer stays docked below.
+    fn load_error_view(
+        &self,
+        code: Option<pc_protocol::enums::ErrorCode>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        use pc_protocol::enums::ErrorCode;
+        let ui = Ui::get(cx);
+        let p = &ui.palette;
+        let (title, detail) = match code {
+            Some(ErrorCode::SessionInUse) => (
+                "Session is open elsewhere",
+                "Another PiChamber instance is using this session. Close it there, then try again.",
+            ),
+            // `sandboxReasonText` without a reason.
+            Some(ErrorCode::SandboxUnavailable) => (
+                "Sandbox unavailable",
+                "This project is sandboxed, so its sessions do not run without the sandbox. \
+                 The sandbox is unavailable on the server machine.",
+            ),
+            Some(ErrorCode::MalformedSessionJsonl | ErrorCode::SessionJsonlUnreadable) => (
+                "Session file could not be read",
+                "PiChamber could not read this session's file on the server. The file was not \
+                 changed or deleted.",
+            ),
+            _ => (
+                "Session could not be loaded",
+                "Check the connection and try loading this session again.",
+            ),
+        };
+        let error = p.c("status-error");
+        div()
+            .flex()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .px_6()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .max_w(px(384.))
+                    .text_center()
+                    .child(
+                        div()
+                            .flex()
+                            .size(px(36.))
+                            .mb_3()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(error.opacity(0.1))
+                            .child(Icon::new("error-warning").size(16.).color(error)),
+                    )
+                    .child(
+                        div()
+                            .typo(Typo::UiLabel)
+                            .font_weight(gpui_kit::FontWeight::MEDIUM)
+                            .text_color(p.c("foreground"))
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .typo(Typo::Meta)
+                            .text_color(p.c("muted-foreground"))
+                            .child(detail),
+                    )
+                    .child(
+                        div().mt_4().child(
+                            pc_ui::Button::new("load-retry", "Try again")
+                                .variant(pc_ui::ButtonVariant::Outline)
+                                .size(pc_ui::ButtonSize::Sm)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    if let Some(live) = this.live.as_mut() {
+                                        live.retry_load();
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _frame = crate::frame_log::begin();
@@ -1077,10 +1174,17 @@ impl Render for Shell {
         let focused = gpui_kit::Focusable::focus_handle(self.composer.read(cx), cx)
             .contains_focused(window, cx);
         let input_mode = self.input_mode();
-        if self.placeholder_mode != input_mode {
-            self.placeholder_mode = input_mode;
+        // `isSessionInUse`: another instance holds the session; the composer is locked.
+        let locked = self.session_in_use();
+        let placeholder = if locked {
+            "Session is open elsewhere"
+        } else {
+            input_mode.placeholder()
+        };
+        if self.placeholder != placeholder {
+            self.placeholder = placeholder;
             self.composer.update(cx, |state, cx| {
-                state.set_placeholder(input_mode.placeholder(), window, cx)
+                state.set_placeholder(placeholder, window, cx)
             });
         }
         // Borrow the transcript next to (not through) `self.timeline`.
@@ -1092,13 +1196,21 @@ impl Render for Shell {
             None => self.transcript.as_ref(),
         };
         let has_transcript = transcript.is_some();
+        let load_error = self
+            .live
+            .as_ref()
+            .and_then(Live::load_failure)
+            .map(|code| self.load_error_view(code, cx));
+        let show_list = has_transcript && load_error.is_none();
         // ChatContainer's transcript-less session: no messages and nothing running. The
         // composer (and the dialog dock above it) is centred instead of docked at the bottom.
-        let empty_session = transcript.is_some_and(|t| {
-            t.messages().is_empty()
-                && !t.lifecycle().is_active()
-                && !matches!(t.lifecycle(), pc_sync::Lifecycle::Interrupted)
-        });
+        let resident = self.live.as_ref().is_none_or(Live::selected_resident);
+        let empty_session = resident
+            && transcript.is_some_and(|t| {
+                t.messages().is_empty()
+                    && !t.lifecycle().is_active()
+                    && !matches!(t.lifecycle(), pc_sync::Lifecycle::Interrupted)
+            });
         if let Some(t) = transcript {
             let instant = self.jump.is_on();
             let schedule = self.timeline.sync(t, instant);
@@ -1205,7 +1317,8 @@ impl Render for Shell {
         };
         let composer = composer::render(
             viewport_width,
-            focused,
+            focused && !locked,
+            locked,
             input_mode,
             &self.composer,
             self.action(cx),
@@ -1274,13 +1387,14 @@ impl Render for Shell {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .when(has_transcript, |d| {
+                    .when(show_list, |d| {
                         d.child(
                             list(self.timeline.list.clone(), cx.processor(Self::render_item))
                                 .flex_1()
                                 .min_h_0(),
                         )
                     })
+                    .children(load_error)
                     .children(jump),
             )
             .child(composer)

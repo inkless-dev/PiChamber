@@ -162,6 +162,7 @@ impl Store {
             id.to_owned(),
             Hydration::Failed {
                 error: error.message,
+                code: error.code,
             },
         );
         Changes::default()

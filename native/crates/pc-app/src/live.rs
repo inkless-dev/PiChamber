@@ -308,6 +308,38 @@ impl Live {
 
     /// Select a session; hydrate it unless it is resident (switching to a resident session
     /// paints in the next frame).
+    /// The selected session failed to load and has no transcript to show: its error code
+    /// (`None` inside when the server sent none). React's `sessionMessageLoadState` error.
+    pub fn load_failure(&self) -> Option<Option<pc_protocol::enums::ErrorCode>> {
+        let id = self.store.selected()?;
+        // A transcript an event started after the failure is a skeleton: still failed.
+        if self
+            .store
+            .transcript(id)
+            .is_some_and(|t| !t.messages().is_empty())
+        {
+            return None;
+        }
+        match self.store.hydration(id) {
+            Hydration::Failed { code, .. } => Some(code),
+            _ => None,
+        }
+    }
+
+    /// "Try again" on a failed load.
+    /// The selected session's transcript came from a successful load.
+    pub fn selected_resident(&self) -> bool {
+        self.store
+            .selected()
+            .is_some_and(|id| self.store.hydration(id) == Hydration::Resident)
+    }
+
+    pub fn retry_load(&mut self) {
+        if let Some(id) = self.store.selected().map(str::to_string) {
+            self.fetch_detail(&id);
+        }
+    }
+
     pub fn open_session(&mut self, id: Option<&str>) {
         self.store.select(id);
         if let Some(id) = id
@@ -867,19 +899,29 @@ impl Live {
                 self.store.on_send_result(&operation_id, outcome)
             }
             Reply::Detail { id, result } => match *result {
-                Ok(detail) => self.store.apply_detail(&detail).unwrap_or_else(|rejected| {
-                    log::warn!("detail {id} rejected: {rejected:?}");
-                    Changes::default()
-                }),
+                Ok(detail) => {
+                    log::debug!(
+                        "detail {id}: {} messages, lifecycle {:?}",
+                        detail.messages.len(),
+                        detail.lifecycle
+                    );
+                    self.store.apply_detail(&detail).unwrap_or_else(|rejected| {
+                        log::warn!("detail {id} rejected: {rejected:?}");
+                        Changes::default()
+                    })
+                }
                 Err(e) => {
                     log::warn!("detail {id}: {e}");
-                    self.store.on_detail_failed(
+                    let mut changes = self.store.on_detail_failed(
                         &id,
                         LoadError {
                             code: e.code().cloned(),
                             message: e.to_string(),
                         },
-                    )
+                    );
+                    // Repaint: the selected session may now show its load error.
+                    changes.catalog_changed = true;
+                    changes
                 }
             },
         }
