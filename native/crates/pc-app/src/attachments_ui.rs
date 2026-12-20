@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use gpui_kit::StyledImage;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement,
@@ -16,7 +17,8 @@ use gpui_kit::{
 use pc_ui::{Icon, Tip, Typo, TypoExt, Ui};
 
 use crate::composer_data::attachments::{
-    AttachmentList, MAX_CONCURRENT_UPLOADS, NewAttachment, PendingAttachment, UploadState,
+    AttachmentData, AttachmentList, MAX_CONCURRENT_UPLOADS, NewAttachment, PendingAttachment,
+    UploadState,
 };
 use crate::live::UploadEvent;
 use crate::shell::Shell;
@@ -36,6 +38,22 @@ pub struct Attach {
     sweep_from: Option<std::time::Instant>,
     /// The expiry the armed timer wakes for.
     expiry_armed: Option<f64>,
+    /// Image cards' previews, by card.
+    previews: HashMap<u64, gpui_kit::ImageSource>,
+}
+
+/// What an image card's tooltip shows: the file itself, or the pasted bytes.
+fn preview_source(a: &PendingAttachment) -> Option<gpui_kit::ImageSource> {
+    if !a.mime.starts_with("image/") {
+        return None;
+    }
+    match &a.data {
+        AttachmentData::Path(path) => Some(path.clone().into()),
+        AttachmentData::Bytes(bytes) => {
+            let format = gpui_kit::ImageFormat::from_mime_type(&a.mime)?;
+            Some(Arc::new(gpui_kit::Image::from_bytes(format, bytes.to_vec())).into())
+        }
+    }
 }
 
 /// `formatFileSize`.
@@ -361,7 +379,19 @@ impl Shell {
         } else {
             2
         };
-        let cards: Vec<AnyElement> = items.iter().map(|a| card(a, sweep, window, cx)).collect();
+        let previews = &mut self.attachments.previews;
+        previews.retain(|id, _| items.iter().any(|a| a.id == *id));
+        for a in items {
+            if !previews.contains_key(&a.id)
+                && let Some(source) = preview_source(a)
+            {
+                previews.insert(a.id, source);
+            }
+        }
+        let cards: Vec<AnyElement> = items
+            .iter()
+            .map(|a| card(a, previews.get(&a.id).cloned(), sweep, window, cx))
+            .collect();
         let mut rows = Vec::new();
         let mut it = cards.into_iter().peekable();
         while it.peek().is_some() {
@@ -392,6 +422,7 @@ impl Shell {
 /// `DraftAttachmentCard`.
 fn card(
     a: &PendingAttachment,
+    preview: Option<gpui_kit::ImageSource>,
     sweep: Option<f32>,
     window: &gpui_kit::Window,
     cx: &Context<Shell>,
@@ -454,12 +485,21 @@ fn card(
             .cursor_pointer()
             .child(Icon::new(name).size(14.).color(p.c("foreground")))
     };
-    let tip = error.clone().unwrap_or_else(|| {
-        if meta.is_empty() {
+    // `AttachmentPreviewTooltipContent`: the error; an image with its name and `EXT · size`;
+    // else `name (size)`.
+    let size = format_size(a.size);
+    let tip_text = error.clone().unwrap_or_else(|| {
+        if size.is_empty() {
             a.filename.clone()
         } else {
-            format!("{}\n{}", a.filename, format_size(a.size))
+            format!("{} ({size})", a.filename)
         }
+    });
+    let image_tip = preview.filter(|_| error.is_none()).map(|source| {
+        let (name, meta) = (a.filename.clone(), meta.clone());
+        std::rc::Rc::new(move |_: &mut gpui_kit::Window, cx: &mut gpui_kit::App| {
+            image_tip(source.clone(), &name, &meta, cx)
+        }) as pc_ui::TipBuilder
     });
     div()
         .id(gpui_kit::SharedString::from(format!(
@@ -509,7 +549,13 @@ fn card(
                                 .child(meta),
                         ),
                 )
-                .tip(tip, pc_ui::Placement::new(pc_ui::Side::Top, 4.)),
+                .map(|d| {
+                    let at = pc_ui::Placement::new(pc_ui::Side::Top, 4.);
+                    match image_tip {
+                        Some(build) => d.tip_custom(build, at),
+                        None => d.tip(tip_text, at),
+                    }
+                }),
         )
         .when_some(sweep, |d, t| {
             // A third of the card's width sweeping from -120% to 320% of itself.
@@ -546,6 +592,59 @@ fn card(
                     })),
             )
         })
+        .into_any_element()
+}
+
+/// `AttachmentPreviewTooltipContent` with an image (`p-1.5 max-w-[260px] rounded-xl
+/// bg-popover/95 border shadow-lg`): the image at most 192 px tall, then the name and meta.
+pub fn image_tip(
+    source: gpui_kit::ImageSource,
+    name: &str,
+    meta: &str,
+    cx: &gpui_kit::App,
+) -> AnyElement {
+    let p = &Ui::get(cx).palette;
+    div()
+        .p(px(6.))
+        .max_w(px(260.))
+        .overflow_hidden()
+        .rounded(px(12.))
+        .bg(p.c("popover").opacity(0.95))
+        .border_1()
+        .border_color(p.c("border"))
+        .shadow_lg()
+        .child(
+            div().flex().justify_center().child(
+                gpui_kit::img(source)
+                    .max_h(px(192.))
+                    .max_w(px(260. - 12. - 2.))
+                    .rounded(px(8.))
+                    .object_fit(gpui_kit::ObjectFit::Contain),
+            ),
+        )
+        .child(
+            div()
+                .mt_1()
+                .px_1()
+                .py(px(2.))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .font_weight(gpui_kit::FontWeight::MEDIUM)
+                        .text_color(p.c("foreground"))
+                        .child(name.to_owned()),
+                )
+                .when(!meta.is_empty(), |d| {
+                    d.child(
+                        div()
+                            .typo(Typo::Micro)
+                            .text_color(p.c("muted-foreground"))
+                            .child(meta.to_owned()),
+                    )
+                }),
+        )
         .into_any_element()
 }
 
