@@ -815,9 +815,18 @@ fn user_row(
                     div()
                         .flex()
                         .gap(px(6.))
-                        .child(round_button(format!("revert-{key}"), "arrow-go-back", 14.))
-                        .child(round_button(format!("fork-{key}"), "git-branch", 14.))
-                        .child(round_button(format!("copy-{key}"), "file-copy", 14.)),
+                        .child(
+                            round_button(format!("revert-{key}"), "arrow-go-back", 14.)
+                                .tooltip("Revert to here", MESSAGE_TIP),
+                        )
+                        .child(
+                            round_button(format!("fork-{key}"), "git-branch", 14.)
+                                .tooltip("Fork to new session", MESSAGE_TIP),
+                        )
+                        .child(
+                            round_button(format!("copy-{key}"), "file-copy", 14.)
+                                .tooltip("Copy message", MESSAGE_TIP),
+                        ),
                 ),
         );
     div()
@@ -1141,6 +1150,9 @@ fn tool_row(id: &str, view: &ToolView, now: Ms, scale: f32, cx: &App) -> impl In
     .children(duration)
 }
 
+/// The message actions' tooltips: `sideOffset={6}` on the default (top) side.
+const MESSAGE_TIP: pc_ui::Placement = pc_ui::Placement::new(pc_ui::Side::Top, 6.);
+
 /// `rounded-full` 32 px icon buttons of the message actions.
 fn round_button(id: String, icon: &'static str, icon_size: f32) -> IconButton {
     IconButton::new(SharedString::from(id), icon)
@@ -1369,9 +1381,18 @@ fn footer(
                 // The message is several list items; hovering any of them shows the actions.
                 .opacity(if hovered { 1. } else { 0. })
                 .group_hover(group, |s| s.opacity(1.))
-                .child(round_button(format!("afork-{key}"), "git-branch", 14.))
-                .child(round_button(format!("acopy-{key}"), "file-copy", 14.))
-                .child(round_button(format!("aimg-{key}"), "image-download", 16.)),
+                .child(
+                    round_button(format!("afork-{key}"), "git-branch", 14.)
+                        .tooltip("Fork to new session", MESSAGE_TIP),
+                )
+                .child(
+                    round_button(format!("acopy-{key}"), "file-copy", 14.)
+                        .tooltip("Copy answer", MESSAGE_TIP),
+                )
+                .child(
+                    round_button(format!("aimg-{key}"), "image-download", 16.)
+                        .tooltip("Save as image", MESSAGE_TIP),
+                ),
         )
 }
 

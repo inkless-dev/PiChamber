@@ -7,7 +7,9 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, div, point, px,
 };
 use pc_ui::tokens::chrome::{HEADER_HEIGHT, SIDEBAR_WIDTH};
-use pc_ui::{Icon, IconButton, Palette, ProjectIcon, Typo, TypoExt, Ui};
+use pc_ui::{
+    Icon, IconButton, Palette, Placement, ProjectIcon, Side, Tip, Tone, Typo, TypoExt, Ui,
+};
 
 use crate::chrome::drag_region;
 use crate::model::{SessionRow, ShellModel, compact_age};
@@ -88,6 +90,10 @@ fn nav_row(p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement {
                 )
                 .child(
                     IconButton::new("hide-sessions", "layout-left")
+                        .tooltip(
+                            format!("Hide sessions ({})", shortcut_label("toggle_sidebar")),
+                            Placement::default(),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                 ),
         )
@@ -95,7 +101,13 @@ fn nav_row(p: &Palette, cx: &mut Context<Shell>) -> impl IntoElement {
 
 /// `SidebarHeader`: Add folder / Archive on the left, Search / Select on the right.
 fn toolbar() -> impl IntoElement {
-    let small = |id: &'static str, icon: &'static str| IconButton::new(id, icon).size(24.);
+    // `side="bottom" sideOffset={4}` on every header action.
+    let small = |id: &'static str, icon: &'static str, tip: &'static str| {
+        IconButton::new(id, icon)
+            .size(24.)
+            .tone(Tone::Quiet)
+            .tooltip(tip, Placement::new(Side::Bottom, 4.))
+    };
     div().flex_none().px_2().py_1().child(
         div()
             .flex()
@@ -109,16 +121,20 @@ fn toolbar() -> impl IntoElement {
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(small("add-folder", "folder-add"))
-                    .child(small("archive", "archive")),
+                    .child(small("add-folder", "folder-add", "Add folder"))
+                    .child(small("archive", "archive", "Archive")),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .child(small("search-sessions", "search"))
-                    .child(small("select-sessions", "checkbox-multiple")),
+                    .child(small("search-sessions", "search", "Search sessions"))
+                    .child(small(
+                        "select-sessions",
+                        "checkbox-multiple",
+                        "Select sessions",
+                    )),
             ),
     )
 }
@@ -295,7 +311,11 @@ fn session_card(
         .group_hover(group.clone(), |s| s.opacity(0.))
         // A session waiting on the user shows the needs-input dot where its age goes.
         .map(|d| match &row.needs_input {
-            Some(_) => d.child(crate::dialog_dock::needs_input_dot(p)),
+            Some(pending) => d.child(
+                crate::dialog_dock::needs_input_dot(p)
+                    .id(SharedString::from(format!("needs-input-{}", row.id)))
+                    .title(needs_input_label(pending)),
+            ),
             None => d.child(compact_age(row.updated_ms, now)),
         });
     let archive = div()
@@ -313,6 +333,7 @@ fn session_card(
             IconButton::new(SharedString::from(format!("archive-{}", row.id)), "archive")
                 .size(24.)
                 .icon_size(14.)
+                .tooltip("Archive", Placement::new(Side::Left, 8.))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let _ = shell.update(cx, |this, cx| this.archive_session(&id, cx));
@@ -379,6 +400,8 @@ fn session_card(
 
 /// Settings, Shortcuts, About.
 fn footer() -> impl IntoElement {
+    // `side="top" sideOffset={4}`.
+    let top = Placement::new(Side::Top, 4.);
     div()
         .h(px(48.))
         .flex_none()
@@ -387,9 +410,31 @@ fn footer() -> impl IntoElement {
         .gap_1()
         .px_3()
         .py_2()
-        .child(IconButton::new("settings", "settings-3"))
-        .child(IconButton::new("shortcuts", "command"))
-        .child(IconButton::new("about", "information"))
+        .child(IconButton::new("settings", "settings-3").tooltip("Settings", top))
+        .child(IconButton::new("shortcuts", "command").tooltip("Shortcuts", top))
+        .child(IconButton::new("about", "information").tooltip("About PiChamber", top))
 }
 
 use gpui_kit::prelude::FluentBuilder as _;
+
+/// `formatShortcutForDisplay(getEffectiveShortcutCombo(action))` with no user overrides yet.
+pub fn shortcut_label(action: &str) -> String {
+    use pc_settings::shortcuts::{Platform, effective_combo, format_for_display};
+    format_for_display(
+        &effective_combo(action, &Default::default()),
+        Platform::current(),
+    )
+}
+
+/// `formatNeedsInputLabel`.
+fn needs_input_label(pending: &pc_protocol::model::PendingInputSummary) -> String {
+    let base = match pending.kind {
+        pc_protocol::enums::PendingInputKind::Approval => "Needs approval",
+        _ => "Needs input",
+    };
+    if pending.count > 1 {
+        format!("{base} ({} requests)", pending.count)
+    } else {
+        base.to_string()
+    }
+}

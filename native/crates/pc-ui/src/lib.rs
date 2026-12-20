@@ -18,6 +18,7 @@ pub mod project_icon;
 pub mod rich_text;
 pub mod text_button;
 pub mod tokens;
+pub mod tooltip;
 pub mod ui;
 
 pub use assets::Assets;
@@ -28,4 +29,5 @@ pub use palette::Palette;
 pub use project_icon::{IconImage, IconTone, ProjectIcon, classify_icon_tone};
 pub use rich_text::{Ink, RichRun, RichText};
 pub use text_button::{Button, Size as ButtonSize, Variant as ButtonVariant};
+pub use tooltip::{Placement, Side, Tip, TipContent};
 pub use ui::{Typo, TypoExt, Ui};

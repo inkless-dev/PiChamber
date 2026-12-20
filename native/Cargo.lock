@@ -5409,6 +5409,7 @@ dependencies = [
  "pc-git",
  "pc-markdown",
  "pc-protocol",
+ "pc-settings",
  "pc-store",
  "pc-stream",
  "pc-sync",

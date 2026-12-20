@@ -329,7 +329,7 @@ impl Shell {
             }
             // The first frame measures the front toast; draw again with its height.
             if front_height.get() == 0. {
-                cx.notify();
+                window.request_animation_frame();
             }
         }
         Some(stack.into_any_element())

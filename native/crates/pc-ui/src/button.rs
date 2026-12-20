@@ -3,7 +3,8 @@
 
 use gpui_kit::{
     App, ClickEvent, ElementId, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    RenderOnce, StatefulInteractiveElement, Styled, Window, WindowControlArea, div, px,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea, div,
+    px,
 };
 
 use crate::icon::Icon;
@@ -22,6 +23,9 @@ pub enum Tone {
     Danger,
     /// `text-foreground` with no hover fill (composer attach/send).
     Foreground,
+    /// `text-muted-foreground hover:text-foreground hover:bg-transparent` (sidebar header
+    /// actions on desktop).
+    Quiet,
 }
 
 #[derive(IntoElement)]
@@ -36,6 +40,7 @@ pub struct IconButton {
     active: bool,
     window_area: Option<WindowControlArea>,
     on_click: Option<ClickHandler>,
+    tooltip: Option<(crate::tooltip::TipContent, crate::tooltip::Placement)>,
 }
 
 impl IconButton {
@@ -52,6 +57,7 @@ impl IconButton {
             active: false,
             window_area: None,
             on_click: None,
+            tooltip: None,
         }
     }
 
@@ -94,6 +100,26 @@ impl IconButton {
         self
     }
 
+    /// A tooltip on hover (`<Tooltip>` around the button).
+    pub fn tooltip(
+        mut self,
+        text: impl Into<SharedString>,
+        placement: crate::tooltip::Placement,
+    ) -> Self {
+        self.tooltip = Some((crate::tooltip::TipContent::text(text), placement));
+        self
+    }
+
+    /// A tooltip with several lines.
+    pub fn tooltip_content(
+        mut self,
+        content: crate::tooltip::TipContent,
+        placement: crate::tooltip::Placement,
+    ) -> Self {
+        self.tooltip = Some((content, placement));
+        self
+    }
+
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Box::new(f));
         self
@@ -106,7 +132,7 @@ impl RenderOnce for IconButton {
         let (hover_bg, hover_fg): (Hsla, Hsla) = match self.tone {
             Tone::Muted => (p.c("interactive-hover"), p.c("foreground")),
             Tone::Danger => (p.c("status-error"), p.c("status-error-foreground")),
-            Tone::Foreground => (gpui_kit::transparent_black(), p.c("foreground")),
+            Tone::Foreground | Tone::Quiet => (gpui_kit::transparent_black(), p.c("foreground")),
         };
         let fg = if self.active || self.tone == Tone::Foreground {
             p.c("foreground")
@@ -139,6 +165,9 @@ impl RenderOnce for IconButton {
         }
         if let Some(area) = self.window_area {
             el = el.window_control_area(area);
+        }
+        if let Some((content, placement)) = self.tooltip {
+            el = crate::tooltip::Tip::tip_content(el, content, placement);
         }
         if let Some(f) = self.on_click {
             el = el.on_click(f);

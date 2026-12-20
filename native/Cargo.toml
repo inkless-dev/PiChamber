@@ -28,6 +28,7 @@ pc-theme = { path = "crates/pc-theme" }
 pc-ui = { path = "crates/pc-ui" }
 pc-markdown = { path = "crates/pc-markdown" }
 pc-timeline = { path = "crates/pc-timeline" }
+pc-settings = { path = "crates/pc-settings" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

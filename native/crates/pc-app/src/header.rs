@@ -155,6 +155,13 @@ pub fn render(
             d.child(
                 div().mr_2().child(
                     IconButton::new("show-sessions", "layout-left")
+                        .tooltip(
+                            format!(
+                                "Open sessions ({})",
+                                crate::sidebar::shortcut_label("toggle_sidebar")
+                            ),
+                            pc_ui::Placement::default(),
+                        )
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_sidebar(cx))),
                 ),
             )
