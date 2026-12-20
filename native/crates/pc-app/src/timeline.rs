@@ -26,7 +26,7 @@ use pc_timeline::{
     BannerTone, BodyKind, BodyPart, HeaderStatus, ProjectOptions, RailItem, RailToggle, Row,
     RowKind, TimelineCache, ToolDescription, ToolView, ViewStates, resolve_part,
 };
-use pc_ui::{Icon, IconButton, RichRun, RichText, Typo, TypoExt, Ui};
+use pc_ui::{Icon, IconButton, RichRun, RichText, Tip, Typo, TypoExt, Ui};
 
 use crate::md_view::{self, MdCtx};
 use crate::reveal::{Input as RevealInput, Reveal, Schedule};
@@ -810,7 +810,9 @@ fn user_row(
                 .gap_3()
                 .opacity(0.)
                 .group_hover(group.clone(), |s| s.opacity(1.))
-                .when_some(created_at, |d, ms| d.child(timestamp(ms, cx)))
+                .when_some(created_at, |d, ms| {
+                    d.child(timestamp(format!("time-{key}"), ms, cx))
+                })
                 .child(
                     div()
                         .flex()
@@ -1161,16 +1163,20 @@ fn round_button(id: String, icon: &'static str, icon_size: f32) -> IconButton {
         .radius(16.)
 }
 
-fn timestamp(ms: f64, cx: &App) -> impl IntoElement {
+/// The message time, with the same text as a tooltip (`TooltipContent` on the default side).
+fn timestamp(id: String, ms: f64, cx: &App) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
+    let text = display_time(ms);
     div()
+        .id(SharedString::from(id))
+        .tip(text.clone(), pc_ui::Placement::default())
         .flex()
         .items_center()
         .gap_1()
         .typo(Typo::Meta)
         .text_color(p.c("muted-foreground"))
         .child(Icon::new("time").size(14.).color(p.c("muted-foreground")))
-        .child(display_time(ms))
+        .child(text)
 }
 
 /// `formatTimestampForDisplay` in local time: the time today, `Yesterday 2:05 PM`,
@@ -1364,7 +1370,9 @@ fn footer(
                     .child(variant),
             )
         })
-        .when_some(f.timestamp, |d, ms| d.child(timestamp(ms, cx)));
+        .when_some(f.timestamp, |d, ms| {
+            d.child(timestamp(format!("atime-{key}"), ms, cx))
+        });
     div()
         .mt(px(8.))
         .mb(px(4.))
