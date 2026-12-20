@@ -471,6 +471,8 @@ pub struct ItemCx<'a> {
     pub hovered: Option<&'a str>,
     pub reveal: &'a Reveal,
     pub bash_scroll: &'a BashScroll,
+    /// The window scale factor (file-type icons rasterise at device pixels).
+    pub scale: f32,
 }
 
 /// The provider whose logo item `item` shows, if any.
@@ -492,7 +494,7 @@ pub fn render_item(item: &Item, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
             .h(px(24. + c.viewport_height * 0.1))
             .into_any_element(),
         Item::Row(ix) => match c.rows.get(*ix) {
-            Some(row) => render_row(row, c.t, c.logos, c.now, c.bash_scroll, cx),
+            Some(row) => render_row(row, c.t, c.logos, c.now, c.bash_scroll, c.scale, cx),
             None => div().into_any_element(),
         },
         Item::Block(b) => match c.rows.get(b.row) {
@@ -516,6 +518,7 @@ fn render_row(
     _logos: &Logos,
     now: Ms,
     bash_scroll: &BashScroll,
+    scale: f32,
     cx: &Context<Shell>,
 ) -> AnyElement {
     {
@@ -530,9 +533,9 @@ fn render_row(
                 .mb(px(4.))
                 .child(header(row, status, *toggle, cx))
                 .into_any_element(),
-            RowKind::Rail { items, .. } => {
-                column().child(rail(items, t, now, cx)).into_any_element()
-            }
+            RowKind::Rail { items, .. } => column()
+                .child(rail(items, t, now, scale, cx))
+                .into_any_element(),
             // Drawn as `Item::Block`s and an `Item::End`.
             RowKind::Assistant(_) => div().into_any_element(),
             RowKind::Notice(notice) => column()
@@ -906,7 +909,7 @@ fn header(row: &Row, status: &HeaderStatus, toggle: RailToggle, cx: &Context<She
 }
 
 /// The open activity rail: an 18 px gutter with a 1 px rule, items `space-y-1`.
-fn rail(items: &[RailItem], t: &Transcript, now: Ms, cx: &App) -> impl IntoElement {
+fn rail(items: &[RailItem], t: &Transcript, now: Ms, scale: f32, cx: &App) -> impl IntoElement {
     let p = &Ui::get(cx).palette;
     let mut col = div().flex().flex_col().gap_1().w_full().min_w_0();
     for item in items {
@@ -929,7 +932,9 @@ fn rail(items: &[RailItem], t: &Transcript, now: Ms, cx: &App) -> impl IntoEleme
                 let text = resolve_part(t, part).map_or("", |p| p.text);
                 thinking_row(id, text, cx).into_any_element()
             }
-            RailItem::Tool { id, view, .. } => tool_row(id, view, now, cx).into_any_element(),
+            RailItem::Tool { id, view, .. } => {
+                tool_row(id, view, now, scale, cx).into_any_element()
+            }
             RailItem::Notice(notice) => muted_line(format!("{notice:?}"), cx).into_any_element(),
         };
         col = col.child(el);
@@ -952,8 +957,14 @@ fn rail(items: &[RailItem], t: &Transcript, now: Ms, cx: &App) -> impl IntoEleme
 }
 
 /// Tool-row frame: `py-1 pr-2 pl-px gap-x-1.5`, 14 px icon in a 14×20 box, 500-weight label.
-fn tool_frame(icon: &'static str, label: String, cx: &App) -> gpui_kit::Div {
+/// A rail row's icon and title; `error` draws both in `status-error` (`TOOL_ERROR_*_STYLE`).
+fn tool_frame(icon: &'static str, label: String, error: bool, cx: &App) -> gpui_kit::Div {
     let p = &Ui::get(cx).palette;
+    let (icon_color, title_color) = if error {
+        (p.c("status-error"), p.c("status-error"))
+    } else {
+        (p.c("muted-foreground"), p.c("foreground/90"))
+    };
     div()
         .flex()
         .items_center()
@@ -971,7 +982,7 @@ fn tool_frame(icon: &'static str, label: String, cx: &App) -> gpui_kit::Div {
                 .justify_center()
                 .w(px(14.))
                 .h(px(20.))
-                .child(Icon::new(icon).size(14.).color(p.c("muted-foreground"))),
+                .child(Icon::new(icon).size(14.).color(icon_color)),
         )
         .child(
             div()
@@ -979,7 +990,7 @@ fn tool_frame(icon: &'static str, label: String, cx: &App) -> gpui_kit::Div {
                 .text_size(px(14.))
                 .line_height(px(20.))
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(p.c("foreground/90"))
+                .text_color(title_color)
                 .child(label),
         )
 }
@@ -989,7 +1000,7 @@ fn thinking_row(id: &str, text: &str, cx: &App) -> impl IntoElement {
     let ui = Ui::get(cx);
     let p = &ui.palette;
     let preview: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    tool_frame("brain-ai-3", "Thinking".into(), cx)
+    tool_frame("brain-ai-3", "Thinking".into(), false, cx)
         .id(SharedString::from(format!("thinking-{id}")))
         .cursor_pointer()
         .child(
@@ -1035,7 +1046,7 @@ fn tool_icon(icon: pc_timeline::tools::ToolIcon) -> &'static str {
 
 /// A tool call: icon, name, its argument (a mono chip, or a file path), diff stats, and the
 /// duration at the right edge. Expandable rows put the argument in a `surface-subtle` chip.
-fn tool_row(id: &str, view: &ToolView, now: Ms, cx: &App) -> impl IntoElement {
+fn tool_row(id: &str, view: &ToolView, now: Ms, scale: f32, cx: &App) -> impl IntoElement {
     let ui = Ui::get(cx);
     let p = &ui.palette;
     let mono = SharedString::from(ui.fonts.mono.clone());
@@ -1063,11 +1074,7 @@ fn tool_row(id: &str, view: &ToolView, now: Ms, cx: &App) -> impl IntoElement {
         (None, Some(ToolDescription::Path(path))) => {
             let name = path.rsplit('/').next().unwrap_or(path).to_string();
             arg = arg
-                .child(
-                    Icon::new("file-text")
-                        .size(14.)
-                        .color(p.c("muted-foreground/80")),
-                )
+                .child(crate::file_icons::file_type_icon(path, 14., !p.dark, scale))
                 .child(div().text_color(p.c("foreground")).child(name));
         }
         (None, None) => {}
@@ -1119,14 +1126,19 @@ fn tool_row(id: &str, view: &ToolView, now: Ms, cx: &App) -> impl IntoElement {
             .text_color(p.c("subtle-foreground"))
             .child(format_tool_duration(start, view.ended_at, now))
     });
-    tool_frame(tool_icon(view.icon), view.display_name.clone(), cx)
-        .id(SharedString::from(format!("tool-{id}")))
-        .rounded(px(7.))
-        .when(expandable, |d| {
-            d.cursor_pointer().hover(|s| s.bg(p.c("interactive-hover")))
-        })
-        .child(arg)
-        .children(duration)
+    tool_frame(
+        tool_icon(view.icon),
+        view.display_name.clone(),
+        view.is_error(),
+        cx,
+    )
+    .id(SharedString::from(format!("tool-{id}")))
+    .rounded(px(7.))
+    .when(expandable, |d| {
+        d.cursor_pointer().hover(|s| s.bg(p.c("interactive-hover")))
+    })
+    .child(arg)
+    .children(duration)
 }
 
 /// `rounded-full` 32 px icon buttons of the message actions.
@@ -1146,17 +1158,24 @@ fn timestamp(ms: f64, cx: &App) -> impl IntoElement {
         .typo(Typo::Meta)
         .text_color(p.c("muted-foreground"))
         .child(Icon::new("time").size(14.).color(p.c("muted-foreground")))
-        .child(clock_time(ms))
+        .child(display_time(ms))
 }
 
-/// `h:mm AM` in local time, as `toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})`
-/// renders in an en-US locale.
-fn clock_time(ms: f64) -> String {
-    use chrono::{Local, TimeZone};
-    match Local.timestamp_millis_opt(ms as i64).single() {
-        Some(t) => t.format("%-I:%M %p").to_string(),
-        None => String::new(),
-    }
+/// `formatTimestampForDisplay` in local time: the time today, `Yesterday 2:05 PM`,
+/// `Mar 4, 2:05 PM`, or with the year when it differs.
+fn display_time(ms: f64) -> String {
+    use chrono::{Local, Offset, TimeZone};
+    let Some(t) = Local.timestamp_millis_opt(ms as i64).single() else {
+        return String::new();
+    };
+    let offset = t.offset().fix().local_minus_utc() / 60;
+    let now = chrono::Utc::now().timestamp_millis() as f64;
+    pc_timeline::time_format::format_timestamp(
+        ms,
+        now,
+        offset,
+        pc_timeline::time_format::TimeFormat::Auto,
+    )
 }
 
 /// `fixture-model` -> `Fixture Model`, until the providers catalog supplies display names.

@@ -671,6 +671,7 @@ impl Shell {
             hovered: self.hovered_assistant.as_deref(),
             reveal: &self.timeline.reveal,
             bash_scroll: &self.timeline.bash_scroll,
+            scale: window.scale_factor(),
         };
         // Each item is a layout root; this wrapper gives the column (`mx_auto`) a parent to centre in.
         div()
