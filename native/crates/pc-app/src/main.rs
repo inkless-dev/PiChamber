@@ -19,6 +19,7 @@ mod composer_data;
 mod composer_toggles;
 mod dialog_dock;
 mod frame_log;
+mod git_changes;
 mod header;
 mod icons;
 mod input_mode;

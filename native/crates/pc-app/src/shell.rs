@@ -66,6 +66,10 @@ pub struct Shell {
     input_mode: (Option<String>, crate::input_mode::InputMode),
     /// The mode whose placeholder the editor shows.
     placeholder_mode: crate::input_mode::InputMode,
+    /// The folder whose git status was last ensured.
+    git_for: Option<String>,
+    /// Mutating tools seen running in the open session (git refresh hints).
+    tool_watch: crate::git_changes::ToolWatch,
 }
 
 impl Shell {
@@ -175,6 +179,8 @@ impl Shell {
             ask_before_delete: restored.ask_before_delete,
             input_mode: (None, Default::default()),
             placeholder_mode: Default::default(),
+            git_for: None,
+            tool_watch: Default::default(),
         }
     }
 
@@ -557,12 +563,27 @@ impl Shell {
     /// Drain one frame's slice of the inbox before drawing.
     fn pump(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pump_local();
+        let directory = self.session_directory();
         let Some(live) = self.live.as_mut() else {
             return;
         };
         live.ensure_composer_data();
         let drained = live.drain(true);
         crate::frame_log::drain(None, drained.remaining);
+        if directory != self.git_for {
+            self.git_for = directory.clone();
+            if let Some(directory) = &directory {
+                live.ensure_git_status(directory, false);
+            }
+        }
+        if drained.transcript
+            && let Some(id) = live.store.selected().map(str::to_string)
+            && let Some(t) = live.store.transcript(&id)
+            && self.tool_watch.observe(&id, t.messages())
+            && let Some(directory) = &directory
+        {
+            live.ensure_git_status(directory, true);
+        }
         if drained.transcript
             && let Some(id) = live.store.selected().map(str::to_string)
         {
@@ -758,6 +779,13 @@ impl Shell {
             .update(cx, |state, cx| state.set_value("", window, cx));
         self.jump_to_latest(cx);
         cx.notify();
+    }
+
+    /// The open session's folder's uncommitted changes, if any (`hasPendingChanges`).
+    fn changes_summary(&self) -> Option<crate::git_changes::Summary> {
+        let directory = self.git_for.as_deref()?;
+        let status = self.live.as_ref()?.git.status(directory)?;
+        crate::git_changes::summary(&crate::git_changes::changed_files(status))
     }
 
     fn can_send(&self, cx: &gpui_kit::App) -> bool {
@@ -1151,12 +1179,16 @@ impl Render for Shell {
                     let chips = self
                         .queue_view()
                         .map(|v| crate::queue_chips::render(&v, cx));
-                    (dialog.is_some() || chips.is_some()).then(|| {
+                    let changes = self
+                        .changes_summary()
+                        .map(|s| crate::git_changes::bar(s, cx));
+                    (dialog.is_some() || chips.is_some() || changes.is_some()).then(|| {
                         div()
                             .flex()
                             .flex_col()
                             .children(dialog)
                             .children(chips)
+                            .children(changes)
                             .into_any_element()
                     })
                 },

@@ -22,6 +22,7 @@ pc-client = { path = "crates/pc-client" }
 pc-sync = { path = "crates/pc-sync" }
 pc-store = { path = "crates/pc-store" }
 pc-ext = { path = "crates/pc-ext" }
+pc-git = { path = "crates/pc-git" }
 pc-stream = { path = "crates/pc-stream" }
 pc-theme = { path = "crates/pc-theme" }
 pc-ui = { path = "crates/pc-ui" }

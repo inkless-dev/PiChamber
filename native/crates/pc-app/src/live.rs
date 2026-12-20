@@ -53,6 +53,10 @@ pub enum Reply {
         result: Box<Result<PromptResult, SendError>>,
     },
     Providers(Box<Result<ProviderListResponse, ClientError>>),
+    GitStatus {
+        directory: String,
+        result: Box<Result<pc_git::model::GitStatus, ClientError>>,
+    },
     DialogAnswer {
         ticket: pc_ext::ResponseTicket,
         result: Result<pc_ext::RespondOutcome, ClientError>,
@@ -114,6 +118,8 @@ pub struct Live {
     pub projects: Vec<Project>,
     /// `GET /api/pi/providers`; `None` until it loads (a failure is not an empty catalog).
     pub providers: Option<Vec<Provider>>,
+    /// Git status per folder (the pending-changes bar).
+    pub git: crate::git_changes::GitCache,
     /// The latest mention search answer: `(token, rows)`; failures keep the previous rows.
     pub mentions: Option<(u64, crate::composer_data::MentionRows)>,
     /// The `/` palette's catalog per folder (`catalog_from_server`).
@@ -165,6 +171,7 @@ impl Live {
             link: LinkStatus::Connecting,
             projects: Vec::new(),
             providers: None,
+            git: Default::default(),
             toggles: Default::default(),
             commands: std::collections::HashMap::new(),
             mentions: None,
@@ -468,6 +475,23 @@ impl Live {
         });
     }
 
+    /// Load `directory`'s git status unless one is under 5 s old; `force` (a refresh hint)
+    /// loads it regardless (`ensureStatus` / `fetchStatus`).
+    pub fn ensure_git_status(&mut self, directory: &str, force: bool) {
+        if self.git.want(directory, force, std::time::Instant::now()) {
+            self.fetch_git_status(directory);
+        }
+    }
+
+    fn fetch_git_status(&self, directory: &str) {
+        use pc_git::api::GitApi;
+        let directory = directory.to_string();
+        self.fetch(move |h| {
+            let result = Box::new(h.git_status(&directory, false));
+            Reply::GitStatus { directory, result }
+        });
+    }
+
     /// Stop the session's running shell command (`abortShellCommand`).
     pub fn abort_bash(&mut self, session_id: &str) {
         let id = session_id.to_string();
@@ -657,6 +681,25 @@ impl Live {
                     Changes::default()
                 }
             },
+            Reply::GitStatus { directory, result } => {
+                let status = match *result {
+                    Ok(status) => Some(status),
+                    Err(e) => {
+                        log::warn!("git status {directory}: {e}");
+                        None
+                    }
+                };
+                if self
+                    .git
+                    .settle(&directory, status, std::time::Instant::now())
+                {
+                    self.fetch_git_status(&directory);
+                }
+                Changes {
+                    catalog_changed: true,
+                    ..Changes::default()
+                }
+            }
             Reply::Nothing => Changes::default(),
             Reply::DialogAnswer { ticket, result } => {
                 if let Err(e) = &result {
