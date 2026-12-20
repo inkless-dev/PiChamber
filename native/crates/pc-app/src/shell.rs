@@ -71,6 +71,8 @@ pub struct Shell {
     pub(crate) attachments: crate::attachments_ui::Attach,
     /// The + button's bounds, for its menu.
     pub(crate) attach_anchor: std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
+    /// The composer card's last laid-out width.
+    composer_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// Attachments taken by a draft's first send, sent with it once the session exists.
     pub(crate) first_attachments: Option<Vec<pc_protocol::rest::AttachmentRef>>,
     /// The draft session runtime and remembered controls.
@@ -266,6 +268,7 @@ impl Shell {
             theme_locked: false,
             attachments: Default::default(),
             attach_anchor: Default::default(),
+            composer_width: Default::default(),
             first_attachments: None,
             draft_rt: crate::draft_wiring::DraftWiring::restore(restored.remembered.clone()),
             autocomplete: Default::default(),
@@ -1738,6 +1741,10 @@ impl Shell {
             bash_scroll: &self.timeline.bash_scroll,
             scale: window.scale_factor(),
             files_open: self.message_files.open_for(),
+            pad: pc_ui::tokens::chrome::chat_column_padding(
+                f32::from(window.viewport_size().width),
+                Ui::get(cx).spacing.padding_scale,
+            ),
             notices: crate::notice_row::NoticeCx {
                 open: &self.timeline.notices_open,
                 local_links: self
@@ -2785,7 +2792,7 @@ impl Render for Shell {
             // `isNewSessionStackedComposer`.
             "Plan, build, / for skills, @ for context"
         } else {
-            input_mode.placeholder()
+            input_mode.placeholder(crate::composer::narrow(self.composer_width.get()))
         };
         if self.placeholder != placeholder {
             self.placeholder = placeholder;
@@ -2989,6 +2996,7 @@ impl Render for Shell {
                 .map(|v| crate::starter_chips::row(v, &self.draft_ui, window, cx)),
             attachment_strip,
             &self.attach_anchor,
+            &self.composer_width,
             cx,
         );
         let chat = div()

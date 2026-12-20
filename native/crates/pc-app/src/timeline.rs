@@ -548,6 +548,8 @@ pub struct ItemCx<'a> {
     pub scale: f32,
     /// The user message whose attachments popover is open.
     pub files_open: Option<&'a str>,
+    /// The chat column's side padding.
+    pub pad: f32,
     pub notices: crate::notice_row::NoticeCx<'a>,
 }
 
@@ -574,13 +576,13 @@ pub fn render_item(item: &Item, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
             None => div().into_any_element(),
         },
         Item::Block(b) => match c.rows.get(b.row) {
-            Some(row) => column()
+            Some(row) => column(c.pad)
                 .child(assistant_block(&row.key, b, &c.reveal.ink(&b.part), cx))
                 .into_any_element(),
             None => div().into_any_element(),
         },
         Item::End(ix) => match c.rows.get(*ix).map(|r| (&r.key, &r.kind)) {
-            Some((key, RowKind::Assistant(a))) => column()
+            Some((key, RowKind::Assistant(a))) => column(c.pad)
                 .child(assistant_end(key, a, c.logos, c.hovered == Some(key), cx))
                 .into_any_element(),
             _ => div().into_any_element(),
@@ -594,7 +596,7 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
         match &row.kind {
             RowKind::User {
                 parts, created_at, ..
-            } => column()
+            } => column(c.pad)
                 .child(user_row(
                     &row.key,
                     parts,
@@ -605,7 +607,7 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
                     cx,
                 ))
                 .into_any_element(),
-            RowKind::Header { status, toggle } => column()
+            RowKind::Header { status, toggle } => column(c.pad)
                 .mt(px(8.))
                 .mb(px(4.))
                 .child(header(row, status, *toggle, cx))
@@ -627,20 +629,21 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
                     .muted()
                     .on_click(cx.listener(move |this, _, _, cx| this.reveal_tools(&turn, cx)))
                 });
-                column()
+                column(c.pad)
                     .child(rail(items, more, t, now, scale, &c.notices, cx))
                     .into_any_element()
             }
             // Drawn as `Item::Block`s and an `Item::End`.
             RowKind::Assistant(_) => div().into_any_element(),
             RowKind::Notice(notice)
-            | RowKind::Ungrouped(pc_timeline::Ungrouped::Notice(notice)) => column()
+            | RowKind::Ungrouped(pc_timeline::Ungrouped::Notice(notice)) => column(c.pad)
                 .child(crate::notice_row::render(notice, &c.notices, cx))
                 .into_any_element(),
             RowKind::LoadEarlierResponse { load_all, .. } => {
                 let turn = row.turn_id.clone().unwrap_or_default();
                 let all_turn = turn.clone();
                 load_buttons(
+                    c.pad,
                     ("load-earlier-response", "Load earlier response"),
                     load_all.then_some(("load-full-response", "Load full response")),
                     12.,
@@ -651,6 +654,7 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
             RowKind::HistoryGate { turn_ids } => {
                 let folded = turn_ids.len();
                 load_buttons(
+                    c.pad,
                     ("load-older-history", "Load older history"),
                     (folded > pc_timeline::disclosure::HISTORY_FOLD_REVEAL_BATCH)
                         .then_some(("load-all-history", "Load all history")),
@@ -659,7 +663,7 @@ fn render_row(row: &Row, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
                     cx.listener(move |this, _, _, cx| this.reveal_older_turns(folded, true, cx)),
                 )
             }
-            RowKind::Ungrouped(pc_timeline::Ungrouped::Bash(bash)) => column()
+            RowKind::Ungrouped(pc_timeline::Ungrouped::Bash(bash)) => column(c.pad)
                 .child(bash_row(&row.key, bash, t, bash_scroll, cx))
                 .into_any_element(),
             RowKind::Ungrouped(_) => div().into_any_element(),
@@ -843,6 +847,7 @@ type Click = Box<dyn Fn(&gpui_kit::ClickEvent, &mut gpui_kit::Window, &mut App) 
 /// `text-[var(--surface-mutedForeground)]` names no variable, so it stays foreground); centred,
 /// `py-4` / `py-3`. Their `rounded-full` loses to the squircle radius.
 fn load_buttons(
+    pad: f32,
     (id, label): (&'static str, &'static str),
     all: Option<(&'static str, &'static str)>,
     pad_y: f32,
@@ -851,7 +856,7 @@ fn load_buttons(
 ) -> AnyElement {
     use pc_ui::text_button::{Button, Variant};
     let on_all: Click = Box::new(on_all);
-    column()
+    column(pad)
         .py(px(pad_y))
         .flex()
         .flex_wrap()
@@ -876,8 +881,10 @@ fn load_buttons(
         .into_any_element()
 }
 
-fn column() -> gpui_kit::Div {
-    div().w_full().max_w(px(COLUMN_MAX)).mx_auto().px(px(24.))
+/// The chat column: centred, at most 960 px, with the responsive side padding the composer
+/// uses (`chat_column_padding`).
+fn column(pad: f32) -> gpui_kit::Div {
+    div().w_full().max_w(px(COLUMN_MAX)).mx_auto().px(px(pad))
 }
 
 fn md_ctx(cx: &App, highlight: bool, line_height: f32) -> MdCtx<'_> {
@@ -1022,21 +1029,36 @@ fn header(row: &Row, status: &HeaderStatus, toggle: RailToggle, cx: &Context<She
     let Some(label) = status.label(has_rail) else {
         return div().into_any_element();
     };
+    // `<span className="min-w-0 truncate">`: one line whose three parts share the ellipsis.
+    let mut full = label.to_string();
+    let mut highlights = Vec::new();
+    highlights.push((
+        0..full.len(),
+        gpui_kit::HighlightStyle {
+            color: Some(p.c("muted-foreground")),
+            ..Default::default()
+        },
+    ));
+    let mut part = |text: String, color: gpui_kit::Hsla, full: &mut String| {
+        let start = full.len();
+        full.push_str(&text);
+        highlights.push((
+            start..full.len(),
+            gpui_kit::HighlightStyle {
+                color: Some(color),
+                ..Default::default()
+            },
+        ));
+    };
+    part(status.summary_text(), p.c("subtle-foreground"), &mut full);
+    if let Some(failed) = status.failure_text() {
+        part(failed, p.c("status-error"), &mut full);
+    }
     let text = div()
-        .flex()
-        .items_center()
         .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .child(div().text_color(p.c("muted-foreground")).child(label))
-        .child(
-            div()
-                .text_color(p.c("subtle-foreground"))
-                .child(status.summary_text()),
-        )
-        .when_some(status.failure_text(), |d, failed| {
-            d.child(div().text_color(p.c("status-error")).child(failed))
-        });
+        .truncate()
+        .text_color(p.c("muted-foreground"))
+        .child(gpui_kit::StyledText::new(full).with_highlights(highlights));
     if !has_rail {
         return div()
             .flex()
@@ -1053,6 +1075,7 @@ fn header(row: &Row, status: &HeaderStatus, toggle: RailToggle, cx: &Context<She
     div()
         .flex()
         .items_center()
+        .min_w_0()
         .min_h(px(24.))
         .py(px(2.))
         .child(
@@ -1061,6 +1084,8 @@ fn header(row: &Row, status: &HeaderStatus, toggle: RailToggle, cx: &Context<She
                 .group(group.clone())
                 .flex()
                 .items_center()
+                .min_w_0()
+                .max_w_full()
                 .gap_1()
                 .h(px(24.))
                 .mx(px(-6.))

@@ -66,8 +66,9 @@ impl InputMode {
     }
 
     /// The editor's placeholder with a session open.
-    pub fn placeholder(self) -> &'static str {
+    pub fn placeholder(self, narrow: bool) -> &'static str {
         match self {
+            Self::Normal if narrow => crate::composer::PLACEHOLDER_COMPACT,
             Self::Normal => crate::composer::PLACEHOLDER,
             Self::Shell {
                 exclude_from_context: false,

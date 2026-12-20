@@ -17,6 +17,34 @@ use pc_ui::{Icon, IconButton, Tone, Typo, TypoExt, Ui};
 /// `chatInputRadius` on desktop.
 const RADIUS: f32 = 24.0;
 pub const PLACEHOLDER: &str = "Ask anything. @ files, / commands, ! shell, # snippets";
+/// The placeholder when the composer is narrower than [`COMPACT_PLACEHOLDER_BELOW`].
+pub const PLACEHOLDER_COMPACT: &str = "Ask anything. @ files, / commands";
+/// `COMPACT_CHAT_PLACEHOLDER_MAX_WIDTH`.
+pub const COMPACT_PLACEHOLDER_BELOW: f32 = 560.;
+
+/// `isNarrowComposer`: the card was last laid out narrower than 560 px.
+pub fn narrow(width: f32) -> bool {
+    width > 0. && width < COMPACT_PLACEHOLDER_BELOW
+}
+
+/// Records the card's width each frame (React's `ResizeObserver`) and redraws when it
+/// crosses the compact-placeholder width.
+fn width_probe(cell: &std::rc::Rc<std::cell::Cell<f32>>) -> impl IntoElement {
+    let cell = std::rc::Rc::clone(cell);
+    gpui_kit::canvas(
+        move |bounds, window, _| {
+            let width = f32::from(bounds.size.width);
+            if narrow(cell.replace(width)) != narrow(width) {
+                window.refresh();
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
 /// `MAX_VISIBLE_COMPOSER_LINES` (desktop).
 pub const MAX_LINES: usize = 5;
 
@@ -70,6 +98,8 @@ pub fn render(
     attachments: Option<gpui_kit::AnyElement>,
     // The + button's bounds, for its menu.
     attach_anchor: &std::rc::Rc<std::cell::Cell<gpui_kit::Bounds<gpui_kit::Pixels>>>,
+    // The card's last laid-out width (the compact placeholder).
+    card_width: &std::rc::Rc<std::cell::Cell<f32>>,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
     let ui = Ui::get(cx);
@@ -210,6 +240,7 @@ pub fn render(
         .rounded(px(RADIUS))
         .bg(p.c("surface-elevated"))
         .shadow(shadows)
+        .child(width_probe(card_width))
         .when(shell, |d| d.child(shell_banner(mode, cx)))
         .children(attachments)
         .child(editor)
