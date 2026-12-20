@@ -58,8 +58,44 @@ pub fn providers(rows: &[Row]) -> Vec<String> {
 
 /// One session's projection plus its per-turn view state (rail disclosure), and the virtual
 /// list that draws it: only rows in (and near) the viewport are built each frame.
+/// `BashExecutionRow`'s output box keeps its newest lines in view, like a terminal, until the
+/// user scrolls up inside it; scrolling back to the end resumes that. One scroll handle per
+/// row, with the output length it last saw.
+#[derive(Default)]
+pub struct BashScroll(std::cell::RefCell<HashMap<String, (gpui_kit::ScrollHandle, usize)>>);
+
+/// `OUTPUT_END_TOLERANCE_PX`.
+const OUTPUT_END_TOLERANCE: f32 = 8.0;
+
+impl BashScroll {
+    /// The row's handle; new output follows to the end when the box was at its end.
+    fn handle(&self, key: &str, output_len: usize) -> gpui_kit::ScrollHandle {
+        let mut map = self.0.borrow_mut();
+        let (handle, seen) = map.entry(key.to_string()).or_insert_with(|| {
+            // A new box opens at its end (the layout effect runs on mount too).
+            let handle = gpui_kit::ScrollHandle::new();
+            handle.scroll_to_bottom();
+            (handle, output_len)
+        });
+        if *seen != output_len {
+            let top = -f32::from(handle.offset().y);
+            let max = f32::from(handle.max_offset().y);
+            if max - top <= OUTPUT_END_TOLERANCE {
+                handle.scroll_to_bottom();
+            }
+            *seen = output_len;
+        }
+        handle.clone()
+    }
+
+    fn clear(&self) {
+        self.0.borrow_mut().clear();
+    }
+}
+
 pub struct TimelineState {
     cache: TimelineCache,
+    pub bash_scroll: BashScroll,
     pub views: ViewStates,
     session: Option<String>,
     version: Option<u64>,
@@ -208,6 +244,7 @@ impl Default for TimelineState {
     fn default() -> Self {
         Self {
             cache: TimelineCache::default(),
+            bash_scroll: BashScroll::default(),
             views: ViewStates::default(),
             session: None,
             version: None,
@@ -276,6 +313,7 @@ impl TimelineState {
         if self.session.as_deref() != Some(t.session_id()) {
             self.cache.clear();
             self.views = ViewStates::default();
+            self.bash_scroll.clear();
             self.session = Some(t.session_id().to_string());
             self.version = None;
         }
@@ -432,6 +470,7 @@ pub struct ItemCx<'a> {
     /// The assistant row under the pointer (its footer actions show).
     pub hovered: Option<&'a str>,
     pub reveal: &'a Reveal,
+    pub bash_scroll: &'a BashScroll,
 }
 
 /// The provider whose logo item `item` shows, if any.
@@ -453,7 +492,7 @@ pub fn render_item(item: &Item, c: &ItemCx, cx: &Context<Shell>) -> AnyElement {
             .h(px(24. + c.viewport_height * 0.1))
             .into_any_element(),
         Item::Row(ix) => match c.rows.get(*ix) {
-            Some(row) => render_row(row, c.t, c.logos, c.now, cx),
+            Some(row) => render_row(row, c.t, c.logos, c.now, c.bash_scroll, cx),
             None => div().into_any_element(),
         },
         Item::Block(b) => match c.rows.get(b.row) {
@@ -476,6 +515,7 @@ fn render_row(
     t: &Transcript,
     _logos: &Logos,
     now: Ms,
+    bash_scroll: &BashScroll,
     cx: &Context<Shell>,
 ) -> AnyElement {
     {
@@ -505,7 +545,7 @@ fn render_row(
                 .child(muted_line(format!("{} earlier turns", turn_ids.len()), cx))
                 .into_any_element(),
             RowKind::Ungrouped(pc_timeline::Ungrouped::Bash(bash)) => column()
-                .child(bash_row(&row.key, bash, t, cx))
+                .child(bash_row(&row.key, bash, t, bash_scroll, cx))
                 .into_any_element(),
             RowKind::Ungrouped(_) => div().into_any_element(),
         }
@@ -519,6 +559,7 @@ fn bash_row(
     key: &str,
     bash: &pc_timeline::bash::BashRow,
     t: &Transcript,
+    bash_scroll: &BashScroll,
     cx: &Context<Shell>,
 ) -> impl IntoElement + use<> {
     use pc_timeline::bash::{BASH_EXCLUDED, BASH_LABEL, BASH_TRUNCATED, BASH_TRUNCATED_NOTE};
@@ -530,6 +571,7 @@ fn bash_row(
     // A `<pre>` draws no line after a final newline; a GPUI text block would.
     let raw = pc_timeline::bash_output(t, bash);
     let output = raw.strip_suffix('\n').unwrap_or(raw).to_string();
+    let scroll = bash_scroll.handle(key, output.len());
     let mut marks: Vec<AnyElement> = Vec::new();
     let mut lead = false;
     if let Some(status) = &bash.status {
@@ -662,6 +704,7 @@ fn bash_row(
                     .my_1()
                     .max_h(px(320.))
                     .overflow_scroll()
+                    .track_scroll(&scroll)
                     .rounded(px(6.))
                     .border_1()
                     .border_color(p.c("interactive-border"))

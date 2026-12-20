@@ -642,6 +642,7 @@ impl Shell {
             viewport_height: f32::from(window.viewport_size().height),
             hovered: self.hovered_assistant.as_deref(),
             reveal: &self.timeline.reveal,
+            bash_scroll: &self.timeline.bash_scroll,
         };
         // Each item is a layout root; this wrapper gives the column (`mx_auto`) a parent to centre in.
         div()
