@@ -29,6 +29,7 @@ use pc_protocol::enums::ThinkingLevel;
 use pc_protocol::model::{ModelRef, Provider};
 use pc_ui::{Icon, Palette, Typo, TypoExt, Ui};
 
+use crate::model_lists::{self, Row, Section};
 use crate::selection::{self, Choices};
 use crate::shell::Shell;
 
@@ -62,7 +63,9 @@ pub struct Controls {
     /// Collapsed provider sections in the picker.
     collapsed: HashSet<String>,
     /// The row under the pointer or picked by the arrow keys (`isHighlighted`).
-    highlighted: Option<ModelRef>,
+    highlighted: Option<Row>,
+    /// The favourite being dragged by its handle.
+    reordering: Option<ModelRef>,
     model_anchor: Rc<Cell<Bounds<Pixels>>>,
     thinking_anchor: Rc<Cell<Bounds<Pixels>>>,
     track: Rc<Cell<Bounds<Pixels>>>,
@@ -88,6 +91,7 @@ impl Controls {
             search,
             collapsed: HashSet::new(),
             highlighted: None,
+            reordering: None,
             model_anchor: Rc::default(),
             thinking_anchor: Rc::default(),
             track: Rc::default(),
@@ -112,6 +116,9 @@ pub struct View {
     pub thinking: Option<ThinkingLevel>,
     /// The model's levels; empty hides the thinking trigger.
     pub levels: Vec<ThinkingLevel>,
+    /// `favoriteModels` and `recentModels`.
+    pub favorites: Vec<ModelRef>,
+    pub recent: Vec<ModelRef>,
 }
 
 pub fn anchor_probe(cell: &Rc<Cell<Bounds<Pixels>>>) -> impl IntoElement {
@@ -352,35 +359,67 @@ fn picker(
                     .bordered(false),
             ),
     );
-    let mut sections: Vec<AnyElement> = Vec::new();
-    for provider in selection::configured(providers) {
-        let models: Vec<_> = provider
-            .models
+    let favorites = &view.favorites;
+    let grouped = model_lists::rows(
+        providers,
+        favorites,
+        &view.recent,
+        &controls.collapsed,
+        &query,
+    );
+    let sortable = query.trim().is_empty()
+        && grouped
+            .first()
+            .is_some_and(|(s, _)| *s == Section::Favorites)
+        && favorites
             .iter()
-            .filter(|m| {
-                selection::matches(&query, m.label.as_deref().unwrap_or(&m.id), &provider.label)
-            })
-            .collect();
-        if models.is_empty() {
-            continue;
-        }
-        let collapsed = controls.collapsed.contains(&provider.id) && query.trim().is_empty();
-        let logo = match logos(&provider.id) {
-            Some(image) => gpui_kit::img(image)
-                .size(px(14.))
-                .flex_none()
-                .into_any_element(),
-            None => Icon::new("pencil-ai")
-                .size(14.)
-                .color(p.c("muted-foreground"))
-                .into_any_element(),
+            .filter(|m| selection::find(providers, m).is_some())
+            .count()
+            > 1;
+    // With nothing highlighted the selected model's first row stands in.
+    let lit = controls.highlighted.clone().or_else(|| {
+        model_lists::flat(&grouped)
+            .into_iter()
+            .find(|r| view.model.as_ref() == Some(&r.model))
+    });
+    let logo_of = |provider_id: &str| match logos(provider_id) {
+        Some(image) => gpui_kit::img(image)
+            .size(px(14.))
+            .flex_none()
+            .into_any_element(),
+        None => Icon::new("pencil-ai")
+            .size(14.)
+            .color(p.c("muted-foreground"))
+            .into_any_element(),
+    };
+    let mut sections: Vec<AnyElement> = Vec::new();
+    for (section, models) in grouped {
+        let key = section.key();
+        let collapsed = controls.collapsed.contains(&key) && query.trim().is_empty();
+        let (icon, label) = match &section {
+            Section::Favorites => (
+                Icon::new("star-fill")
+                    .size(14.)
+                    .color(p.c("primary"))
+                    .into_any_element(),
+                "Favorites".to_string(),
+            ),
+            Section::Recent => (
+                Icon::new("history")
+                    .size(14.)
+                    .color(p.c("muted-foreground"))
+                    .into_any_element(),
+                "Recent".to_string(),
+            ),
+            Section::Provider(id) => (
+                logo_of(id),
+                selection::configured(providers)
+                    .find(|pr| pr.id == *id)
+                    .map_or_else(|| id.clone(), |pr| pr.label.clone()),
+            ),
         };
-        let id = provider.id.clone();
         let header = div()
-            .id(gpui_kit::SharedString::from(format!(
-                "provider-{}",
-                provider.id
-            )))
+            .id(gpui_kit::SharedString::from(format!("section-{key}")))
             .flex()
             .items_center()
             .gap_2()
@@ -391,7 +430,7 @@ fn picker(
             .font_weight(gpui_kit::FontWeight::SEMIBOLD)
             .text_color(p.c("muted-foreground"))
             .cursor_pointer()
-            .child(logo)
+            .child(icon)
             .child(
                 div()
                     .flex_1()
@@ -399,7 +438,7 @@ fn picker(
                     .overflow_hidden()
                     .whitespace_nowrap()
                     .text_ellipsis()
-                    .child(provider.label.to_uppercase()),
+                    .child(label.to_uppercase()),
             )
             .child(
                 Icon::new(if collapsed {
@@ -412,18 +451,32 @@ fn picker(
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let c = &mut this.controls.collapsed;
-                if !c.remove(&id) {
-                    c.insert(id.clone());
+                if !c.remove(&key) {
+                    c.insert(key.clone());
                 }
                 cx.notify();
             }));
-        let rows = (!collapsed).then(|| {
-            div().flex().flex_col().gap(px(2.)).mt(px(2.)).children(
-                models
-                    .into_iter()
-                    .map(|m| row(controls, view, provider, m, p, cx).into_any_element()),
-            )
-        });
+        let rows =
+            (!collapsed).then(|| {
+                div().flex().flex_col().gap(px(2.)).mt(px(2.)).children(
+                    models.into_iter().filter_map(|mref| {
+                        let (provider, m) = selection::find(providers, &mref)?;
+                        let entry = Row {
+                            section: section.clone(),
+                            model: mref,
+                        };
+                        let lead = match &section {
+                            Section::Provider(_) => None,
+                            _ => Some(logo_of(&provider.id)),
+                        };
+                        let handle = sortable && section == Section::Favorites;
+                        Some(
+                            row(lit.as_ref(), view, entry, provider, m, lead, handle, p, cx)
+                                .into_any_element(),
+                        )
+                    }),
+                )
+            });
         sections.push(
             div()
                 .flex()
@@ -466,6 +519,11 @@ fn picker(
         .overflow_hidden()
         .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        // The surface occludes the root, whose mouse-up would not fire over it.
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|this, _, _, cx| this.reorder_drop(cx)),
+        )
         .capture_key_down(cx.listener(|this, e: &gpui_kit::KeyDownEvent, _, cx| {
             match e.keystroke.key.as_str() {
                 "down" => this.move_highlight(1, cx),
@@ -479,23 +537,22 @@ fn picker(
         .child(list)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn row(
-    controls: &Controls,
+    lit: Option<&Row>,
     view: &View,
+    entry: Row,
     provider: &Provider,
     m: &pc_protocol::model::Model,
+    logo: Option<AnyElement>,
+    handle: bool,
     p: &Palette,
     cx: &Context<Shell>,
 ) -> impl IntoElement {
-    let mref = ModelRef {
-        provider_id: provider.id.clone(),
-        model_id: m.id.clone(),
-    };
+    let mref = entry.model.clone();
     let selected = view.model.as_ref() == Some(&mref);
-    let highlighted = match &controls.highlighted {
-        Some(h) => *h == mref,
-        None => selected,
-    };
+    let highlighted = lit == Some(&entry);
+    let favorite = view.favorites.contains(&mref);
     let has_levels = m.supports_thinking != Some(false)
         && m.thinking_levels.as_ref().is_some_and(|l| !l.is_empty());
     let thinking = (has_levels && (highlighted || selected)).then(|| {
@@ -511,11 +568,15 @@ fn row(
             .child(format!("Thinking: {}", selection::thinking_label(level)))
     });
     let hover50 = p.c("interactive-hover/50");
-    let (enter, pick) = (mref.clone(), mref);
+    let (pick, star) = (mref.clone(), mref);
+    let drag = entry.model.clone();
+    let enter = entry.clone();
     div()
         .id(gpui_kit::SharedString::from(format!(
-            "model-{}-{}",
-            provider.id, m.id
+            "model-{}-{}-{}",
+            entry.section.key(),
+            provider.id,
+            m.id
         )))
         .flex()
         .items_center()
@@ -529,6 +590,9 @@ fn row(
         .when(highlighted, |d| d.bg(p.c("interactive-selection")))
         .when(!highlighted, |d| d.hover(move |s| s.bg(hover50)))
         .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+            if *hovered && enter.section == Section::Favorites {
+                this.reorder_over(&enter.model, cx);
+            }
             if *hovered && this.controls.highlighted.as_ref() != Some(&enter) {
                 this.controls.highlighted = Some(enter.clone());
                 cx.notify();
@@ -542,6 +606,38 @@ fn row(
                 .min_w_0()
                 .items_center()
                 .gap(px(6.))
+                .when(handle, |d| {
+                    let (muted, fg) = (p.c("muted-foreground"), p.c("foreground"));
+                    d.child(
+                        div()
+                            .id("favorite-drag")
+                            .size(px(16.))
+                            .flex()
+                            .flex_none()
+                            .items_center()
+                            .justify_center()
+                            .group("favorite-drag")
+                            .child(
+                                Icon::new("draggable")
+                                    .size(14.)
+                                    .color(muted)
+                                    .group_hover_color("favorite-drag", fg),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.controls.reordering = Some(drag.clone());
+                                    cx.stop_propagation();
+                                }),
+                            )
+                            // Released on a handle: the click stops here, so drop here too.
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.reorder_drop(cx);
+                            })),
+                    )
+                })
+                .children(logo)
                 .child(
                     div()
                         .medium()
@@ -572,7 +668,22 @@ fn row(
                 .flex_none()
                 .items_center()
                 .justify_center()
-                .child(Icon::new("star").size(14.).color(p.c("muted-foreground"))),
+                .id("favorite")
+                .group("favorite-star")
+                .child(
+                    Icon::new(if favorite { "star-fill" } else { "star" })
+                        .size(14.)
+                        .color(if favorite {
+                            p.c("primary")
+                        } else {
+                            p.c("muted-foreground")
+                        })
+                        .group_hover_color("favorite-star", p.c("primary/80")),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_favorite(&star, cx);
+                })),
         )
 }
 
@@ -749,11 +860,17 @@ impl Shell {
         self.controls.open_control = None;
         self.row_menu = None;
         self.controls.dragging = false;
+        self.controls.reordering = None;
         self.composer.update(cx, |s, cx| s.focus(window, cx));
         cx.notify();
     }
 
     fn pick_model(&mut self, model: ModelRef, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(live) = self.live.as_mut() {
+            let recent = model_lists::add_recent(&live.recent_models, &model);
+            let favorites = live.favorite_models.clone();
+            live.save_model_lists(favorites, recent);
+        }
         if let Some(session) = self.composer_key() {
             self.controls.choices.choose_model(&session, model);
         }
@@ -783,32 +900,60 @@ impl Shell {
     }
 }
 
-/// The picker's rows in order, as filtered and collapsed on screen.
-fn flat(controls: &Controls, providers: &[Provider], query: &str) -> Vec<ModelRef> {
-    selection::configured(providers)
-        .filter(|p| !controls.collapsed.contains(&p.id) || !query.trim().is_empty())
-        .flat_map(|p| {
-            p.models
-                .iter()
-                .filter(move |m| {
-                    selection::matches(query, m.label.as_deref().unwrap_or(&m.id), &p.label)
-                })
-                .map(move |m| ModelRef {
-                    provider_id: p.id.clone(),
-                    model_id: m.id.clone(),
-                })
-        })
-        .collect()
-}
-
 impl Shell {
-    fn picker_rows(&self, cx: &gpui_kit::App) -> Vec<ModelRef> {
-        let providers = self
-            .live
-            .as_ref()
-            .and_then(|l| l.providers.as_deref())
-            .unwrap_or(&[]);
-        flat(&self.controls, providers, &self.controls.query(cx))
+    fn picker_rows(&self, cx: &gpui_kit::App) -> Vec<Row> {
+        let Some(live) = self.live.as_ref() else {
+            return Vec::new();
+        };
+        let providers = live.providers.as_deref().unwrap_or(&[]);
+        model_lists::flat(&model_lists::rows(
+            providers,
+            &live.favorite_models,
+            &live.recent_models,
+            &self.controls.collapsed,
+            &self.controls.query(cx),
+        ))
+    }
+
+    /// The star: favourite or unfavourite a model.
+    fn toggle_favorite(&mut self, model: &ModelRef, cx: &mut Context<Self>) {
+        if let Some(live) = self.live.as_mut() {
+            let favorites = model_lists::toggle(&live.favorite_models, model);
+            let recent = live.recent_models.clone();
+            live.save_model_lists(favorites, recent);
+            cx.notify();
+        }
+    }
+
+    /// Dragging a favourite over another: it takes that place (`arrayMove`), kept on drop.
+    fn reorder_over(&mut self, over: &ModelRef, cx: &mut Context<Self>) {
+        let (Some(dragged), Some(live)) = (self.controls.reordering.as_ref(), self.live.as_mut())
+        else {
+            return;
+        };
+        let list = &mut live.favorite_models;
+        let (Some(from), Some(to)) = (
+            list.iter().position(|m| m == dragged),
+            list.iter().position(|m| m == over),
+        ) else {
+            return;
+        };
+        if from != to {
+            let m = list.remove(from);
+            list.insert(to, m);
+            cx.notify();
+        }
+    }
+
+    /// The button came up: save a reordered favourites list.
+    pub fn reorder_drop(&mut self, cx: &mut Context<Self>) {
+        if self.controls.reordering.take().is_none() {
+            return;
+        }
+        if let Some(live) = self.live.as_mut() {
+            live.save_model_lists_now();
+        }
+        cx.notify();
     }
 
     /// Typing in the search box: the highlight returns to the first match.
@@ -827,7 +972,7 @@ impl Shell {
             .filter(|h| rows.contains(h))
             .or_else(|| rows.into_iter().next());
         if let Some(m) = pick {
-            self.pick_model(m, window, cx);
+            self.pick_model(m.model, window, cx);
         }
     }
 

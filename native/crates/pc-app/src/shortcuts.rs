@@ -153,6 +153,11 @@ impl Shell {
                 return false;
             }
             return self.cycle_thinking(cx);
+        } else if is("cycle_favorite_model_forward") || is("cycle_favorite_model_backward") {
+            if self.overlay_open() {
+                return false;
+            }
+            return self.cycle_favorite(is("cycle_favorite_model_forward"), cx);
         } else {
             return false;
         }
@@ -202,6 +207,28 @@ impl Shell {
         cx.notify();
         true
     }
+
+    /// Ctrl+] / Ctrl+[: the next or previous favourite becomes the model, and a recent.
+    fn cycle_favorite(&mut self, forward: bool, cx: &mut Context<Self>) -> bool {
+        let Some(session) = self.composer_key() else {
+            return false;
+        };
+        let current = self.controls_view(cx).and_then(|v| v.model);
+        let Some(live) = self.live.as_mut() else {
+            return false;
+        };
+        let Some(next) =
+            crate::model_lists::cycle_favorite(&live.favorite_models, current.as_ref(), forward)
+        else {
+            return false;
+        };
+        let recent = crate::model_lists::add_recent(&live.recent_models, &next);
+        let favorites = live.favorite_models.clone();
+        live.save_model_lists(favorites, recent);
+        self.controls.choices.choose_model(&session, next);
+        cx.notify();
+        true
+    }
 }
 
 #[cfg(test)]
@@ -234,6 +261,16 @@ mod tests {
             assert!(matches(&ks("ctrl-alt-l"), "toggle_sidebar", &none));
             assert!(matches(&ks("ctrl-shift-m"), "open_model_selector", &none));
             assert!(!matches(&ks("ctrl-m"), "open_model_selector", &none));
+            assert!(matches(
+                &ks("ctrl-]"),
+                "cycle_favorite_model_forward",
+                &none
+            ));
+            assert!(matches(
+                &ks("ctrl-["),
+                "cycle_favorite_model_backward",
+                &none
+            ));
         }
         let custom = BTreeMap::from([("new_chat".to_string(), "mod+shift+k".to_string())]);
         assert!(!matches(&ks("ctrl-n"), "new_chat", &custom));

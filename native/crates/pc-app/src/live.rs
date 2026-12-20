@@ -284,6 +284,9 @@ pub struct Live {
     wallpaper_failed: Option<String>,
     /// Sessions with an older page in flight (`historyInflightById`).
     older_in_flight: BTreeSet<String>,
+    /// `favoriteModels` and `recentModels` from UI settings.
+    pub favorite_models: Vec<pc_protocol::model::ModelRef>,
+    pub recent_models: Vec<pc_protocol::model::ModelRef>,
     /// `shortcutOverrides` from UI settings, sanitized.
     pub shortcut_overrides: std::collections::BTreeMap<String, String>,
     /// The cursor whose page last failed, per session: not asked again until the user scrolls
@@ -366,6 +369,8 @@ impl Live {
             wallpaper_failed: None,
             older_in_flight: BTreeSet::new(),
             shortcut_overrides: std::collections::BTreeMap::new(),
+            favorite_models: Vec::new(),
+            recent_models: Vec::new(),
             older_failed: std::collections::BTreeMap::new(),
             themes: pc_theme::ThemeRegistry::new(),
             commands: std::collections::HashMap::new(),
@@ -1017,6 +1022,50 @@ impl Live {
         }
     }
 
+    /// Favourite or recent models changed: in effect now, saved to the UI settings.
+    pub fn save_model_lists(
+        &mut self,
+        favorites: Vec<pc_protocol::model::ModelRef>,
+        recent: Vec<pc_protocol::model::ModelRef>,
+    ) {
+        let mut patch = serde_json::Map::new();
+        if favorites != self.favorite_models {
+            patch.insert(
+                "favoriteModels".into(),
+                crate::model_lists::to_json(&favorites),
+            );
+        }
+        if recent != self.recent_models {
+            patch.insert("recentModels".into(), crate::model_lists::to_json(&recent));
+        }
+        if patch.is_empty() {
+            return;
+        }
+        self.favorite_models = favorites;
+        self.recent_models = recent;
+        self.fetch(move |h| {
+            if let Err(e) = h.put_ui_settings(&UiSettings(patch)) {
+                log::warn!("favourite and recent models: {e}");
+            }
+            Reply::Nothing
+        });
+    }
+
+    /// Save the favourites as they are now (after an in-place reorder).
+    pub fn save_model_lists_now(&mut self) {
+        let mut patch = serde_json::Map::new();
+        patch.insert(
+            "favoriteModels".into(),
+            crate::model_lists::to_json(&self.favorite_models),
+        );
+        self.fetch(move |h| {
+            if let Err(e) = h.put_ui_settings(&UiSettings(patch)) {
+                log::warn!("favourite models: {e}");
+            }
+            Reply::Nothing
+        });
+    }
+
     /// `persistGlobal`: the list takes effect now and is saved to the UI settings (the server
     /// merges the one key).
     pub fn save_global_starters(&mut self, refs: Vec<crate::draft_starters::StarterRef>) {
@@ -1570,6 +1619,8 @@ impl Live {
                         .synced(&settings),
                 );
                 self.wallpaper = self.wallpaper.synced(&settings);
+                self.favorite_models = crate::model_lists::parse(settings.0.get("favoriteModels"));
+                self.recent_models = crate::model_lists::parse(settings.0.get("recentModels"));
                 self.shortcut_overrides = settings
                     .0
                     .get("shortcutOverrides")

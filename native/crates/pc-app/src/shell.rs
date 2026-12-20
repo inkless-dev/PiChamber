@@ -429,6 +429,16 @@ impl Shell {
             logo,
             thinking: e.thinking,
             levels,
+            favorites: self
+                .live
+                .as_ref()
+                .map(|l| l.favorite_models.clone())
+                .unwrap_or_default(),
+            recent: self
+                .live
+                .as_ref()
+                .map(|l| l.recent_models.clone())
+                .unwrap_or_default(),
         })
     }
 
@@ -3120,7 +3130,10 @@ impl Render for Shell {
             }))
             .on_mouse_up(
                 gpui_kit::MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.sidebar_drop(cx)),
+                cx.listener(|this, _, _, cx| {
+                    this.sidebar_drop(cx);
+                    this.reorder_drop(cx);
+                }),
             )
             .children(sidebar);
         let folder_menu = (draft_open && self.draft_ui.folder_open).then(|| {
