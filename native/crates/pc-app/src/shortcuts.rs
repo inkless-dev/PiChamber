@@ -143,6 +143,7 @@ impl Shell {
             || self.renaming.is_some()
             || self.servers.open
             || self.git_panel.menu.is_some()
+            || self.history.is_some()
     }
 
     /// `handleKeyDown`: a global shortcut; `true` when one took the key.

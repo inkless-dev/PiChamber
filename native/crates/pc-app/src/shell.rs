@@ -87,6 +87,8 @@ pub struct Shell {
     pub(crate) add_server: Option<crate::add_server::AddServer>,
     /// A protected server waiting for its password.
     pub(crate) sign_in: Option<crate::sign_in::SignIn>,
+    /// The Git History or Graph dialog.
+    pub(crate) history: Option<crate::git_history::HistoryDialog>,
     /// `TimelineState::keys_epoch` the text selection was made under.
     pub(crate) selection_epoch: u64,
     /// Attachments taken by a draft's first send, sent with it once the session exists.
@@ -294,6 +296,7 @@ impl Shell {
             live_labels: Default::default(),
             add_server: None,
             sign_in: None,
+            history: None,
             servers: crate::server_menu::Servers::new(
                 crate::local_server::data_dir()
                     .ok()
@@ -3287,6 +3290,8 @@ impl Render for Shell {
                         // The topmost first: the Add server dialog, then the server menu.
                         if this.add_server.is_some() {
                             this.close_add_server(cx);
+                        } else if this.history.is_some() {
+                            this.close_history(cx);
                         } else if this.git_panel.menu.is_some() {
                             this.close_git_menu(cx);
                         } else if this.servers.open {
@@ -3392,6 +3397,7 @@ impl Render for Shell {
             .child(main)
             .children(overlay)
             .children(self.git_menu_overlay(window, cx))
+            .children(self.render_history(window, cx))
             .children(folder_menu)
             .children(branch_menu)
             .children(attach_menu)

@@ -43,6 +43,8 @@ mod frame_log;
 mod git_branch_menu;
 mod git_changes;
 mod git_diff;
+mod git_graph_view;
+mod git_history;
 mod git_panel;
 mod header;
 mod icons;

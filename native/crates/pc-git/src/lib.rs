@@ -16,6 +16,7 @@ mod api_history;
 mod api_status;
 pub mod branches;
 pub mod collate;
+pub mod graph;
 pub mod model;
 mod model_history;
 pub mod ops;

@@ -738,6 +738,22 @@ impl Shell {
                 if !git.model.remotes().is_empty() {
                     list = list.child(div().mx(px(-4.)).my(px(2.)).h(px(1.)).bg(p.c("border")));
                 }
+                // The repository views (`onOpenHistory`, `onOpenGraph`, `onOpenStashes`).
+                use crate::git_history::HistoryMode;
+                let list = list
+                    .child(
+                        item("git-history".into(), Some("history"), "History".into()).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.open_history(HistoryMode::History, cx)
+                            }),
+                        ),
+                    )
+                    .child(
+                        item("git-graph".into(), Some("git-branch"), "Graph".into()).on_click(
+                            cx.listener(|this, _, _, cx| this.open_history(HistoryMode::Graph, cx)),
+                        ),
+                    )
+                    .child(div().mx(px(-4.)).my(px(2.)).h(px(1.)).bg(p.c("border")));
                 let list = list.child(
                     item(
                         "git-expand-all".into(),
