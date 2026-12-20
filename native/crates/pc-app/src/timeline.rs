@@ -103,6 +103,8 @@ pub struct TimelineState {
     pub expand_all: bool,
     /// The virtual list over `items`.
     pub list: ListState,
+    /// The list as the overlay scrollbar sees it (`userIntentOnly`).
+    pub scroll: pc_ui::scrollbar::UserIntent,
     /// The drawn rows (closed rails and ungrouped rows dropped), shared with the item renderer.
     shown: Rc<Vec<Row>>,
     /// List items: top spacer, rows (assistant text split into Markdown blocks), bottom spacer.
@@ -259,6 +261,7 @@ fn changed_items(
 
 impl Default for TimelineState {
     fn default() -> Self {
+        let list = ListState::new(0, ListAlignment::Top, px(OVERDRAW));
         Self {
             cache: TimelineCache::default(),
             bash_scroll: BashScroll::default(),
@@ -266,7 +269,8 @@ impl Default for TimelineState {
             session: None,
             version: None,
             expand_all: false,
-            list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)),
+            list: list.clone(),
+            scroll: pc_ui::scrollbar::UserIntent::new(list),
             shown: Rc::default(),
             items: Rc::default(),
             parsed: HashMap::new(),
@@ -454,6 +458,7 @@ impl TimelineState {
             } else {
                 self.list.set_follow_mode(FollowMode::Tail);
             }
+            self.scroll.set_list(&self.list);
         }
         self.shown = Rc::new(rows);
         self.items = Rc::new(items);

@@ -2187,6 +2187,42 @@ impl Shell {
         }
     }
 
+    /// `ScrollShadow` on the chat (`size={24}`, top `16px`): content fades out over the top
+    /// 16 px when there is more above, and over the bottom 24 px when there is more below. React
+    /// masks the content; here the chat background is laid over it.
+    fn scroll_shadows(&self, bg: gpui_kit::Hsla) -> Vec<AnyElement> {
+        let list = &self.timeline.list;
+        let top = -f32::from(list.scroll_px_offset_for_scrollbar().y);
+        let max = f32::from(list.max_offset_for_scrollbar().y);
+        let fade = |at_top: bool, height: f32| {
+            let (from, to) = if at_top {
+                (bg, bg.opacity(0.))
+            } else {
+                (bg.opacity(0.), bg)
+            };
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .h(px(height))
+                .map(|d| if at_top { d.top_0() } else { d.bottom_0() })
+                .bg(gpui_kit::linear_gradient(
+                    180.,
+                    gpui_kit::linear_color_stop(from, 0.),
+                    gpui_kit::linear_color_stop(to, 1.),
+                ))
+                .into_any_element()
+        };
+        let mut out = Vec::new();
+        if top > 1. {
+            out.push(fade(true, 16.));
+        }
+        if max - top > 1. {
+            out.push(fade(false, 24.));
+        }
+        out
+    }
+
     /// "Scroll to bottom": follow the tail again (`resumeToLatest`).
     pub fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
         self.timeline
@@ -2942,18 +2978,35 @@ impl Render for Shell {
                     .child(div().w_full().min_w_0().child(composer)),
             )
         } else {
+            let intent = self.timeline.scroll.clone();
             chat.child(
                 div()
+                    .id("chat-scroll")
                     .relative()
                     .flex()
                     .flex_col()
                     .flex_1()
                     .min_h_0()
+                    .on_scroll(move |_, _, _| intent.mark())
                     .when(show_list, |d| {
                         d.child(
                             list(self.timeline.list.clone(), cx.processor(Self::render_item))
                                 .flex_1()
                                 .min_h_0(),
+                        )
+                        .children(self.scroll_shadows(bg))
+                        .child(
+                            div()
+                                .absolute()
+                                .top(px(pc_ui::scrollbar::TRACK_INSET))
+                                .bottom(px(pc_ui::scrollbar::TRACK_INSET))
+                                .left_0()
+                                .right_0()
+                                .child(
+                                    gpui_kit::base::Scrollbar::vertical(&self.timeline.scroll)
+                                        .id("chat-scrollbar")
+                                        .viewport_from_layout(),
+                                ),
                         )
                     })
                     .children(load_error)

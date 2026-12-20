@@ -18,6 +18,7 @@ pub mod popover;
 pub mod progress_ring;
 pub mod project_icon;
 pub mod rich_text;
+pub mod scrollbar;
 pub mod text_button;
 pub mod tokens;
 pub mod tooltip;

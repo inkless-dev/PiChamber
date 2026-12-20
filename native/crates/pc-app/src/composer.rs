@@ -35,6 +35,7 @@ pub fn sync_editor_theme(cx: &mut gpui_kit::App) {
         gpui_kit::component::input::CursorBlink::blinking(std::time::Duration::from_millis(500))
             .with_idle_timeout(std::time::Duration::from_secs(5));
     gpui_kit::component::Theme::sync_base(cx);
+    pc_ui::scrollbar::install(p.dark, cx);
 }
 
 /// The editor state: auto-growing, Enter submits.
