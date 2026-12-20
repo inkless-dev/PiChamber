@@ -18,6 +18,7 @@ mod chrome;
 mod composer;
 mod composer_data;
 mod composer_toggles;
+mod context_usage;
 mod dialog_dock;
 mod file_icons;
 mod frame_log;

@@ -17,8 +17,9 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
-    AnyView, AppContext, Bounds, Context, IntoElement, ParentElement, Pixels, Render, SharedString,
-    Size, StatefulInteractiveElement, Styled, Window, anchored, canvas, div, point, px, size,
+    AnyElement, AnyView, App, AppContext, Bounds, Context, IntoElement, ParentElement, Pixels,
+    Render, SharedString, Size, StatefulInteractiveElement, Styled, Window, anchored, canvas, div,
+    point, px, size,
 };
 
 use crate::popover::{RADIUS, mix};
@@ -117,6 +118,16 @@ impl TipContent {
     }
 }
 
+/// A tooltip body that draws its own surface (React's `className="p-0 border-0 bg-transparent
+/// shadow-none"` around a custom card).
+pub type TipBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+#[derive(Clone)]
+enum Body {
+    Lines(TipContent),
+    Custom(TipBuilder),
+}
+
 /// Adds a tooltip to a stateful element.
 pub trait Tip: StatefulInteractiveElement + ParentElement + Sized {
     fn tip(self, text: impl Into<SharedString>, placement: Placement) -> Self {
@@ -125,34 +136,20 @@ pub trait Tip: StatefulInteractiveElement + ParentElement + Sized {
 
     /// A tooltip anchored to the element, shown at once.
     fn tip_content(self, content: TipContent, placement: Placement) -> Self {
-        let trigger = Rc::new(Cell::new(Bounds::default()));
-        let measure = trigger.clone();
-        self.child(
-            canvas(move |b, _, _| measure.set(b), |_, _, _, _| {})
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-        )
-        .tooltip(move |_, cx| {
-            let view = TooltipView {
-                content: content.clone(),
-                placement: Some(placement),
-                trigger: trigger.get(),
-                size: Rc::new(Cell::new(None)),
-                shown: Instant::now(),
-            };
-            AnyView::from(cx.new(|_| view))
-        })
-        .tooltip_show_delay(Duration::from_millis(placement.delay_ms))
+        attach(self, Body::Lines(content), placement)
+    }
+
+    /// A tooltip whose body draws its own surface.
+    fn tip_custom(self, build: TipBuilder, placement: Placement) -> Self {
+        attach(self, Body::Custom(build), placement)
     }
 
     /// An HTML `title`: the browser's tooltip, shown by the pointer after GPUI's usual delay.
     fn title(self, text: impl Into<SharedString>) -> Self {
-        let content = TipContent::text(text);
+        let body = Body::Lines(TipContent::text(text));
         self.tooltip(move |_, cx| {
             let view = TooltipView {
-                content: content.clone(),
+                body: body.clone(),
                 placement: None,
                 trigger: Bounds::default(),
                 size: Rc::new(Cell::new(None)),
@@ -163,10 +160,37 @@ pub trait Tip: StatefulInteractiveElement + ParentElement + Sized {
     }
 }
 
+fn attach<T: StatefulInteractiveElement + ParentElement>(
+    el: T,
+    body: Body,
+    placement: Placement,
+) -> T {
+    let trigger = Rc::new(Cell::new(Bounds::default()));
+    let measure = trigger.clone();
+    el.child(
+        canvas(move |b, _, _| measure.set(b), |_, _, _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full(),
+    )
+    .tooltip(move |_, cx| {
+        let view = TooltipView {
+            body: body.clone(),
+            placement: Some(placement),
+            trigger: trigger.get(),
+            size: Rc::new(Cell::new(None)),
+            shown: Instant::now(),
+        };
+        AnyView::from(cx.new(|_| view))
+    })
+    .tooltip_show_delay(Duration::from_millis(placement.delay_ms))
+}
+
 impl<T: StatefulInteractiveElement + ParentElement> Tip for T {}
 
 struct TooltipView {
-    content: TipContent,
+    body: Body,
     /// `None` for a `title`: GPUI places it by the pointer.
     placement: Option<Placement>,
     trigger: Bounds<Pixels>,
@@ -212,6 +236,21 @@ impl Render for TooltipView {
             }
         };
         let measure = self.size.clone();
+        let content = match &self.body {
+            Body::Lines(content) => content.clone(),
+            Body::Custom(build) => {
+                let card = build(window, cx);
+                return place_surface(
+                    origin,
+                    div()
+                        .relative()
+                        .opacity(fade)
+                        .font_family(sans)
+                        .child(card)
+                        .child(measure_canvas(measure, 0.)),
+                );
+            }
+        };
         let surface = div()
             .relative()
             .opacity(fade)
@@ -227,36 +266,47 @@ impl Render for TooltipView {
             .whitespace_nowrap()
             .flex()
             .flex_col()
-            .gap(px(self.content.gap))
-            .children(self.content.lines.iter().map(|line| {
+            .gap(px(content.gap))
+            .children(content.lines.iter().map(|line| {
                 div()
                     .typo(line.typo)
                     .when(line.muted, |d| d.text_color(muted))
                     .child(line.text.clone())
             }))
-            .child(
-                canvas(
-                    move |b, _, _| {
-                        // An absolute child fills the padding box: add the 1 px border back.
-                        if measure.get().is_none() {
-                            measure.set(Some(size(b.size.width + px(2.), b.size.height + px(2.))));
-                        }
-                    },
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .top_0()
-                .left_0()
-                .size_full(),
-            );
-        match origin {
-            Some(origin) => anchored()
-                .position(origin)
-                .child(surface)
-                .into_any_element(),
-            // A `title` fades in where GPUI puts it.
-            None => surface.into_any_element(),
-        }
+            // The 1 px border is outside the measuring canvas.
+            .child(measure_canvas(measure, 2.));
+        place_surface(origin, surface)
+    }
+}
+
+/// Records the surface's size on its first paint. An absolute child fills the padding box, so
+/// `border` (both sides together) is added back.
+fn measure_canvas(measure: Rc<Cell<Option<Size<Pixels>>>>, border: f32) -> impl IntoElement {
+    canvas(
+        move |b, _, _| {
+            if measure.get().is_none() {
+                measure.set(Some(size(
+                    b.size.width + px(border),
+                    b.size.height + px(border),
+                )));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
+/// Anchors the surface at `origin`; a `title` (`None`) stays where GPUI puts it.
+fn place_surface(origin: Option<gpui_kit::Point<Pixels>>, surface: gpui_kit::Div) -> AnyElement {
+    match origin {
+        Some(origin) => anchored()
+            .position(origin)
+            .child(surface)
+            .into_any_element(),
+        None => surface.into_any_element(),
     }
 }
 

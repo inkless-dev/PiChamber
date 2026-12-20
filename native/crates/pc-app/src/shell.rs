@@ -844,6 +844,33 @@ impl Shell {
 
     /// The rail with the Git button's count of changed files (`gitStatus.files.length` in a
     /// repository).
+    /// The Context rail item's usage, from the open session's transcript.
+    fn rail_usage(&self) -> crate::context_usage::RailUsage {
+        let live = self.live.as_ref();
+        let session = self.selected_session();
+        let t = live
+            .zip(session.as_deref())
+            .and_then(|(l, s)| l.store.transcript(s));
+        let providers = live.and_then(|l| l.providers.as_deref()).unwrap_or(&[]);
+        let fallback = session.as_deref().and_then(|s| {
+            self.controls
+                .choices
+                .effective(
+                    s,
+                    t.and_then(|t| t.model()),
+                    t.and_then(|t| t.thinking()),
+                    providers,
+                )
+                .model
+        });
+        crate::context_usage::rail_usage(
+            t.map(|t| t.messages()).unwrap_or(&[]),
+            providers,
+            fallback.as_ref(),
+            false,
+        )
+    }
+
     fn rail_items(&self) -> [rail::RailItem; 5] {
         let mut items = rail::DEFAULT_ITEMS;
         let count = self
@@ -1512,7 +1539,12 @@ impl Render for Shell {
                     .h_full()
                     .border_t_1()
                     .border_color(border)
-                    .child(rail::render(&self.rail_items(), None, cx)),
+                    .child(rail::render(
+                        &self.rail_items(),
+                        None,
+                        &self.rail_usage(),
+                        cx,
+                    )),
             );
         let main = div()
             .flex()

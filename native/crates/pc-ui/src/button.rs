@@ -40,7 +40,14 @@ pub struct IconButton {
     active: bool,
     window_area: Option<WindowControlArea>,
     on_click: Option<ClickHandler>,
-    tooltip: Option<(crate::tooltip::TipContent, crate::tooltip::Placement)>,
+    tooltip: Option<Tooltip>,
+    /// Drawn instead of the icon (the Context rail item's usage ring).
+    content: Option<gpui_kit::AnyElement>,
+}
+
+enum Tooltip {
+    Lines(crate::tooltip::TipContent, crate::tooltip::Placement),
+    Custom(crate::tooltip::TipBuilder, crate::tooltip::Placement),
 }
 
 impl IconButton {
@@ -58,6 +65,7 @@ impl IconButton {
             window_area: None,
             on_click: None,
             tooltip: None,
+            content: None,
         }
     }
 
@@ -106,7 +114,26 @@ impl IconButton {
         text: impl Into<SharedString>,
         placement: crate::tooltip::Placement,
     ) -> Self {
-        self.tooltip = Some((crate::tooltip::TipContent::text(text), placement));
+        self.tooltip = Some(Tooltip::Lines(
+            crate::tooltip::TipContent::text(text),
+            placement,
+        ));
+        self
+    }
+
+    /// A tooltip that draws its own card.
+    pub fn tooltip_custom(
+        mut self,
+        build: crate::tooltip::TipBuilder,
+        placement: crate::tooltip::Placement,
+    ) -> Self {
+        self.tooltip = Some(Tooltip::Custom(build, placement));
+        self
+    }
+
+    /// Draw `content` in place of the icon.
+    pub fn content(mut self, content: impl IntoElement) -> Self {
+        self.content = Some(content.into_any_element());
         self
     }
 
@@ -116,7 +143,7 @@ impl IconButton {
         content: crate::tooltip::TipContent,
         placement: crate::tooltip::Placement,
     ) -> Self {
-        self.tooltip = Some((content, placement));
+        self.tooltip = Some(Tooltip::Lines(content, placement));
         self
     }
 
@@ -154,20 +181,28 @@ impl RenderOnce for IconButton {
             // Keep window drags from starting under a button.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .group(GROUP)
-            .child(
-                Icon::new(self.icon)
+            .child(match self.content {
+                Some(content) => content,
+                None => Icon::new(self.icon)
                     .size(self.icon_size)
                     .color(fg)
-                    .group_hover_color(GROUP, hover_fg),
-            );
+                    .group_hover_color(GROUP, hover_fg)
+                    .into_any_element(),
+            });
         if self.active {
             el = el.bg(p.c("interactive-selection"));
         }
         if let Some(area) = self.window_area {
             el = el.window_control_area(area);
         }
-        if let Some((content, placement)) = self.tooltip {
-            el = crate::tooltip::Tip::tip_content(el, content, placement);
+        match self.tooltip {
+            Some(Tooltip::Lines(content, placement)) => {
+                el = crate::tooltip::Tip::tip_content(el, content, placement);
+            }
+            Some(Tooltip::Custom(build, placement)) => {
+                el = crate::tooltip::Tip::tip_custom(el, build, placement);
+            }
+            None => {}
         }
         if let Some(f) = self.on_click {
             el = el.on_click(f);
